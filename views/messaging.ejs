@@ -215,28 +215,28 @@
                             </div>
                         </div>
                         <div id="mainChatAttachPreview" class="small text-primary mt-1 d-none"></div>
-                        <div class="mt-auto pt-3 flex-shrink-0">
-                            <form id="mainChatSendForm" class="d-sm-flex align-items-end gap-2">
+                        <div class="mt-auto pt-3 flex-shrink-0 border-top">
+                            <form id="mainChatSendForm" class="d-flex align-items-end gap-2">
                                 <input type="hidden" id="activeConvId"/>
-                                <textarea id="mainChatInput" class="form-control mb-sm-0 mb-2" data-autoresize="" placeholder="Type a message" rows="1" style="resize: none;"></textarea>
-                                <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                                <div class="d-flex align-items-center gap-1 flex-shrink-0 pb-1">
                                     <div class="dropup">
-                                        <button class="btn btn-sm btn-danger-soft" type="button" data-bs-toggle="dropdown" title="Emoji"><i class="fa-solid fa-face-smile fs-6"></i></button>
+                                        <button class="btn btn-sm btn-light rounded-circle icon-sm p-0 d-flex align-items-center justify-content-center text-warning" type="button" data-bs-toggle="dropdown" title="Emoji"><i class="fa-solid fa-face-smile fs-6"></i></button>
                                         <div class="dropdown-menu p-2 shadow-sm">
-                                            <div class="d-flex gap-2">
-                                                <% ['😊','👍','❤️','🔥','😂','🎉','🙌'].forEach(function(em) { %>
+                                            <div class="d-flex flex-wrap gap-1" style="min-width: 190px;">
+                                                <% ['😊','👍','❤️','🔥','😂','🎉','🙌','😍','🙏','👏','💯','✨'].forEach(function(em) { %>
                                                 <button type="button" class="btn btn-sm btn-light p-1 js-insert-emoji" data-target="#mainChatInput" data-emoji="<%= em %>"><%= em %></button>
                                                 <% }) %>
                                             </div>
                                         </div>
                                     </div>
                                     <% const _chatAccept = (typeof chatUploadConfig !== 'undefined' && chatUploadConfig.allowOtherFileTypes) ? 'image/*,video/mp4,video/webm,audio/*,.pdf,.txt,.zip' : 'image/*'; %>
-                                    <label class="btn btn-sm btn-secondary-soft mb-0" title="<%= (typeof chatUploadConfig !== 'undefined' && chatUploadConfig.allowOtherFileTypes) ? 'Attach file' : 'Attach image' %>" style="cursor:pointer;">
+                                    <label class="btn btn-sm btn-light rounded-circle icon-sm p-0 d-flex align-items-center justify-content-center text-secondary mb-0" title="<%= (typeof chatUploadConfig !== 'undefined' && chatUploadConfig.allowOtherFileTypes) ? 'Attach file' : 'Attach image' %>" style="cursor:pointer;">
                                         <i class="fa-solid fa-paperclip fs-6"></i>
                                         <input type="file" id="chatAttachFile" accept="<%= _chatAccept %>" hidden/>
                                     </label>
-                                    <button class="btn btn-sm btn-primary flex-shrink-0" type="submit" aria-label="Send message" title="Send"><i class="fa-solid fa-paper-plane fs-6"></i></button>
                                 </div>
+                                <textarea id="mainChatInput" class="form-control rounded-pill px-3 py-2 flex-grow-1 mb-0" data-autoresize="" placeholder="Type a message..." rows="1" style="resize: none; min-width: 0; max-height: 110px;"></textarea>
+                                <button class="btn btn-primary rounded-circle icon-md p-0 d-flex align-items-center justify-content-center flex-shrink-0" type="submit" aria-label="Send message" title="Send"><i class="fa-solid fa-paper-plane"></i></button>
                             </form>
                         </div>
                     </div>
@@ -285,6 +285,9 @@
   let lastRenderedMsgAt = null;
   let lastRenderedDayKey = '';
   let lastMsgTimestampIso = '';
+  let lastRenderedSenderKey = '';
+  let lastRenderedMinuteStr = '';
+  let lastRenderedMsgDiv = null;
   let defaultStatusText = 'Choose a chat to view messages';
   let defaultStatusOnline = false;
   const renderedMessageIds = new Set();
@@ -420,6 +423,7 @@
     }
 
     const mine = String(m.senderId?._id || m.senderId) === String(me);
+    const senderKey = String(m.senderId?._id || m.senderId || (mine ? me : 'other'));
     const div = document.createElement('div');
     div.className = mine ? 'd-flex justify-content-end text-end mb-1 js-sent-msg' : 'd-flex mb-1';
     if (m._id) div.dataset.msgId = String(m._id);
@@ -433,22 +437,30 @@
     const sharedHtml = sharedPost ? window.SocialApp.renderSharedPostCardHtml(sharedPost, mine) : '';
     const textHtml = window.SocialApp.resolveMessageTranslationHtml(m, mine);
     const t = formatChatBubbleTime(msgDate);
+    const sameMinuteBurst = Boolean(lastRenderedMsgDiv && lastRenderedSenderKey === senderKey && lastRenderedMinuteStr === `${dayKey}_${t}`);
+    if (sameMinuteBurst && lastRenderedMsgDiv) {
+      const prevMeta = lastRenderedMsgDiv.querySelector('.js-msg-time-row');
+      if (prevMeta) prevMeta.classList.add('d-none');
+    }
     const fullStamp = formatChatSessionStamp(msgDate);
     const readIds = (m.readBy || []).map((id) => String(id?._id || id));
     div.dataset.readBy = JSON.stringify(readIds);
     const allRead = mine ? haveAllOthersRead(readIds, me) : false;
 
     if (mine) {
-      div.innerHTML = `<div class="w-100"><div class="d-flex flex-column align-items-end"><div class="bg-primary text-white p-2 px-3 rounded-2 text-break text-start" title="${window.SocialApp.escapeHtml(fullStamp)}" style="max-width: 82%;">${textHtml}${attachHtml}${gifHtml}${sharedHtml}</div><div class="d-flex my-2"><div class="small text-secondary">${t}</div><div class="small ms-2"><i class="fa-solid ${allRead ? 'fa-check-double text-info' : 'fa-check'} js-msg-tick-icon" title="${allRead ? 'Read by all members' : 'Delivered'}"></i></div></div></div></div>`;
+      div.innerHTML = `<div class="w-100"><div class="d-flex flex-column align-items-end"><div class="bg-primary text-white p-2 px-3 rounded-2 text-break text-start" title="${window.SocialApp.escapeHtml(fullStamp)}" style="max-width: 82%;">${textHtml}${attachHtml}${gifHtml}${sharedHtml}</div><div class="d-flex my-1 align-items-center js-msg-time-row"><div class="small text-secondary">${t}</div><div class="small ms-2"><i class="fa-solid ${allRead ? 'fa-check-double text-info' : 'fa-check'} js-msg-tick-icon" title="${allRead ? 'Read by all members' : 'Delivered'}"></i></div></div></div></div>`;
     } else {
       const av = m.senderId?.avatarUrl || '/images/avatar/placeholder.jpg';
       const sName = m.senderId ? [m.senderId.firstName, m.senderId.lastName].filter(Boolean).join(' ') : '';
       const sTick = (m.senderId && (m.senderId.isVerifiedBadge || m.senderId.planTier === 'pro'))
         ? '<i class="bi bi-patch-check-fill text-success small ms-1"></i>'
         : '';
-      const senderLabel = currentParticipants.length > 2 && sName ? `<div class="smaller fw-semibold text-primary mb-1">${window.SocialApp.escapeHtml(sName)}${sTick}</div>` : '';
-      div.innerHTML = `<div class="flex-shrink-0 avatar avatar-xs me-2"><img alt="" class="avatar-img rounded-circle" src="${window.SocialApp.escapeHtml(av)}"/></div><div class="flex-grow-1" style="min-width:0;"><div class="w-100"><div class="d-flex flex-column align-items-start">${senderLabel}<div class="bg-light text-body p-2 px-3 rounded-2 text-break" title="${window.SocialApp.escapeHtml(fullStamp)}" style="max-width: 82%;">${textHtml}${attachHtml}${gifHtml}${sharedHtml}</div><div class="small my-2">${t}</div></div></div></div>`;
+      const senderLabel = (!sameMinuteBurst && currentParticipants.length > 2 && sName) ? `<div class="smaller fw-semibold text-primary mb-1">${window.SocialApp.escapeHtml(sName)}${sTick}</div>` : '';
+      div.innerHTML = `<div class="flex-shrink-0 avatar avatar-xs me-2">${sameMinuteBurst ? '' : `<img alt="" class="avatar-img rounded-circle" src="${window.SocialApp.escapeHtml(av)}"/>`}</div><div class="flex-grow-1" style="min-width:0;"><div class="w-100"><div class="d-flex flex-column align-items-start">${senderLabel}<div class="bg-light text-body p-2 px-3 rounded-2 text-break" title="${window.SocialApp.escapeHtml(fullStamp)}" style="max-width: 82%;">${textHtml}${attachHtml}${gifHtml}${sharedHtml}</div><div class="small my-1 text-secondary js-msg-time-row">${t}</div></div></div></div>`;
     }
+    lastRenderedSenderKey = senderKey;
+    lastRenderedMinuteStr = `${dayKey}_${t}`;
+    lastRenderedMsgDiv = div;
     feed.appendChild(div);
     window.SocialApp.initLightboxes();
     if (!opts.skipScroll) feed.scrollTop = feed.scrollHeight;
@@ -503,6 +515,9 @@
     lastRenderedMsgAt = null;
     lastRenderedDayKey = '';
     lastMsgTimestampIso = '';
+    lastRenderedSenderKey = '';
+    lastRenderedMinuteStr = '';
+    lastRenderedMsgDiv = null;
     defaultStatusText = 'Choose a chat to view messages';
     defaultStatusOnline = false;
     setTypingVisual([]);
@@ -582,8 +597,8 @@
           <img src="${window.SocialApp.escapeHtml(p.avatarUrl || '/images/avatar/placeholder.jpg')}" alt="" class="avatar-img rounded-circle"/>
         </div>
         <div class="overflow-hidden me-2">
-          <div class="fw-semibold small text-truncate">${window.SocialApp.escapeHtml(p.fullName)}${p.isVerified ? '<i class="bi bi-patch-check-fill text-success small ms-1"></i>' : ''}${roleBadge}</div>
-          <div class="smaller text-secondary text-truncate">@${window.SocialApp.escapeHtml(p.username)} · ${p.isOnline ? 'Online' : 'Offline'}</div>
+          <div class="fw-semibold fs-6 text-truncate">${window.SocialApp.escapeHtml(p.fullName)}${p.isVerified ? '<i class="bi bi-patch-check-fill text-success small ms-1"></i>' : ''}${roleBadge}</div>
+          <div class="small text-secondary text-truncate">@${window.SocialApp.escapeHtml(p.username)} · ${p.isOnline ? 'Online' : 'Offline'}</div>
         </div>
         ${actionHtml}
       </li>`;

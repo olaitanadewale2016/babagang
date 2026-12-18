@@ -61,7 +61,7 @@ function request(port, method, reqPath, headers = {}, body = null) {
     const { port } = server.address();
     try {
         const publicPaths = [
-            '/', '/landing', '/app-download', '/sign-in', '/sign-in-advance',
+            '/', '/sign-in', '/sign-in-advance',
             '/sign-up', '/sign-up-advance', '/forgot-password', '/forgot-password-advance',
             '/index-classic', '/index-post', '/index-video', '/index-event',
             '/blog', '/blog-details', '/help', '/help-details', '/privacy-and-terms',
@@ -75,6 +75,12 @@ function request(port, method, reqPath, headers = {}, body = null) {
             assert.ok(res.body.includes('<!DOCTYPE html>') || res.body.includes('<html'), `Expected HTML for ${p}`);
         }
         console.log(`[PASS] All ${publicPaths.length} public/shared EJS routes rendered HTTP 200 cleanly.`);
+
+        for (const hiddenPath of ['/landing', '/app-download']) {
+            const hiddenRes = await request(port, 'GET', hiddenPath);
+            assert.strictEqual(hiddenRes.status, 404, `Expected ${hiddenPath} hidden (404) by default, got ${hiddenRes.status}`);
+        }
+        console.log('[PASS] /landing and /app-download return 404 when disabled by default.');
 
         // Protected routes redirect unauthenticated guests to /sign-in
         for (const p of ['/my-profile', '/settings', '/messaging', '/notifications', '/admin']) {

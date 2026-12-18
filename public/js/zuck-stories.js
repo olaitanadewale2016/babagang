@@ -9,9 +9,88 @@
     let storiesInstance = null;
     const seenSyncCache = new Set();
     const storyItemsLookup = new Map();
+    const storyMetaLookup = new Map();
 
     function getCurrentUserId() {
         return document.querySelector('meta[name="current-user-id"]')?.getAttribute('content') || '';
+    }
+
+    function closeZuckModalSafe() {
+        try {
+            if (storiesInstance && typeof storiesInstance.internalData?.close === 'function') {
+                storiesInstance.internalData.close();
+                return;
+            }
+        } catch {}
+        const closeBtn = document.querySelector('#zuck-modal .story-viewer:not(.next):not(.previous) .close, #zuck-modal .close');
+        if (closeBtn) {
+            closeBtn.click();
+            return;
+        }
+        const modal = document.getElementById('zuck-modal');
+        if (modal) {
+            modal.classList.remove('animated');
+            modal.style.display = 'none';
+            document.body.classList.remove('story-open');
+        }
+    }
+
+    function attachZuckSwipeClose() {
+        const modal = document.getElementById('zuck-modal');
+        if (!modal || modal.dataset.swipeBound === '1') return;
+        modal.dataset.swipeBound = '1';
+        let startX = 0;
+        let startY = 0;
+        let startTime = 0;
+
+        modal.addEventListener('touchstart', (e) => {
+            if (!e.touches || e.touches.length !== 1) return;
+            startX = e.touches[0].clientX;
+            startY = e.touches[0].clientY;
+            startTime = Date.now();
+        }, { passive: true });
+
+        modal.addEventListener('touchend', (e) => {
+            if (!e.changedTouches || !e.changedTouches.length) return;
+            const dx = e.changedTouches[0].clientX - startX;
+            const dy = e.changedTouches[0].clientY - startY;
+            const dt = Date.now() - startTime;
+            if (dt < 650 && Math.abs(dy) >= 65 && Math.abs(dy) > Math.abs(dx) * 1.35) {
+                closeZuckModalSafe();
+            }
+        }, { passive: true });
+    }
+
+    window.__attachZuckSwipeClose = attachZuckSwipeClose;
+
+    function syncOwnerOverlayControls(storyId, idx) {
+        const meta = storyMetaLookup.get(String(storyId));
+        const rawList = storyItemsLookup.get(String(storyId)) || [];
+        const rawItem = rawList[idx];
+        const viewerEl = document.querySelector(`#zuck-modal .story-viewer[data-story-id="${storyId}"]`);
+        if (!viewerEl) return;
+
+        let bar = viewerEl.querySelector('.js-zuck-owner-bar');
+        if (!meta?.isOwn || !rawItem) {
+            bar?.remove();
+            return;
+        }
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.className = 'js-zuck-owner-bar position-absolute bottom-0 start-0 end-0 p-3 d-flex align-items-center justify-content-between gap-2';
+            bar.style.zIndex = '100020';
+            bar.style.background = 'linear-gradient(0deg, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0) 100%)';
+            viewerEl.appendChild(bar);
+        }
+        const vc = Number(rawItem.viewsCount || rawItem.seenCount || 0);
+        bar.innerHTML = `
+            <button type="button" class="btn btn-sm btn-light bg-opacity-75 rounded-pill px-3 js-open-story-viewers" data-story-id="${storyId}" data-item-id="${rawItem.id}">
+                <i class="bi bi-eye-fill me-1 text-primary"></i><span>${vc} ${vc === 1 ? 'view' : 'views'}</span>
+            </button>
+            <button type="button" class="btn btn-sm btn-danger rounded-pill px-3 js-delete-story-slide" data-story-id="${storyId}" data-item-id="${rawItem.id}">
+                <i class="bi bi-trash me-1"></i>Delete
+            </button>
+        `;
     }
 
     function getActiveSlideIndex(storyId) {
@@ -62,6 +141,7 @@
     function buildStories(items) {
         const timestamp = () => Math.floor(Date.now() / 1000);
         storyItemsLookup.clear();
+        storyMetaLookup.clear();
         const mapped = (items || []).map((s) => {
             const sid = String(s.id);
             const storyItems = (s.items || []).map((it) => ({
@@ -73,9 +153,12 @@
                 link: it.link || '',
                 linkText: it.linkText || '',
                 seen: Boolean(it.seen),
+                seenCount: Number(it.viewsCount || it.seenCount || 0),
+                viewsCount: Number(it.viewsCount || it.seenCount || 0),
                 time: it.time || timestamp(),
             }));
             storyItemsLookup.set(sid, storyItems.map((it) => ({ ...it })));
+            storyMetaLookup.set(sid, { isOwn: Boolean(s.isOwn), name: s.name || 'User' });
             const unseen = storyItems.some((it) => !it.seen);
             return {
                 id: sid,
@@ -108,14 +191,22 @@
                         storiesInstance.data[storyId].currentItem = firstUnseenIdx >= 0 ? firstUnseenIdx : 0;
                     }
                     callback();
-                    markItemSeenAt(storyId, getActiveSlideIndex(storyId));
+                    attachZuckSwipeClose();
+                    const idx = getActiveSlideIndex(storyId);
+                    markItemSeenAt(storyId, idx);
+                    syncOwnerOverlayControls(storyId, idx);
                 },
                 onView(storyId) {
-                    markItemSeenAt(storyId, getActiveSlideIndex(storyId));
+                    attachZuckSwipeClose();
+                    const idx = getActiveSlideIndex(storyId);
+                    markItemSeenAt(storyId, idx);
+                    syncOwnerOverlayControls(storyId, idx);
                 },
                 onNavigateItem(storyId, _nextItemId, callback) {
                     callback();
-                    markItemSeenAt(storyId, getActiveSlideIndex(storyId));
+                    const idx = getActiveSlideIndex(storyId);
+                    markItemSeenAt(storyId, idx);
+                    syncOwnerOverlayControls(storyId, idx);
                 },
                 onEnd(storyId, callback) {
                     markItemSeenAt(storyId, getActiveSlideIndex(storyId));

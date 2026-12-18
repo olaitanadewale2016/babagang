@@ -12,6 +12,10 @@ const storySchema = new Schema({
         link: { type: String, default: '' },
         linkText: { type: String, default: '' },
         seenByUserIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
+        views: [{
+            userId: { type: Schema.Types.ObjectId, ref: 'User' },
+            viewedAt: { type: Date, default: Date.now },
+        }],
         createdAt: { type: Date, default: Date.now },
         expiresAt: {
             type: Date,

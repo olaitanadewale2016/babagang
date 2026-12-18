@@ -33,7 +33,7 @@ function extractCookie(res, prevCookie = '') {
 (async () => {
     const mongod = await MongoMemoryServer.create({
         binary: { version: '7.0.14' },
-        instance: { dbName: 'social_e2e' },
+        instance: { dbName: 'social_e2e', launchTimeout: 30000 },
     });
     process.env.MONGODB_URI = mongod.getUri('social_e2e');
 
@@ -227,7 +227,7 @@ function extractCookie(res, prevCookie = '') {
         assert.ok(!profAbout.body.includes('<!-- Card Experience START -->'), '/my-profile-about should not duplicate Experience card in sidebar');
         const profConns = await request(port, 'GET', '/my-profile-connections', { Cookie: adminCookie });
         assert.ok(!profConns.body.includes('<!-- Card Friends START -->'), '/my-profile-connections should not duplicate Friends card in sidebar');
-        assert.strictEqual((profConns.body.match(/<h5 class="card-title mb-0">Connections<\/h5>/g) || []).length, 1, '/my-profile-connections must render Connections card once');
+        assert.strictEqual((profConns.body.match(/id="tab-btn-connections"/g) || []).length, 1, '/my-profile-connections must render Connections card once');
         const profMedia = await request(port, 'GET', '/my-profile-media', { Cookie: adminCookie });
         assert.ok(!profMedia.body.includes('<!-- Card Photos START -->'), '/my-profile-media should not duplicate Photos card in sidebar');
 
@@ -867,12 +867,12 @@ function extractCookie(res, prevCookie = '') {
         assert.ok(frEvents2Res.body.includes('Filtrer par dates'), '/events-2 must translate to French');
 
         // Verify brand color stylesheet, PWA manifest, and service worker delivery
-        assert.ok(homeNavRes.body.includes('/css/color.css') && homeNavRes.body.includes('/manifest.webmanifest') && homeNavRes.body.includes('content="#0f6fec"'), 'Views must link logo color.css and PWA manifest + theme color');
+        assert.ok(homeNavRes.body.includes('/css/color.css') && homeNavRes.body.includes('/manifest.webmanifest') && homeNavRes.body.includes('content="#ffffff"'), 'Views must link logo color.css and PWA manifest + white status bar theme color');
         const manifestRes = await request(port, 'GET', '/manifest.webmanifest');
         assert.strictEqual(manifestRes.status, 200);
         const manifestJson = JSON.parse(manifestRes.body);
         assert.strictEqual(manifestJson.name, 'Babagang');
-        assert.strictEqual(manifestJson.theme_color, '#0f6fec');
+        assert.strictEqual(manifestJson.theme_color, '#ffffff');
         const swRes = await request(port, 'GET', '/sw.js');
         assert.strictEqual(swRes.status, 200);
         assert.ok(swRes.body.includes('babagang-shell-v1'), 'Service worker must serve cleanly at /sw.js');
@@ -914,6 +914,83 @@ function extractCookie(res, prevCookie = '') {
         assert.strictEqual(JSON.parse(usdAdRes.body).campaign.currency, 'USD', 'Advertiser creating USD campaign must save USD currency & rates');
 
         console.log('[PASS] Chat attachment policy, Ad pacing, PYMK, Admin CRUD + user ban, EN/FR translation, mobile/i18n/tz UI, and geo USD/NGN ad pricing verified.');
+
+        // 9. Verify new UX & Governance controls: hidden landing/app-download, admin unfollow protection, followers follow-back, story viewers & delete, legal page
+        const landingBlocked = await request(port, 'GET', '/landing');
+        assert.strictEqual(landingBlocked.status, 404, '/landing must be hidden by default');
+        const downloadBlocked = await request(port, 'GET', '/app-download');
+        assert.strictEqual(downloadBlocked.status, 404, '/app-download must be hidden by default');
+
+        const legalRes = await request(port, 'GET', '/privacy-and-terms');
+        assert.strictEqual(legalRes.status, 200);
+        assert.ok(legalRes.body.includes('Privacy Policy') && legalRes.body.includes('Terms of Service') && legalRes.body.includes('privacy@babagang.app'));
+
+        // Non-admin user cannot unfollow Founder/Admin while allowUnfollowAdmin is false
+        const { User: UserModel } = require('../models');
+        const founderDoc = await UserModel.findOne({ isFounder: true }).select('_id').lean();
+        if (founderDoc) {
+            const unfollowDenied = await request(port, 'POST', `/api/users/${founderDoc._id}/follow`, {
+                Accept: 'application/json', 'Content-Type': 'application/json', Cookie: tuCookie, 'x-csrf-token': tuCsrf,
+            }, '{}');
+            assert.strictEqual(unfollowDenied.status, 403, 'Users must not be allowed to unfollow Admin by default');
+        }
+
+        // Verify Followers tab renders cleanly
+        const connsPageRes = await request(port, 'GET', '/my-profile-connections?tab=followers', { Cookie: tuCookie });
+        assert.strictEqual(connsPageRes.status, 200);
+        assert.ok(connsPageRes.body.includes('tab-btn-followers'), 'Followers tab must render on connections page');
+
+        // Story create -> admin views -> owner checks view count & viewers -> delete
+        const storyCreateRes = await request(port, 'POST', '/api/stories', {
+            Accept: 'application/json', 'Content-Type': 'application/json', Cookie: tuCookie, 'x-csrf-token': tuCsrf,
+        }, JSON.stringify({
+            url: '/images/post/16by9/large/01.jpg',
+            previewUrl: '/images/post/16by9/large/01.jpg',
+            type: 'photo',
+            linkText: 'View update',
+        }));
+        assert.strictEqual(storyCreateRes.status, 201);
+        const createdStoryRes = JSON.parse(storyCreateRes.body).story;
+        const createdStoryItemId = createdStoryRes.items[createdStoryRes.items.length - 1]._id;
+
+        const mineStoriesRes = await request(port, 'GET', '/api/stories/mine', { Accept: 'application/json', Cookie: tuCookie });
+        assert.strictEqual(mineStoriesRes.status, 200);
+        assert.ok(JSON.parse(mineStoriesRes.body).items.some((x) => String(x.id) === String(createdStoryItemId)));
+
+        const seenRes = await request(port, 'POST', `/api/stories/${createdStoryRes._id}/items/${createdStoryItemId}/seen`, {
+            Accept: 'application/json', 'Content-Type': 'application/json', Cookie: adminCookie, 'x-csrf-token': adminCsrf,
+        }, '{}');
+        assert.strictEqual(seenRes.status, 200);
+        assert.ok(JSON.parse(seenRes.body).viewsCount >= 1);
+
+        const viewersRes = await request(port, 'GET', `/api/stories/${createdStoryRes._id}/items/${createdStoryItemId}/viewers`, {
+            Accept: 'application/json', Cookie: tuCookie,
+        });
+        assert.strictEqual(viewersRes.status, 200);
+        assert.ok(JSON.parse(viewersRes.body).viewers.length >= 1, 'Story owner must see list of viewers');
+
+        const delStoryRes = await request(port, 'DELETE', `/api/stories/${createdStoryRes._id}/items/${createdStoryItemId}`, {
+            Accept: 'application/json', Cookie: tuCookie, 'x-csrf-token': tuCsrf,
+        });
+        assert.strictEqual(delStoryRes.status, 200);
+
+        // Admin toggles allowUnfollowAdmin + showLandingPage -> verified working
+        const toggleEnableRes = await request(port, 'POST', '/admin/config', {
+            Accept: 'application/json', 'Content-Type': 'application/json', Cookie: adminCookie, 'x-csrf-token': adminCsrf,
+        }, JSON.stringify({ allowUnfollowAdmin: true, showLandingPage: true, showAppDownloadPage: true }));
+        assert.strictEqual(toggleEnableRes.status, 200);
+
+        const landingShown = await request(port, 'GET', '/landing');
+        assert.strictEqual(landingShown.status, 200, '/landing must render 200 when admin enables it');
+        const dlShown = await request(port, 'GET', '/app-download');
+        assert.strictEqual(dlShown.status, 200, '/app-download must render 200 when admin enables it');
+        if (founderDoc) {
+            const unfollowAllowed = await request(port, 'POST', `/api/users/${founderDoc._id}/follow`, {
+                Accept: 'application/json', 'Content-Type': 'application/json', Cookie: tuCookie, 'x-csrf-token': tuCsrf,
+            }, '{}');
+            assert.strictEqual(unfollowAllowed.status, 200, 'Admin unfollow succeeds when enabled by admin');
+        }
+        console.log('[PASS] Hidden landing/download defaults, admin unfollow lock, followers follow-back, story viewers/delete, and legal center verified.');
     } finally {
         server.close();
         await disconnectDB();

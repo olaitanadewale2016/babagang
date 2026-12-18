@@ -314,6 +314,18 @@
                                                 <div><h6 class="mb-0">Emergency Read-Only Mode</h6><small class="text-secondary">Freeze non-admin posts, uploads, and messages.</small></div>
                                                 <div class="form-check form-switch"><input class="form-check-input js-config-toggle" data-field="readOnlyMode" type="checkbox" <%= configDoc?.readOnlyMode ? 'checked' : '' %> <%= !can('admin:config:edit') ? 'disabled' : '' %>/></div>
                                             </li>
+                                            <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                                <div><h6 class="mb-0">Allow Unfollowing Admins &amp; Founder</h6><small class="text-secondary">When off, members cannot unfollow admin accounts.</small></div>
+                                                <div class="form-check form-switch"><input class="form-check-input js-config-toggle" data-field="allowUnfollowAdmin" type="checkbox" <%= configDoc?.allowUnfollowAdmin ? 'checked' : '' %> <%= !can('admin:config:edit') ? 'disabled' : '' %>/></div>
+                                            </li>
+                                            <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                                <div><h6 class="mb-0">Show Landing Page (/landing)</h6><small class="text-secondary">Hidden by default until enabled here.</small></div>
+                                                <div class="form-check form-switch"><input class="form-check-input js-config-toggle" data-field="showLandingPage" type="checkbox" <%= configDoc?.showLandingPage ? 'checked' : '' %> <%= !can('admin:config:edit') ? 'disabled' : '' %>/></div>
+                                            </li>
+                                            <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                                <div><h6 class="mb-0">Show App Download Page (/app-download)</h6><small class="text-secondary">Hidden by default until enabled here.</small></div>
+                                                <div class="form-check form-switch"><input class="form-check-input js-config-toggle" data-field="showAppDownloadPage" type="checkbox" <%= configDoc?.showAppDownloadPage ? 'checked' : '' %> <%= !can('admin:config:edit') ? 'disabled' : '' %>/></div>
+                                            </li>
                                         </ul>
                                     </div>
                                 </div>

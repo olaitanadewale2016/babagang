@@ -328,7 +328,7 @@
 
 <!-- Modal create Story START -->
 <div aria-hidden="true" class="modal fade" id="modalCreateStory" tabindex="-1">
-    <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
         <form class="modal-content js-story-create-form">
             <div class="modal-header">
                 <h5 class="modal-title"><%= t('postStory') %></h5>
@@ -336,15 +336,27 @@
             </div>
             <div class="modal-body">
                 <div class="mb-3">
-                    <label class="form-label"><%= t('publishStoryTitle') %></label>
-                    <div class="dropzone dropzone-default card shadow-none js-r2-dropzone" data-purpose="story" data-dropzone='{"maxFiles":1}'>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <label class="form-label mb-0 fw-semibold"><%= t('publishStoryTitle') %></label>
+                        <label class="btn btn-xs btn-primary-soft mb-0" style="cursor:pointer;">
+                            <i class="bi bi-camera-video me-1"></i>Choose Photo / Video
+                            <input type="file" id="storyQuickFileInput" accept="image/*,video/*" hidden/>
+                        </label>
+                    </div>
+                    <div id="storyLocalPreviewWrap" class="rounded border overflow-hidden mb-2 d-none position-relative bg-dark text-center" style="max-height: 260px;">
+                        <img id="storyLocalPreviewImg" src="" alt="Story preview" class="img-fluid d-none" style="max-height: 260px; object-fit: contain;"/>
+                        <video id="storyLocalPreviewVid" controls muted playsinline class="w-100 d-none" style="max-height: 260px;"></video>
+                        <span id="storyUploadStatusBadge" class="badge bg-dark bg-opacity-75 text-white position-absolute top-0 start-0 m-2">Preparing...</span>
+                        <button type="button" id="storyClearMediaBtn" class="btn btn-xs btn-danger position-absolute top-0 end-0 m-2" title="Clear media"><i class="bi bi-x-lg"></i></button>
+                    </div>
+                    <div class="dropzone dropzone-default card shadow-none js-r2-dropzone" id="storyDropzoneBox" data-purpose="story" data-dropzone='{"maxFiles":1,"acceptedFiles":"image/*,video/*"}'>
                         <div class="dz-message">
-                            <i class="bi bi-camera display-3"></i>
+                            <i class="bi bi-camera-reels display-3"></i>
                             <p><%= t('dragStoryHint') %></p>
                         </div>
                     </div>
                 </div>
-                <div class="row g-2">
+                <div class="row g-2 mb-3">
                     <div class="col-sm-6">
                         <input type="url" name="link" class="form-control" placeholder="Optional link URL"/>
                     </div>
@@ -352,14 +364,41 @@
                         <input type="text" name="linkText" class="form-control" placeholder="Link label (e.g. Learn more)"/>
                     </div>
                 </div>
+                <div class="border-top pt-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="mb-0 fw-semibold">My Active Statuses (24h)</h6>
+                        <span class="badge bg-primary bg-opacity-10 text-primary" id="myActiveStoriesCount">0</span>
+                    </div>
+                    <div id="myActiveStoriesList" class="vstack gap-2">
+                        <p class="small text-secondary mb-0">No active status items yet.</p>
+                    </div>
+                </div>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-danger-soft me-2" data-bs-dismiss="modal" type="button"><%= t('cancelBtn') %></button>
-                <button class="btn btn-success-soft" type="submit"><%= t('shareStoryBtn') %></button>
+                <button class="btn btn-success-soft" id="storySubmitBtn" type="submit"><%= t('shareStoryBtn') %></button>
             </div>
         </form>
     </div>
 </div>
+
+<!-- Modal Story Viewers START -->
+<div aria-hidden="true" class="modal fade" id="modalStoryViewers" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-eye-fill text-primary me-2"></i>Viewed by <span id="storyViewersTotalBadge" class="badge bg-primary bg-opacity-10 text-primary ms-1">0</span></h5>
+                <button aria-label="Close" class="btn-close" data-bs-dismiss="modal" type="button"></button>
+            </div>
+            <div class="modal-body p-0">
+                <ul class="list-group list-group-flush" id="storyViewersList">
+                    <li class="list-group-item text-secondary small text-center py-3">No views yet.</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+<!-- Modal Story Viewers END -->
 
 <!-- Modal Report Content START -->
 <div aria-hidden="true" class="modal fade" id="modalReportContent" tabindex="-1">
@@ -442,7 +481,7 @@
                     <div class="d-flex align-items-center gap-3">
                         <img id="shareFeedPreviewThumb" src="" alt="" class="rounded d-none flex-shrink-0" style="width: 64px; height: 64px; object-fit: cover;"/>
                         <div class="overflow-hidden">
-                            <div class="small fw-semibold text-body" id="shareFeedPreviewAuthor"></div>
+                            <div class="fw-semibold fs-6 text-body" id="shareFeedPreviewAuthor"></div>
                             <p class="small text-secondary mb-0 text-truncate" id="shareFeedPreviewSnippet"></p>
                         </div>
                     </div>
@@ -472,8 +511,8 @@
                     <div class="d-flex align-items-center gap-2">
                         <img id="dmSharePreviewThumb" src="" alt="" class="rounded d-none flex-shrink-0" style="width: 48px; height: 48px; object-fit: cover;"/>
                         <div class="overflow-hidden">
-                            <div class="small fw-semibold" id="dmSharePreviewAuthor"></div>
-                            <div class="smaller text-secondary text-truncate" id="dmSharePreviewSnippet"></div>
+                            <div class="fw-semibold fs-6" id="dmSharePreviewAuthor"></div>
+                            <div class="small text-secondary text-truncate" id="dmSharePreviewSnippet"></div>
                         </div>
                     </div>
                 </div>

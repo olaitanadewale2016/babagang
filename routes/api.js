@@ -97,6 +97,13 @@ router.post('/media/confirm', requireAuth, requirePermission(PERMISSIONS.MEDIA_U
             userId: req.user._id,
             assetId: req.body.assetId,
         });
+        if (req.body.thumbUrl && typeof req.body.thumbUrl === 'string' && req.body.thumbUrl.length < 1000) {
+            await MediaAsset.updateOne(
+                { _id: asset._id, uploaderId: req.user._id },
+                { $set: { 'variants.thumbUrl': sanitizePlain(req.body.thumbUrl, 1000) } }
+            );
+            asset.variants = { ...(asset.variants || {}), thumbUrl: sanitizePlain(req.body.thumbUrl, 1000) };
+        }
         return res.json({ ok: true, asset });
     } catch (err) {
         return res.status(400).json({ ok: false, error: err.message });
@@ -729,18 +736,40 @@ router.get('/stories/suggested', async (req, res) => {
     return res.json({ ok: true, stories: suggested });
 });
 
+router.get('/stories/mine', requireAuth, async (req, res) => {
+    const now = new Date();
+    const nowMs = now.getTime();
+    const story = await Story.findOne({ authorId: req.user._id, expiresAt: { $gt: now } }).lean();
+    if (!story) return res.json({ ok: true, storyId: null, items: [] });
+    const items = filterActiveStoryItems(story, nowMs).map((it) => ({
+        id: String(it._id),
+        storyId: String(story._id),
+        type: it.type || 'photo',
+        src: it.url,
+        preview: it.previewUrl || it.url,
+        durationSec: it.durationSec || 5,
+        link: it.link || '',
+        linkText: it.linkText || '',
+        viewsCount: Math.max((it.seenByUserIds || []).length, (it.views || []).length),
+        createdAt: it.createdAt || story.updatedAt,
+        expiresAt: it.expiresAt || story.expiresAt,
+    }));
+    return res.json({ ok: true, storyId: String(story._id), items });
+});
+
 router.post('/stories', requireAuth, requirePermission(PERMISSIONS.STORY_CREATE), async (req, res) => {
-    const { assetId, url, type = 'photo', link = '', linkText = '', durationSec = 5 } = req.body;
+    const { assetId, url, previewUrl = '', type = 'photo', link = '', linkText = '', durationSec = 5 } = req.body;
     if (!url) return res.status(400).json({ ok: false, error: 'Story media is required.' });
 
     const nowMs = Date.now();
     const itemExpiresAt = new Date(nowMs + 24 * 60 * 60 * 1000);
+    const cleanPreview = sanitizePlain(previewUrl || '', 1000) || url;
     const newItem = {
         mediaId: assetId || null,
         type: type === 'video' ? 'video' : 'photo',
         url,
-        previewUrl: url,
-        durationSec: Number(durationSec) || 5,
+        previewUrl: cleanPreview,
+        durationSec: Math.min(60, Math.max(3, Number(durationSec) || 5)),
         link: sanitizePlain(link, 300),
         linkText: sanitizePlain(linkText, 80),
         createdAt: new Date(nowMs),
@@ -765,11 +794,63 @@ router.post('/stories', requireAuth, requirePermission(PERMISSIONS.STORY_CREATE)
 });
 
 router.post('/stories/:storyId/items/:itemId/seen', requireAuth, async (req, res) => {
-    await Story.updateOne(
-        { _id: req.params.storyId, 'items._id': req.params.itemId },
-        { $addToSet: { 'items.$.seenByUserIds': req.user._id } }
-    );
-    return res.json({ ok: true });
+    const story = await Story.findOne({ _id: req.params.storyId, 'items._id': req.params.itemId });
+    if (!story) return res.json({ ok: true });
+    const item = story.items.id(req.params.itemId);
+    if (!item) return res.json({ ok: true });
+    const viewerStr = String(req.user._id);
+    const isAuthor = String(story.authorId) === viewerStr;
+    if (!isAuthor) {
+        const alreadySeen = (item.seenByUserIds || []).some((id) => String(id) === viewerStr);
+        if (!alreadySeen) item.seenByUserIds.push(req.user._id);
+        item.views = Array.isArray(item.views) ? item.views : [];
+        const hasViewRecord = item.views.some((v) => String(v.userId) === viewerStr);
+        if (!hasViewRecord) item.views.push({ userId: req.user._id, viewedAt: new Date() });
+        await story.save();
+    }
+    const viewsCount = Math.max((item.seenByUserIds || []).length, (item.views || []).length);
+    return res.json({ ok: true, viewsCount });
+});
+
+router.get('/stories/:storyId/items/:itemId/viewers', requireAuth, async (req, res) => {
+    const story = await Story.findOne({ _id: req.params.storyId, 'items._id': req.params.itemId }).lean();
+    if (!story) return res.status(404).json({ ok: false, error: 'Story not found.' });
+    const isOwner = String(story.authorId) === String(req.user._id);
+    const canModerate = req.user.role === 'admin' || req.user.role === 'super_admin' || req.user.role === 'moderator';
+    if (!isOwner && !canModerate) {
+        return res.status(403).json({ ok: false, error: 'Only the story owner can inspect viewers.' });
+    }
+    const item = (story.items || []).find((it) => String(it._id) === String(req.params.itemId));
+    if (!item) return res.status(404).json({ ok: false, error: 'Status item not found.' });
+
+    const viewerTimeMap = new Map();
+    (item.views || []).forEach((v) => {
+        if (v && v.userId) viewerTimeMap.set(String(v.userId), v.viewedAt || item.createdAt);
+    });
+    (item.seenByUserIds || []).forEach((uid) => {
+        const key = String(uid);
+        if (key !== String(story.authorId) && !viewerTimeMap.has(key)) {
+            viewerTimeMap.set(key, item.createdAt);
+        }
+    });
+
+    const viewerIds = Array.from(viewerTimeMap.keys()).filter((id) => id !== String(story.authorId));
+    const users = viewerIds.length
+        ? await User.find({ _id: { $in: viewerIds }, status: 'active' })
+            .select('firstName lastName username avatarUrl isVerifiedBadge planTier headline')
+            .lean()
+        : [];
+    const viewers = users.map((u) => ({
+        _id: u._id,
+        fullName: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username,
+        username: u.username,
+        avatarUrl: u.avatarUrl || '/images/avatar/placeholder.jpg',
+        isVerified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
+        headline: u.headline || '',
+        viewedAt: viewerTimeMap.get(String(u._id)) || null,
+    })).sort((a, b) => new Date(b.viewedAt || 0).getTime() - new Date(a.viewedAt || 0).getTime());
+
+    return res.json({ ok: true, viewsCount: viewers.length, viewers });
 });
 
 router.delete('/stories/:storyId/items/:itemId', requireAuth, async (req, res) => {
@@ -1277,13 +1358,23 @@ router.post('/users/:id/follow', requireAuth, async (req, res) => {
     if (String(targetId) === String(req.user._id)) {
         return res.status(400).json({ ok: false, error: 'Cannot follow yourself.' });
     }
-    const targetUser = await User.findById(targetId).select('_id status followersCount').lean();
+    const targetUser = await User.findById(targetId).select('_id status followersCount role isFounder').lean();
     if (!targetUser || targetUser.status !== 'active') {
         return res.status(404).json({ ok: false, error: 'User not found.' });
     }
 
+    const isProtectedAdmin = Boolean(targetUser.isFounder || targetUser.role === 'admin' || targetUser.role === 'super_admin');
+    const allowUnfollowAdmin = Boolean(req.platformConfig?.allowUnfollowAdmin);
+    const viewerIsAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
+
     const existing = await Follow.findOne({ followerId: req.user._id, targetType: 'user', targetId });
     if (existing) {
+        if (isProtectedAdmin && !allowUnfollowAdmin && !viewerIsAdmin) {
+            return res.status(403).json({
+                ok: false,
+                error: 'You cannot unfollow Babagang admin accounts unless permitted by an administrator.',
+            });
+        }
         await Follow.deleteOne({ _id: existing._id });
         const [viewerDoc, targetDoc] = await Promise.all([
             User.findOneAndUpdate(
@@ -1301,6 +1392,7 @@ router.post('/users/:id/follow', requireAuth, async (req, res) => {
         return res.json({
             ok: true,
             following: false,
+            canUnfollow: !(isProtectedAdmin && !allowUnfollowAdmin && !viewerIsAdmin),
             followersCount: targetDoc?.followersCount ?? Math.max(0, (targetUser.followersCount || 0) - 1),
             followingCount: viewerDoc?.followingCount ?? Math.max(0, (req.user.followingCount || 0) - 1),
         });
@@ -1336,6 +1428,7 @@ router.post('/users/:id/follow', requireAuth, async (req, res) => {
     return res.json({
         ok: true,
         following: true,
+        canUnfollow: !(isProtectedAdmin && !allowUnfollowAdmin && !viewerIsAdmin),
         followersCount: targetDoc?.followersCount ?? ((targetUser.followersCount || 0) + 1),
         followingCount: viewerDoc?.followingCount ?? ((req.user.followingCount || 0) + 1),
     });

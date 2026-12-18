@@ -18321,9 +18321,80 @@ html[data-bs-theme="dark"] .kivi-map-mode-pill {
 .toast-chat {
   bottom: var(--kb-offset, 0px) !important;
 }
-.modal.show .modal-dialog-scrollable .modal-content,
-.offcanvas.show {
+.modal.show .modal-dialog-scrollable .modal-content {
   max-height: calc(var(--vvh, 100dvh) - 1rem);
+}
+.offcanvas.show,
+.offcanvas-lg.show {
+  height: 100vh !important;
+  height: var(--vvh, 100dvh) !important;
+  max-height: var(--vvh, 100dvh) !important;
+}
+/* Solid PWA status bar / safe-area top fill */
+header.fixed-top,
+header.header-static {
+  background-color: var(--bs-mode, #ffffff) !important;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+@media (display-mode: standalone) {
+  body {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+}
+/* Constrain 9:16 & tall portrait photos cleanly in feed */
+.feed-single-photo-wrap {
+  background-color: var(--bs-tertiary-bg, #eff2f6);
+  max-height: 460px;
+}
+.feed-single-photo-img {
+  width: 100%;
+  max-height: 460px;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto;
+}
+@media (max-width: 575.98px) {
+  .feed-single-photo-wrap,
+  .feed-single-photo-img {
+    max-height: 410px;
+  }
+}
+/* WebRTC call stage & mobile portrait responsive UI */
+.call-stage-shell {
+  min-height: 320px;
+}
+.call-local-pip {
+  width: 136px;
+  height: 98px;
+}
+@media (max-width: 767.98px) {
+  #modalActiveCallDialog .modal-content {
+    height: 100dvh;
+    min-height: 100dvh;
+    border-radius: 0 !important;
+  }
+  .call-stage-shell {
+    min-height: calc(var(--vvh, 100dvh) - 148px) !important;
+    height: 100% !important;
+  }
+  #callStageGrid .js-tile-box {
+    min-height: calc(var(--vvh, 100dvh) - 190px);
+  }
+  .call-local-pip {
+    width: 98px !important;
+    height: 142px !important;
+    bottom: 0.75rem !important;
+    right: 0.75rem !important;
+  }
+}
+/* Bottom-right PWA install card */
+.pwa-install-popup {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  width: min(340px, calc(100vw - 2rem));
+  z-index: 1080;
 }
 @media (hover: hover) {
   .js-react-wrapper:hover .js-react-tray {

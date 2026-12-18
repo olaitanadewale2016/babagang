@@ -26,21 +26,21 @@ const isGoing = ev.viewerRsvpStatus === 'going';
             <p class="small mb-2"><i class="bi bi-geo-alt pe-1"></i> <%= ev.location || (ev.isOnline ? 'Online' : 'TBA') %><% if (typeof ev.distanceKm === 'number') { %> <span class="text-primary fw-semibold">· <%= ev.distanceKm < 1 ? (Math.round(ev.distanceKm * 1000) + ' m away') : (ev.distanceKm.toFixed(1) + ' km away') %></span><% } %></p>
 
             <!-- Avatar group START -->
-            <ul class="avatar-group list-unstyled align-items-center mb-0 mt-auto">
-                <% (ev.attendeeAvatars || []).forEach(function(att) { %>
-                <li class="avatar avatar-xs">
-                    <img alt="<%= att.fullName %>" class="avatar-img rounded-circle" src="<%= att.avatarUrl %>"/>
-                </li>
-                <% }) %>
-                <% if ((ev.extraAttendeesCount || 0) > 0) { %>
-                <li class="avatar avatar-xs">
-                    <div class="avatar-img rounded-circle bg-primary"><span class="smaller text-white position-absolute top-50 start-50 translate-middle">+<%= ev.extraAttendeesCount %></span></div>
-                </li>
-                <% } %>
-                <li class="ms-3">
-                    <small class="js-event-attending-label"><%= ((ev.goingCount || 0) + (ev.interestedCount || 0)) %> <%= t('attendingLower') %></small>
-                </li>
-            </ul>
+            <div class="d-flex align-items-center flex-wrap gap-2 mt-auto">
+                <ul class="avatar-group list-unstyled align-items-center mb-0 flex-shrink-0">
+                    <% (ev.attendeeAvatars || []).forEach(function(att) { %>
+                    <li class="avatar avatar-xs">
+                        <img alt="<%= att.fullName %>" class="avatar-img rounded-circle" src="<%= att.avatarUrl %>"/>
+                    </li>
+                    <% }) %>
+                    <% if ((ev.extraAttendeesCount || 0) > 0) { %>
+                    <li class="avatar avatar-xs">
+                        <div class="avatar-img rounded-circle bg-primary"><span class="smaller text-white position-absolute top-50 start-50 translate-middle">+<%= ev.extraAttendeesCount %></span></div>
+                    </li>
+                    <% } %>
+                </ul>
+                <small class="text-secondary js-event-attending-label"><%= ((ev.goingCount || 0) + (ev.interestedCount || 0)) %> <%= t('attendingLower') %></small>
+            </div>
             <!-- Avatar group END -->
 
             <!-- Button -->

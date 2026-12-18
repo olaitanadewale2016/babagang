@@ -154,29 +154,29 @@
                             </div>
                         </div>
                         <div id="chatToastAttachmentPreview" class="small text-primary mt-1 d-none"></div>
-                        <div class="mt-auto pt-2">
-                            <form id="chatToastForm">
+                        <div class="mt-auto pt-2 border-top">
+                            <form id="chatToastForm" class="d-flex align-items-end gap-2">
                                 <input type="hidden" id="chatToastConvId"/>
                                 <input type="hidden" id="chatToastPeerId"/>
-                                <textarea id="chatToastInput" class="form-control mb-0" data-autoresize="" placeholder="Type a message" rows="1" style="resize: none;"></textarea>
-                                <div class="d-flex align-items-center mt-2 position-relative">
+                                <div class="d-flex align-items-center gap-1 flex-shrink-0 pb-1">
                                     <div class="dropup">
-                                        <button class="btn btn-sm btn-danger-soft me-2" type="button" data-bs-toggle="dropdown" title="Emoji"><i class="fa-solid fa-face-smile fs-6"></i></button>
+                                        <button class="btn btn-sm btn-light rounded-circle icon-xs p-0 d-flex align-items-center justify-content-center text-warning" type="button" data-bs-toggle="dropdown" title="Emoji"><i class="fa-solid fa-face-smile"></i></button>
                                         <div class="dropdown-menu p-2 shadow-sm">
-                                            <div class="d-flex gap-2">
-                                                <% ['😊','👍','❤️','🔥','😂','🎉','🙌'].forEach(function(em) { %>
+                                            <div class="d-flex flex-wrap gap-1" style="min-width: 170px;">
+                                                <% ['😊','👍','❤️','🔥','😂','🎉','🙌','😍','🙏'].forEach(function(em) { %>
                                                 <button type="button" class="btn btn-sm btn-light p-1 js-insert-emoji" data-target="#chatToastInput" data-emoji="<%= em %>"><%= em %></button>
                                                 <% }) %>
                                             </div>
                                         </div>
                                     </div>
                                     <% const _chatWidgetAccept = (typeof chatUploadConfig !== 'undefined' && chatUploadConfig.allowOtherFileTypes) ? 'image/*,video/mp4,video/webm,audio/*,.pdf,.txt,.zip' : 'image/*'; %>
-                                    <label class="btn btn-sm btn-secondary-soft me-2 mb-0" title="<%= (typeof chatUploadConfig !== 'undefined' && chatUploadConfig.allowOtherFileTypes) ? 'Attach file' : 'Attach image' %>" style="cursor:pointer;">
-                                        <i class="fa-solid fa-paperclip fs-6"></i>
+                                    <label class="btn btn-sm btn-light rounded-circle icon-xs p-0 d-flex align-items-center justify-content-center text-secondary mb-0" title="<%= (typeof chatUploadConfig !== 'undefined' && chatUploadConfig.allowOtherFileTypes) ? 'Attach file' : 'Attach image' %>" style="cursor:pointer;">
+                                        <i class="fa-solid fa-paperclip"></i>
                                         <input type="file" id="chatToastFileInput" accept="<%= _chatWidgetAccept %>" hidden/>
                                     </label>
-                                    <button class="btn btn-sm btn-primary ms-auto flex-shrink-0" type="submit" aria-label="Send message" title="Send"><i class="fa-solid fa-paper-plane fs-6"></i></button>
                                 </div>
+                                <textarea id="chatToastInput" class="form-control form-control-sm rounded-pill px-3 py-1 flex-grow-1 mb-0" data-autoresize="" placeholder="Type a message..." rows="1" style="resize: none; min-width: 0;"></textarea>
+                                <button class="btn btn-sm btn-primary rounded-circle icon-sm p-0 d-flex align-items-center justify-content-center flex-shrink-0" type="submit" aria-label="Send message" title="Send"><i class="fa-solid fa-paper-plane"></i></button>
                             </form>
                         </div>
                     </div>
@@ -209,31 +209,33 @@
                                         data-name="<%= mname %>"
                                         data-avatar="<%= mc.avatarUrl || '/images/avatar/01.jpg' %>"
                                         data-search="<%= (mname + ' ' + mc.username).toLowerCase() %>">
-                                    <img src="<%= mc.avatarUrl || '/images/avatar/01.jpg' %>" alt="" class="avatar-img rounded-circle" style="width:26px;height:26px;object-fit:cover;"/>
-                                    <span class="small fw-semibold text-truncate"><%= mname %><% if (isVerifiedUser(mc)) { %><i class="bi bi-patch-check-fill text-success small ms-1"></i><% } %></span>
-                                    <span class="smaller text-secondary ms-auto">@<%= mc.username %></span>
+                                    <img src="<%= mc.avatarUrl || '/images/avatar/01.jpg' %>" alt="" class="avatar-img rounded-circle" style="width:30px;height:30px;object-fit:cover;"/>
+                                    <span class="fw-semibold text-truncate" style="font-size:0.95rem;"><%= mname %><% if (isVerifiedUser(mc)) { %><i class="bi bi-patch-check-fill text-success small ms-1"></i><% } %></span>
+                                    <span class="small text-secondary ms-auto">@<%= mc.username %></span>
                                 </button>
                                 <% }) %>
                             </div>
                         </div>
                         <div id="newChatAttachPreview" class="small text-primary mb-1 d-none"></div>
-                        <div class="d-flex align-items-end gap-2">
-                            <textarea id="newChatMessageInput" class="form-control mb-0 flex-grow-1" data-autoresize="" placeholder="Type a message" rows="1" spellcheck="false" style="resize: none;"></textarea>
-                            <div class="dropup flex-shrink-0">
-                                <button class="btn btn-sm btn-danger-soft" type="button" data-bs-toggle="dropdown" title="Emoji"><i class="fa-solid fa-face-smile fs-6"></i></button>
-                                <div class="dropdown-menu p-2 shadow-sm">
-                                    <div class="d-flex gap-2">
-                                        <% ['😊','👍','❤️','🔥','😂','🎉'].forEach(function(em) { %>
-                                        <button type="button" class="btn btn-sm btn-light p-1 js-insert-emoji" data-target="#newChatMessageInput" data-emoji="<%= em %>"><%= em %></button>
-                                        <% }) %>
+                        <div class="d-flex align-items-end gap-2 pt-1 border-top">
+                            <div class="d-flex align-items-center gap-1 flex-shrink-0 pb-1">
+                                <div class="dropup">
+                                    <button class="btn btn-sm btn-light rounded-circle icon-xs p-0 d-flex align-items-center justify-content-center text-warning" type="button" data-bs-toggle="dropdown" title="Emoji"><i class="fa-solid fa-face-smile"></i></button>
+                                    <div class="dropdown-menu p-2 shadow-sm">
+                                        <div class="d-flex flex-wrap gap-1" style="min-width: 170px;">
+                                            <% ['😊','👍','❤️','🔥','😂','🎉','🙌','🙏'].forEach(function(em) { %>
+                                            <button type="button" class="btn btn-sm btn-light p-1 js-insert-emoji" data-target="#newChatMessageInput" data-emoji="<%= em %>"><%= em %></button>
+                                            <% }) %>
+                                        </div>
                                     </div>
                                 </div>
+                                <label class="btn btn-sm btn-light rounded-circle icon-xs p-0 d-flex align-items-center justify-content-center text-secondary mb-0" title="<%= (typeof chatUploadConfig !== 'undefined' && chatUploadConfig.allowOtherFileTypes) ? 'Attach file' : 'Attach image' %>" style="cursor:pointer;">
+                                    <i class="fa-solid fa-paperclip"></i>
+                                    <input type="file" id="newChatFileInput" accept="<%= _chatWidgetAccept %>" hidden/>
+                                </label>
                             </div>
-                            <label class="btn btn-sm btn-secondary-soft mb-0 flex-shrink-0" title="<%= (typeof chatUploadConfig !== 'undefined' && chatUploadConfig.allowOtherFileTypes) ? 'Attach file' : 'Attach image' %>" style="cursor:pointer;">
-                                <i class="fa-solid fa-paperclip fs-6"></i>
-                                <input type="file" id="newChatFileInput" accept="<%= _chatWidgetAccept %>" hidden/>
-                            </label>
-                            <button class="btn btn-sm btn-primary flex-shrink-0" type="submit" aria-label="Send message" title="Send"><i class="fa-solid fa-paper-plane fs-6"></i></button>
+                            <textarea id="newChatMessageInput" class="form-control form-control-sm rounded-pill px-3 py-1 mb-0 flex-grow-1" data-autoresize="" placeholder="Type a message..." rows="1" spellcheck="false" style="resize: none; min-width: 0;"></textarea>
+                            <button class="btn btn-sm btn-primary rounded-circle icon-sm p-0 d-flex align-items-center justify-content-center flex-shrink-0" type="submit" aria-label="Send message" title="Send"><i class="fa-solid fa-paper-plane"></i></button>
                         </div>
                     </form>
                 </div>
@@ -269,15 +271,15 @@
 
     <!-- WebRTC Active Call Modal START -->
     <div class="modal fade" id="modalActiveCall" tabindex="-1" data-bs-backdrop="static" aria-hidden="true">
-      <div class="modal-dialog modal-dialog-centered modal-lg" id="modalActiveCallDialog">
-        <div class="modal-content">
-          <div class="modal-header border-0 pb-2">
+      <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-md-down" id="modalActiveCallDialog">
+        <div class="modal-content d-flex flex-column h-100">
+          <div class="modal-header border-0 pb-2 flex-shrink-0">
             <div class="d-flex align-items-center gap-2 overflow-hidden">
               <div class="avatar avatar-sm flex-shrink-0 d-none" id="activeCallHeaderAvatarWrap">
                 <img id="activeCallPeerAvatar" src="/images/avatar/placeholder.jpg" alt="" class="avatar-img rounded-circle"/>
               </div>
               <div class="overflow-hidden">
-                <h6 class="mb-0 text-truncate" id="activeCallPeerName">In Call</h6>
+                <h6 class="mb-0 fs-6 fw-semibold text-truncate" id="activeCallPeerName">In Call</h6>
                 <small class="text-secondary" id="callStatusText">Connecting...</small>
               </div>
             </div>
@@ -285,26 +287,27 @@
               <button type="button" class="btn btn-sm btn-primary-soft js-webrtc-toggle-roster d-none" id="callRosterToggleBtn" title="Members &amp; Ring">
                 <i class="bi bi-people-fill me-1"></i><span id="callRosterCountBadge">1</span>
               </button>
-              <button type="button" class="btn btn-sm btn-secondary-soft js-webrtc-toggle-expand" id="callExpandBtn" title="Expand / Minimize">
+              <button type="button" class="btn btn-sm btn-secondary-soft js-webrtc-toggle-expand d-none d-md-inline-flex" id="callExpandBtn" title="Expand / Minimize">
                 <i class="bi bi-arrows-fullscreen"></i>
               </button>
               <button type="button" class="btn-close js-webrtc-end" aria-label="End call"></button>
             </div>
           </div>
-          <div class="modal-body pt-1">
-            <div class="row g-3">
-              <div class="col-12" id="callStageCol">
-                <div id="callStageContainer" class="position-relative bg-dark rounded overflow-hidden d-flex align-items-center justify-content-center p-3" style="min-height: 320px;">
-                  <div id="callStageGrid" class="row g-3 w-100 justify-content-center align-items-center"></div>
+          <div class="modal-body pt-1 flex-grow-1 d-flex flex-column overflow-hidden">
+            <div class="row g-3 flex-grow-1 h-100 m-0">
+              <div class="col-12 d-flex flex-column p-0 p-md-2" id="callStageCol">
+                <div id="callStageContainer" class="call-stage-shell position-relative bg-dark rounded overflow-hidden d-flex align-items-center justify-content-center p-2 p-md-3 flex-grow-1 w-100">
+                  <div id="callStageGrid" class="row g-2 g-md-3 w-100 h-100 justify-content-center align-items-center"></div>
                   <div id="callRemoteAudioPool" class="d-none"></div>
-                  <!-- Local Self PIP (shows camera OR profile card when camera is off/inactive) -->
-                  <div id="localCallWrap" class="position-absolute bottom-0 end-0 m-3 rounded overflow-hidden border border-light shadow-sm bg-secondary bg-opacity-25 d-flex align-items-center justify-content-center" style="width: 132px; height: 96px; z-index: 5;">
-                    <video id="localCallVideo" autoplay muted playsinline class="w-100 h-100 object-fit-cover d-none"></video>
+                  <audio id="localCallMonitorAudio" autoplay playsinline muted class="d-none"></audio>
+                  <!-- Local Self PIP (portrait-ratio friendly on mobile, mirrors camera, shows mic indicator) -->
+                  <div id="localCallWrap" class="call-local-pip position-absolute bottom-0 end-0 m-2 m-md-3 rounded overflow-hidden border border-2 border-light shadow bg-dark d-flex align-items-center justify-content-center" style="z-index: 8;">
+                    <video id="localCallVideo" autoplay muted playsinline class="w-100 h-100 object-fit-cover d-none" style="transform: scaleX(-1);"></video>
                     <div id="localCallOffCard" class="w-100 h-100 d-flex flex-column align-items-center justify-content-center bg-dark bg-opacity-75 text-white p-2 text-center">
                       <div class="avatar avatar-sm mb-1">
                         <img id="localCallAvatar" src="<%= (typeof currentUser !== 'undefined' && currentUser && currentUser.avatarUrl) ? currentUser.avatarUrl : '/images/avatar/placeholder.jpg' %>" alt="" class="avatar-img rounded-circle"/>
                       </div>
-                      <div class="smaller">You</div>
+                      <div class="small fw-semibold">You</div>
                     </div>
                   </div>
                 </div>
@@ -322,12 +325,15 @@
               </div>
             </div>
           </div>
-          <div class="modal-footer border-0 justify-content-center gap-3 pt-1">
+          <div class="modal-footer border-0 justify-content-center gap-3 pt-2 pb-3 flex-shrink-0">
             <button type="button" class="btn btn-secondary-soft rounded-circle icon-md js-webrtc-toggle-mic" title="Mute / Unmute mic">
               <i class="bi bi-mic-fill"></i>
             </button>
             <button type="button" class="btn btn-secondary-soft rounded-circle icon-md js-webrtc-toggle-cam" title="Turn camera on / off">
               <i class="bi bi-camera-video-fill"></i>
+            </button>
+            <button type="button" class="btn btn-secondary-soft rounded-circle icon-md js-webrtc-toggle-monitor" id="callMonitorSelfBtn" title="Hear myself (mic monitor)">
+              <i class="bi bi-headphones"></i>
             </button>
             <button type="button" class="btn btn-danger rounded-circle icon-md js-webrtc-end" title="Leave / End call">
               <i class="bi bi-telephone-x-fill"></i>

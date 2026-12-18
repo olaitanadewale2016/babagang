@@ -53,8 +53,11 @@ const DICTIONARY = {
         discoverNews: 'Discover & News',
         noSuggestions: 'No suggestions right now.',
         follow: 'Follow',
+        followBack: 'Follow back',
         unfollow: 'Unfollow',
         followingBtn: 'Following',
+        followersTitle: 'Followers',
+        noFollowersProfileYet: 'No followers yet.',
         connect: 'Connect',
         connected: 'Connected',
         requested: 'Requested',
@@ -451,8 +454,11 @@ const DICTIONARY = {
         discoverNews: 'Découvrir et actualités',
         noSuggestions: 'Aucune suggestion pour le moment.',
         follow: 'Suivre',
+        followBack: 'Suivre en retour',
         unfollow: 'Ne plus suivre',
         followingBtn: 'Abonné',
+        followersTitle: 'Abonnés',
+        noFollowersProfileYet: 'Aucun abonné pour le moment.',
         connect: 'Se connecter',
         connected: 'Connecté',
         requested: 'Demandé',
@@ -805,7 +811,16 @@ function createTranslator(lang = 'en') {
     const code = normalizeLanguage(lang);
     const pack = DICTIONARY[code] || DICTIONARY.en;
     return function t(key, fallback = '') {
-        return pack[key] || DICTIONARY.en[key] || fallback || key;
+        let template = pack[key] || DICTIONARY.en[key];
+        if (!template) {
+            return (typeof fallback === 'string' && fallback) ? fallback : key;
+        }
+        if (fallback && typeof fallback === 'object') {
+            Object.keys(fallback).forEach((k) => {
+                template = template.replace(new RegExp(`\\{${k}\\}`, 'g'), String(fallback[k] ?? ''));
+            });
+        }
+        return template;
     };
 }
 

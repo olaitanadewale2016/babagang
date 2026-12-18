@@ -21,7 +21,7 @@ let configCache = { doc: null, loadedAt: 0 };
 
 async function getRoleDefinitionsMap() {
     if (!isDbConnected()) return null;
-    if (roleCache.map && Date.now() - roleCache.loadedAt < 60_000) {
+    if (roleCache.map && Date.now() - roleCache.loadedAt < 300_000) {
         return roleCache.map;
     }
     const roles = await Role.find({}).lean();
@@ -61,6 +61,9 @@ async function getPlatformConfig() {
             maintenanceMessage: 'Hang on! We are under maintenance!',
             registrationOpen: true,
             readOnlyMode: false,
+            allowUnfollowAdmin: false,
+            showLandingPage: false,
+            showAppDownloadPage: false,
             maxUploadMb: 25,
             maxVideoUploadMb: 200,
             chatSettings: { allowOtherFileTypes: false, maxChatFileMb: 5 },
@@ -70,7 +73,7 @@ async function getPlatformConfig() {
             activeBroadcast: { active: false, message: '', level: 'info' },
         };
     }
-    if (configCache.doc && Date.now() - configCache.loadedAt < 30_000) {
+    if (configCache.doc && Date.now() - configCache.loadedAt < 60_000) {
         return configCache.doc;
     }
     let cfg = await PlatformConfig.findOne({ key: 'global' }).lean();

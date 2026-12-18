@@ -124,18 +124,20 @@
                     <div class="row align-items-center g-3">
                         <div class="col-lg-6">
                             <h5><%= t('attendeesHeading') %></h5>
-                            <ul class="avatar-group list-unstyled align-items-center mb-0">
+                            <div class="d-flex align-items-center flex-wrap gap-2">
                                 <% if (!attendees || attendees.length === 0) { %>
-                                <li class="small text-secondary"><%= t('noEventsFound') %></li>
+                                <span class="small text-secondary"><%= t('noEventsFound') %></span>
                                 <% } else { %>
+                                <ul class="avatar-group list-unstyled align-items-center mb-0 flex-shrink-0">
                                     <% attendees.slice(0, 6).forEach(function(att) { %>
                                     <li class="avatar avatar-xs" title="<%= att.fullName %>">
                                         <a href="/u/<%= att.username %>"><img alt="<%= att.fullName %>" class="avatar-img rounded-circle" src="<%= att.avatarUrl %>"/></a>
                                     </li>
                                     <% }) %>
-                                    <li class="ms-4"><small><span class="js-event-total-responded"><%= totalResponded %></span> <%= t('attendingLower') %></small></li>
+                                </ul>
+                                <small class="text-secondary"><span class="js-event-total-responded"><%= totalResponded %></span> <%= t('attendingLower') %></small>
                                 <% } %>
-                            </ul>
+                            </div>
                         </div>
                         <div class="col-lg-6">
                             <div class="row g-2">

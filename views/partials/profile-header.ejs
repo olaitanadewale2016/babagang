@@ -28,11 +28,13 @@
             <div>
                 <div id="profileAvatarRing" class="avatar avatar-xxl mt-n5 mb-3 position-relative <%= _hasProfileStory ? (_hasUnviewedStory ? 'avatar-story' : 'avatar-story-seen') : '' %>">
                     <% if (_hasProfileStory) { %>
-                    <a href="#!" class="d-block w-100 h-100 js-open-profile-story" role="button" title="View story">
+                    <a href="<%= _pu.avatarUrl || '/images/avatar/placeholder.jpg' %>" class="d-block w-100 h-100 js-open-profile-story" role="button" title="<%= _hasUnviewedStory ? 'View story' : 'View profile picture' %>">
                         <img alt="<%= _pname %>" class="avatar-img rounded-circle border border-white border-3" src="<%= _pu.avatarUrl || '/images/avatar/placeholder.jpg' %>"/>
                     </a>
                     <% } else { %>
-                    <img alt="<%= _pname %>" class="avatar-img rounded-circle border border-white border-3" src="<%= _pu.avatarUrl || '/images/avatar/placeholder.jpg' %>"/>
+                    <a href="<%= _pu.avatarUrl || '/images/avatar/placeholder.jpg' %>" data-glightbox="" data-gallery="profile-avatar-<%= _pu._id || 'me' %>" class="d-block w-100 h-100" title="View profile picture">
+                        <img alt="<%= _pname %>" class="avatar-img rounded-circle border border-white border-3" src="<%= _pu.avatarUrl || '/images/avatar/placeholder.jpg' %>"/>
+                    </a>
                     <% } %>
                     <% if (typeof isOwnProfile !== 'undefined' && isOwnProfile) { %>
                     <button type="button" class="btn btn-xs btn-light rounded-circle icon-xs position-absolute bottom-0 end-0 border js-trigger-edit-avatar" style="z-index: 3;" title="Change avatar">
@@ -48,8 +50,8 @@
                     <% if (_pu.isProfileLocked) { %><i class="bi bi-lock-fill text-secondary small ms-1" title="Locked profile"></i><% } %>
                 </h1>
                 <p class="mb-0 text-break">
-                    <%= _pu.connectionsCount || 0 %> <%= t('connectionsLower') %> ·
-                    <span class="js-followers-count" data-user-id="<%= _pu._id %>"><%= _pu.followersCount || 0 %></span> <%= t('followersLower') %> ·
+                    <a href="<%= _base === '/my-profile' ? '/my-profile-connections' : (_base + '/connections') %>" class="text-reset"><%= _pu.connectionsCount || 0 %> <%= t('connectionsLower') %></a> ·
+                    <a href="<%= _base === '/my-profile' ? '/my-profile-connections?tab=followers' : (_base + '/connections?tab=followers') %>" class="text-reset"><span class="js-followers-count" data-user-id="<%= _pu._id %>"><%= _pu.followersCount || 0 %></span> <%= t('followersLower') %></a> ·
                     @<%= _pu.username %>
                 </p>
             </div>
@@ -64,10 +66,19 @@
                 <button class="btn btn-sm btn-danger-soft text-nowrap js-user-unblock" data-user-id="<%= _pu._id %>" data-user-name="<%= _pname %>" type="button">
                     <i class="bi bi-unlock-fill pe-1"></i><%= t('unblockLabel') %> <%= _pname %>
                 </button>
-                <% } else if (typeof currentUser !== 'undefined' && currentUser && _pu._id && !_isBlockedOther) { %>
-                <button class="btn btn-sm <%= _isFollowing ? 'btn-primary' : 'btn-primary-soft' %> text-nowrap js-follow-btn" data-user-id="<%= _pu._id %>" data-user-name="<%= _pname %>" type="button">
-                    <i class="bi <%= _isFollowing ? 'bi-person-check-fill' : 'bi-person-plus' %> pe-1"></i><%= _isFollowing ? t('followingBtn') : t('follow') %>
+                <% } else if (typeof currentUser !== 'undefined' && currentUser && _pu._id && !_isBlockedOther) {
+                     const _isProtectedAdmin = Boolean(_pu.isFounder || _pu.role === 'admin' || _pu.role === 'super_admin');
+                     const _canUnfollowTarget = !(_isProtectedAdmin && !platformConfig?.allowUnfollowAdmin && !['admin', 'super_admin'].includes(currentUser.role));
+                %>
+                <% if (_isFollowing && !_canUnfollowTarget) { %>
+                <button class="btn btn-sm btn-primary text-nowrap" disabled title="Protected admin account" type="button">
+                    <i class="bi bi-person-check-fill pe-1"></i><%= t('followingBtn') %>
                 </button>
+                <% } else { %>
+                <button class="btn btn-sm <%= _isFollowing ? 'btn-danger-soft' : 'btn-primary-soft' %> text-nowrap js-follow-btn" data-user-id="<%= _pu._id %>" data-user-name="<%= _pname %>" data-can-unfollow="<%= _canUnfollowTarget ? '1' : '0' %>" type="button">
+                    <i class="bi <%= _isFollowing ? 'bi-person-dash' : 'bi-person-plus' %> pe-1"></i><%= _isFollowing ? t('unfollow') : t('follow') %>
+                </button>
+                <% } %>
                 <% if (_conn && _conn.status === 'accepted') { %>
                 <button class="btn btn-sm btn-success-soft text-nowrap" type="button" disabled><i class="bi bi-people-fill pe-1"></i><%= t('connected') %></button>
                 <% } else if (_conn && _conn.status === 'pending') { %>
@@ -414,9 +425,11 @@ document.addEventListener('DOMContentLoaded', function() {
             zuckInstance.data[sid].currentItem = nextIdx >= 0 ? nextIdx : 0;
           }
           callback();
+          if (typeof window.__attachZuckSwipeClose === 'function') window.__attachZuckSwipeClose();
           markItemSeenAt(getActiveSlideIndex(sid));
         },
         onView: function(sid) {
+          if (typeof window.__attachZuckSwipeClose === 'function') window.__attachZuckSwipeClose();
           markItemSeenAt(getActiveSlideIndex(sid));
         },
         onNavigateItem: function(sid, _nextItemId, callback) {
@@ -440,6 +453,12 @@ document.addEventListener('DOMContentLoaded', function() {
   document.querySelectorAll('.js-open-profile-story').forEach(function(btn) {
     btn.addEventListener('click', function(e) {
       e.preventDefault();
+      const allSeenNow = rawItems.every(function(it) { return seenSet.has(it.id); });
+      if (allSeenNow && typeof GLightbox !== 'undefined') {
+        const lb = GLightbox({ elements: [{ href: authorPhoto, type: 'image', title: authorName }] });
+        lb.open();
+        return;
+      }
       const trigger = hostEl.querySelector('.story[data-id="' + storyId + '"] .item-link')
         || hostEl.querySelector('.story > a');
       if (trigger) {

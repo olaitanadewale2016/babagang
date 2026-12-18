@@ -18,10 +18,14 @@
     }
 
     const setTheme = function (theme) {
-        if (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-            document.documentElement.setAttribute('data-bs-theme', 'dark')
-        } else {
-            document.documentElement.setAttribute('data-bs-theme', theme)
+        let resolved = theme;
+        if (theme === 'auto') {
+            resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.setAttribute('data-bs-theme', resolved);
+        const metaTheme = document.getElementById('pwaThemeColorMeta');
+        if (metaTheme) {
+            metaTheme.setAttribute('content', resolved === 'dark' ? '#141519' : '#ffffff');
         }
     }
 

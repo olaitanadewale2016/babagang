@@ -346,6 +346,9 @@ route.get('/index-event', async (req, res, next) => {
 
 route.get('/landing', async (req, res, next) => {
     try {
+        if (!req.platformConfig?.showLandingPage) {
+            return res.status(404).render('error-404', {});
+        }
         const chrome = await loadChromeContext(req);
         return res.render('landing', { ...chrome });
     } catch (err) {
@@ -355,6 +358,9 @@ route.get('/landing', async (req, res, next) => {
 
 route.get('/app-download', async (req, res, next) => {
     try {
+        if (!req.platformConfig?.showAppDownloadPage) {
+            return res.status(404).render('error-404', {});
+        }
         const chrome = await loadChromeContext(req);
         return res.render('app-download', { ...chrome });
     } catch (err) {
@@ -525,6 +531,7 @@ async function renderProfileView(viewName, req, res, next) {
         let videos = [];
         let events = [];
         let connections = [];
+        let followers = [];
         let pendingRequests = [];
         let profilePhotos = [];
         let interestPages = [];
@@ -535,7 +542,7 @@ async function renderProfileView(viewName, req, res, next) {
 
         if (isDbConnected() && pid) {
             const viewerId = req.user?._id || null;
-            const [feedRes, albumDocs, photoPosts, videoDocs, rsvps, connDocs, reqDocs, allPages, followDoc, connWithViewer, activeStoryDocs] = await Promise.all([
+            const [feedRes, albumDocs, photoPosts, videoDocs, rsvps, connDocs, reqDocs, allPages, followDoc, connWithViewer, activeStoryDocs, followerDocs, viewerFollowingDocs] = await Promise.all([
                 getRankedFeed({ viewerId, limit: 5, filter: { authorId: pid }, viewerLang: req.viewerLang || 'en' }),
                 Album.find({ ownerId: pid, isHiddenByMod: false }).sort({ createdAt: -1 }).limit(12).lean(),
                 Post.find({ authorId: pid, type: 'photo', isHiddenByMod: false }).sort({ createdAt: -1 }).limit(12).select('media createdAt').lean(),
@@ -561,7 +568,33 @@ async function renderProfileView(viewName, req, res, next) {
                     }).lean()
                     : Promise.resolve(null),
                 Story.find({ authorId: pid, expiresAt: { $gt: new Date() } }).sort({ updatedAt: -1 }).lean(),
+                Follow.find({ targetType: 'user', targetId: pid })
+                    .sort({ createdAt: -1 })
+                    .limit(50)
+                    .populate('followerId', 'firstName lastName username avatarUrl headline designation isVerifiedBadge planTier role isFounder status')
+                    .lean(),
+                viewerId
+                    ? Follow.find({ followerId: viewerId, targetType: 'user' }).select('targetId').lean()
+                    : Promise.resolve([]),
             ]);
+            const viewerFollowingSet = new Set((viewerFollowingDocs || []).map((f) => String(f.targetId)));
+            const allowUnfollowAdmin = Boolean(req.platformConfig?.allowUnfollowAdmin);
+            const viewerIsAdmin = Boolean(req.user && (req.user.role === 'admin' || req.user.role === 'super_admin'));
+            const seenFollowerIds = new Set();
+            followers = (followerDocs || []).map((f) => f.followerId).filter((u) => {
+                if (!u || !u._id || (u.status && u.status !== 'active')) return false;
+                const uid = String(u._id);
+                if (uid === String(pid) || seenFollowerIds.has(uid)) return false;
+                seenFollowerIds.add(uid);
+                return true;
+            }).map((u) => {
+                const isProtectedTarget = Boolean(u.isFounder || u.role === 'admin' || u.role === 'super_admin');
+                return {
+                    ...u,
+                    viewerIsFollowing: viewerFollowingSet.has(String(u._id)),
+                    canUnfollow: !(isProtectedTarget && !allowUnfollowAdmin && !viewerIsAdmin),
+                };
+            });
             posts = feedRes.posts;
             postsHasMore = Boolean(feedRes.hasMore);
             albums = albumDocs;
@@ -675,6 +708,7 @@ async function renderProfileView(viewName, req, res, next) {
             videos,
             events,
             connections,
+            followers,
             pendingRequests,
             interestPages,
         });

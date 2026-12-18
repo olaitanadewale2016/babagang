@@ -7,6 +7,9 @@ const platformConfigSchema = new Schema({
     maintenanceMessage: { type: String, default: 'Hang on! We are under maintenance!' },
     registrationOpen: { type: Boolean, default: true },
     readOnlyMode: { type: Boolean, default: false },
+    allowUnfollowAdmin: { type: Boolean, default: false },
+    showLandingPage: { type: Boolean, default: false },
+    showAppDownloadPage: { type: Boolean, default: false },
     maxUploadMb: { type: Number, default: 25 },
     maxVideoUploadMb: { type: Number, default: 200 },
     chatSettings: {

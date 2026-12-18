@@ -749,6 +749,9 @@ router.post('/config', requirePermission(PERMISSIONS.ADMIN_CONFIG_EDIT), async (
     if (typeof req.body.maintenanceMessage === 'string') patch.maintenanceMessage = sanitizePlain(req.body.maintenanceMessage, 240);
     if (typeof req.body.registrationOpen === 'boolean') patch.registrationOpen = req.body.registrationOpen;
     if (typeof req.body.readOnlyMode === 'boolean') patch.readOnlyMode = req.body.readOnlyMode;
+    if (typeof req.body.allowUnfollowAdmin === 'boolean') patch.allowUnfollowAdmin = req.body.allowUnfollowAdmin;
+    if (typeof req.body.showLandingPage === 'boolean') patch.showLandingPage = req.body.showLandingPage;
+    if (typeof req.body.showAppDownloadPage === 'boolean') patch.showAppDownloadPage = req.body.showAppDownloadPage;
     if (req.body.maxUploadMb) patch.maxUploadMb = Math.min(100, Math.max(1, Number(req.body.maxUploadMb)));
     if (req.body.maxVideoUploadMb) patch.maxVideoUploadMb = Math.min(500, Math.max(5, Number(req.body.maxVideoUploadMb)));
     if (typeof req.body.chatAllowOtherFiles === 'boolean') {

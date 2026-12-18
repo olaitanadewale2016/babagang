@@ -147,7 +147,76 @@
     }
   }
 
-  async function uploadFileToR2(file, purpose = 'post') {
+  function generateVideoPosterFile(videoFile) {
+    return new Promise((resolve) => {
+      if (!videoFile || !String(videoFile.type || '').startsWith('video/')) {
+        return resolve({ posterFile: null, durationSec: 0 });
+      }
+      const video = document.createElement('video');
+      const objUrl = URL.createObjectURL(videoFile);
+      let settled = false;
+      const done = (posterFile, durationSec) => {
+        if (settled) return;
+        settled = true;
+        try { URL.revokeObjectURL(objUrl); } catch { }
+        resolve({ posterFile: posterFile || null, durationSec: durationSec || 0 });
+      };
+      const timer = setTimeout(() => done(null, 0), 4500);
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      video.onloadedmetadata = () => {
+        const dur = Number.isFinite(video.duration) ? Math.round(video.duration) : 0;
+        const seekTo = dur > 0.6 ? Math.min(0.8, dur * 0.15) : 0.1;
+        try { video.currentTime = seekTo; } catch {
+          clearTimeout(timer);
+          done(null, dur);
+        }
+      };
+      video.onseeked = () => {
+        clearTimeout(timer);
+        try {
+          const w = Math.min(720, video.videoWidth || 640);
+          const h = video.videoHeight && video.videoWidth
+            ? Math.round((w * video.videoHeight) / video.videoWidth)
+            : 360;
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(video, 0, 0, w, h);
+          canvas.toBlob((blob) => {
+            if (!blob) return done(null, Math.round(video.duration || 0));
+            const base = (videoFile.name || 'video').replace(/\.[^.]+$/, '');
+            const thumbFile = new File([blob], `${base}-poster.jpg`, { type: 'image/jpeg' });
+            done(thumbFile, Math.round(video.duration || 0));
+          }, 'image/jpeg', 0.82);
+        } catch {
+          done(null, Math.round(video.duration || 0));
+        }
+      };
+      video.onerror = () => {
+        clearTimeout(timer);
+        done(null, 0);
+      };
+      video.src = objUrl;
+    });
+  }
+
+  async function uploadFileToR2(file, purpose = 'post', opts = {}) {
+    let generatedThumbUrl = '';
+    let durationSec = 0;
+    if (!opts.skipThumb && String(file?.type || '').startsWith('video/')) {
+      try {
+        const extracted = await generateVideoPosterFile(file);
+        durationSec = extracted.durationSec || 0;
+        if (extracted.posterFile) {
+          const thumbUp = await uploadFileToR2(extracted.posterFile, purpose === 'story' ? 'story' : 'post', { skipThumb: true });
+          generatedThumbUrl = thumbUp.url || '';
+        }
+      } catch { }
+    }
+
     const sha256 = await computeSha256(file);
     const intent = await apiFetch('/api/media/presign', {
       method: 'POST',
@@ -164,8 +233,9 @@
       return {
         assetId: intent.assetId,
         url: intent.publicUrl,
-        thumbUrl: intent.thumbUrl || intent.publicUrl,
+        thumbUrl: generatedThumbUrl || intent.thumbUrl || intent.publicUrl,
         mimeType: file.type,
+        durationSec,
       };
     }
 
@@ -178,13 +248,14 @@
       if (!putRes.ok) throw new Error('Media upload failed.');
       const confirmed = await apiFetch('/api/media/confirm', {
         method: 'POST',
-        body: JSON.stringify({ assetId: intent.assetId }),
+        body: JSON.stringify({ assetId: intent.assetId, thumbUrl: generatedThumbUrl || undefined }),
       });
       return {
         assetId: intent.assetId,
         url: confirmed.asset.publicUrl,
-        thumbUrl: confirmed.asset.variants?.thumbUrl || confirmed.asset.publicUrl,
+        thumbUrl: generatedThumbUrl || confirmed.asset.variants?.thumbUrl || confirmed.asset.publicUrl,
         mimeType: confirmed.asset.mimeType,
+        durationSec,
       };
     }
 
@@ -196,8 +267,9 @@
     return {
       assetId: up.assetId,
       url: up.url,
-      thumbUrl: up.thumbUrl || up.url,
+      thumbUrl: generatedThumbUrl || up.thumbUrl || up.url,
       mimeType: up.mimeType,
+      durationSec,
     };
   }
 
@@ -211,16 +283,65 @@
         dz.options.autoProcessQueue = false;
         dz.on('addedfile', async (file) => {
           try {
+            if (dzEl.id === 'storyDropzoneBox' && typeof window.__onStoryLocalPreview === 'function') {
+              window.__onStoryLocalPreview(file, 'uploading');
+            }
             const uploaded = await uploadFileToR2(file, purpose);
             dzEl._uploadedMedia.push(uploaded);
             file.previewElement?.classList.add('dz-success');
+            if (dzEl.id === 'storyDropzoneBox' && typeof window.__onStoryLocalPreview === 'function') {
+              window.__onStoryLocalPreview(file, 'ready', uploaded);
+            }
             showToast('Media uploaded to storage.', 'success');
           } catch (err) {
             file.previewElement?.classList.add('dz-error');
+            if (dzEl.id === 'storyDropzoneBox' && typeof window.__onStoryLocalPreview === 'function') {
+              window.__onStoryLocalPreview(file, 'error');
+            }
             showToast(err.message, 'danger');
           }
         });
       }
+    });
+  }
+
+  // Auto-generate posters for existing feed/video elements lacking a poster attribute
+  function hydrateMissingVideoPosters(root = document) {
+    root.querySelectorAll('video.player-html, video.js-auto-poster').forEach((vid) => {
+      if (vid.getAttribute('poster') || vid.dataset.posterAttempted === '1') return;
+      vid.dataset.posterAttempted = '1';
+      const srcEl = vid.querySelector('source');
+      const srcUrl = (vid.currentSrc || srcEl?.getAttribute('src') || vid.getAttribute('src') || '').split('#')[0];
+      if (!srcUrl) return;
+      try {
+        const probe = document.createElement('video');
+        probe.crossOrigin = 'anonymous';
+        probe.muted = true;
+        probe.playsInline = true;
+        probe.preload = 'metadata';
+        probe.onloadeddata = () => {
+          try { probe.currentTime = Math.min(0.4, (probe.duration || 1) * 0.15); } catch { }
+        };
+        probe.onseeked = () => {
+          try {
+            if (!probe.videoWidth || !probe.videoHeight) return;
+            const w = Math.min(640, probe.videoWidth);
+            const h = Math.round((w * probe.videoHeight) / probe.videoWidth);
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext('2d').drawImage(probe, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+            if (dataUrl && dataUrl.length > 64) {
+              vid.setAttribute('poster', dataUrl);
+              const plyrWrap = vid.closest('.plyr');
+              const posterEl = plyrWrap?.querySelector('.plyr__poster');
+              if (posterEl) posterEl.style.backgroundImage = `url("${dataUrl}")`;
+            }
+          } catch { }
+        };
+        probe.src = srcUrl;
+      } catch { }
     });
   }
 
@@ -714,8 +835,8 @@
                     <input type="checkbox" class="form-check-input mt-0" name="dmRecipientIds" value="${escapeHtml(u._id)}"/>
                     <img src="${escapeHtml(u.avatarUrl || '/images/avatar/01.jpg')}" alt="" class="avatar-img rounded-circle" style="width:32px;height:32px;object-fit:cover;"/>
                     <div class="overflow-hidden">
-                      <div class="small fw-semibold text-truncate">${escapeHtml(u.fullName)}</div>
-                      <div class="smaller text-secondary text-truncate">@${escapeHtml(u.username)}</div>
+                      <div class="fw-semibold fs-6 text-truncate">${escapeHtml(u.fullName)}</div>
+                      <div class="small text-secondary text-truncate">@${escapeHtml(u.username)}</div>
                     </div>
                   </label>`
               )
@@ -773,7 +894,7 @@
       return;
     }
 
-    // Follow / Unfollow User (synced across feed menus, Who to follow, and profile headers)
+    // Follow / Unfollow User (synced across feed menus, Who to follow, Followers, and profile headers)
     const followBtn = e.target.closest('.js-follow-btn');
     if (followBtn) {
       e.preventDefault();
@@ -786,24 +907,35 @@
       try {
         const res = await apiFetch(`/api/users/${targetId}/follow`, { method: 'POST' });
         const isNowFollowing = Boolean(res.following);
+        const canUnfollow = res.canUnfollow !== false;
         document.querySelectorAll(`.js-follow-btn[data-user-id="${targetId}"]`).forEach((btn) => {
           const icon = btn.querySelector('i');
           if (btn.classList.contains('rounded-circle')) {
             btn.classList.toggle('btn-primary', isNowFollowing);
             btn.classList.toggle('btn-primary-soft', !isNowFollowing);
             if (icon) icon.className = isNowFollowing ? 'bi bi-person-check-fill' : 'fa-solid fa-plus';
-            btn.title = isNowFollowing ? 'Following' : 'Follow';
+            btn.title = isNowFollowing ? (canUnfollow ? 'Unfollow' : 'Following') : 'Follow';
           } else if (btn.classList.contains('dropdown-item')) {
             const uname = btn.dataset.userName || '';
-            const iconCls = isNowFollowing ? 'bi bi-person-x fa-fw pe-2' : 'bi bi-person-plus fa-fw pe-2';
+            const iconCls = isNowFollowing ? 'bi bi-person-dash fa-fw pe-2' : 'bi bi-person-plus fa-fw pe-2';
             const verb = isNowFollowing ? 'Unfollow' : 'Follow';
             btn.innerHTML = `<i class="${iconCls}"></i>${verb}${uname ? ' ' + escapeHtml(uname) : ''}`;
           } else {
-            btn.classList.toggle('btn-primary', isNowFollowing);
-            btn.classList.toggle('btn-primary-soft', !isNowFollowing);
-            btn.innerHTML = isNowFollowing
-              ? '<i class="bi bi-person-check-fill pe-1"></i> Following'
-              : '<i class="bi bi-person-plus pe-1"></i> Follow';
+            const inactiveVerb = btn.dataset.followBack === '1' ? 'Follow back' : 'Follow';
+            if (isNowFollowing && !canUnfollow) {
+              btn.classList.remove('btn-primary-soft', 'btn-danger-soft');
+              btn.classList.add('btn-primary');
+              btn.disabled = true;
+              btn.title = 'Protected admin account';
+              btn.innerHTML = '<i class="bi bi-person-check-fill pe-1"></i> Following';
+            } else {
+              btn.classList.toggle('btn-danger-soft', isNowFollowing);
+              btn.classList.toggle('btn-primary-soft', !isNowFollowing);
+              btn.classList.remove('btn-primary');
+              btn.innerHTML = isNowFollowing
+                ? '<i class="bi bi-person-dash pe-1"></i> Unfollow'
+                : `<i class="bi bi-person-plus pe-1"></i> ${inactiveVerb}`;
+            }
           }
         });
         if (typeof res.followersCount === 'number') {
@@ -1212,6 +1344,11 @@
       toggleCallRoster();
       return;
     }
+    if (e.target.closest('.js-webrtc-toggle-monitor')) {
+      e.preventDefault();
+      toggleWebRtcMonitor(e.target.closest('.js-webrtc-toggle-monitor'));
+      return;
+    }
     if (e.target.closest('.js-webrtc-ring-all')) {
       e.preventDefault();
       ringCallParticipants(null);
@@ -1470,6 +1607,7 @@
                 });
               }
               initLightboxes();
+              hydrateMissingVideoPosters(feedContainer);
               if (typeof bootstrap !== 'undefined' && bootstrap.Popover) {
                 newNodes.forEach((node) => {
                   node.querySelectorAll('[data-bs-toggle="popover"]').forEach((pEl) => {
@@ -1679,14 +1817,45 @@
       return;
     }
 
+    // Story viewers list + story item delete (inside Zuck viewer & My Stories modal)
+    const viewStoryBtn = e.target.closest('.js-open-story-viewers');
+    if (viewStoryBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const { storyId, itemId } = viewStoryBtn.dataset;
+      if (storyId && itemId && typeof window.openStoryViewersModal === 'function') {
+        window.openStoryViewersModal(storyId, itemId);
+      }
+      return;
+    }
+    const delStoryBtn = e.target.closest('.js-delete-story-slide');
+    if (delStoryBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const { storyId, itemId } = delStoryBtn.dataset;
+      if (!storyId || !itemId) return;
+      if (!window.confirm('Delete this status now?')) return;
+      try {
+        await apiFetch(`/api/stories/${encodeURIComponent(storyId)}/items/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+        showToast('Status deleted.', 'success');
+        document.querySelector('#zuck-modal .close')?.click();
+        if (typeof window.refreshMyActiveStories === 'function') window.refreshMyActiveStories();
+        if (typeof window.reloadSocialStories === 'function') window.reloadSocialStories();
+        else location.reload();
+      } catch (err) {
+        showToast(err.message, 'danger');
+      }
+      return;
+    }
+
     // Story Submit
     const storyForm = e.target.closest('.js-story-create-form');
     if (storyForm) {
       e.preventDefault();
       const dz = storyForm.querySelector('.js-r2-dropzone');
-      const media = dz?._uploadedMedia?.[0];
+      const media = dz?._uploadedMedia?.[0] || storyForm._quickUploadedMedia;
       if (!media) {
-        showToast('Please upload a photo or video first.', 'warning');
+        showToast('Please select a photo or video and wait for upload to finish.', 'warning');
         return;
       }
       const fd = new FormData(storyForm);
@@ -1696,6 +1865,8 @@
           body: JSON.stringify({
             assetId: media.assetId,
             url: media.url,
+            previewUrl: media.thumbUrl || media.url,
+            durationSec: media.durationSec || ((media.mimeType || '').startsWith('video/') ? 15 : 5),
             type: (media.mimeType || '').startsWith('video/') ? 'video' : 'photo',
             link: fd.get('link') || '',
             linkText: fd.get('linkText') || '',
@@ -1993,7 +2164,7 @@
           memberDd.innerHTML = filtered
             .map(
               (u) =>
-                `<button type="button" class="list-group-item list-group-item-action border-0 d-flex align-items-center gap-2 rounded py-2 px-2 js-pick-chat-member" data-user-id="${escapeHtml(u._id)}" data-name="${escapeHtml(u.fullName)}" data-avatar="${escapeHtml(u.avatarUrl || '/images/avatar/01.jpg')}"><img src="${escapeHtml(u.avatarUrl || '/images/avatar/01.jpg')}" alt="" class="avatar-img rounded-circle" style="width:26px;height:26px;object-fit:cover;"/><span class="small fw-semibold text-truncate">${escapeHtml(u.fullName)}${verifiedTickHtml(u)}</span><span class="smaller text-secondary ms-auto">@${escapeHtml(u.username)}</span></button>`
+                `<button type="button" class="list-group-item list-group-item-action border-0 d-flex align-items-center gap-2 rounded py-2 px-2 js-pick-chat-member" data-user-id="${escapeHtml(u._id)}" data-name="${escapeHtml(u.fullName)}" data-avatar="${escapeHtml(u.avatarUrl || '/images/avatar/01.jpg')}"><img src="${escapeHtml(u.avatarUrl || '/images/avatar/01.jpg')}" alt="" class="avatar-img rounded-circle" style="width:30px;height:30px;object-fit:cover;"/><span class="fw-semibold text-truncate" style="font-size:0.95rem;">${escapeHtml(u.fullName)}${verifiedTickHtml(u)}</span><span class="small text-secondary ms-auto">@${escapeHtml(u.username)}</span></button>`
             )
             .join('');
         }
@@ -2239,6 +2410,7 @@
       const data = await apiFetch(`/api/conversations/${convId}/messages`);
       window.__lastToastParticipants = data.participants || [];
       box.innerHTML = '';
+      box._lastToastMeta = null;
       (data.messages || []).forEach(appendToastMessage);
       box.scrollTop = box.scrollHeight;
       subscribeConversationChannel(convId);
@@ -2251,6 +2423,7 @@
     const box = document.getElementById('chatToastMessages');
     if (!box || !msg) return;
     const mine = String(msg.senderId?._id || msg.senderId) === String(currentUserId);
+    const senderKey = String(msg.senderId?._id || msg.senderId || (mine ? currentUserId : 'other'));
     const convId = document.getElementById('chatToastConvId')?.value || 'toast';
     const wrap = document.createElement('div');
     wrap.className = mine ? 'd-flex justify-content-end text-end mb-1' : 'd-flex mb-1';
@@ -2259,14 +2432,21 @@
     const sharedHtml = sharedPost ? renderSharedPostCardHtml(sharedPost, mine) : '';
     const textHtml = resolveMessageTranslationHtml(msg, mine);
     const t = msg.createdAt ? formatLocalShortTime(msg.createdAt) : '';
+    const dayKey = msg.createdAt ? formatLocalShortDate(msg.createdAt) : '';
+    const timeKey = `${dayKey}_${t}`;
+    const prevMeta = box._lastToastMeta;
+    if (prevMeta && prevMeta.senderKey === senderKey && prevMeta.timeKey === timeKey && prevMeta.el) {
+      prevMeta.el.querySelector('.js-toast-time-row')?.classList.add('d-none');
+    }
     const readSet = new Set((msg.readBy || []).map((id) => String(id?._id || id)));
     const toastParticipants = window.__lastToastParticipants || [];
     const others = toastParticipants.filter((p) => String(p._id) !== String(currentUserId));
     const isRead = others.length ? others.every((p) => readSet.has(String(p._id))) : readSet.size > 1;
     wrap.innerHTML = mine
-      ? `<div class="d-flex flex-column align-items-end" style="max-width: 85%; min-width: 0;"><div class="bg-primary text-white p-2 px-3 rounded-2 small text-break text-start">${textHtml}${attachHtml}${sharedHtml}</div><div class="d-flex my-1 small text-secondary align-items-center" style="font-size:0.7rem;">${t}<span class="ms-1"><i class="fa-solid ${isRead ? 'fa-check-double text-info' : 'fa-check'}"></i></span></div></div>`
-      : `<div class="d-flex flex-column align-items-start" style="max-width: 85%; min-width: 0;"><div class="bg-light text-body p-2 px-3 rounded-2 small text-break">${textHtml}${attachHtml}${sharedHtml}</div><div class="small text-secondary my-1" style="font-size:0.7rem;">${t}</div></div>`;
+      ? `<div class="d-flex flex-column align-items-end" style="max-width: 85%; min-width: 0;"><div class="bg-primary text-white p-2 px-3 rounded-2 small text-break text-start">${textHtml}${attachHtml}${sharedHtml}</div><div class="d-flex my-1 small text-secondary align-items-center js-toast-time-row" style="font-size:0.7rem;">${t}<span class="ms-1"><i class="fa-solid ${isRead ? 'fa-check-double text-info' : 'fa-check'}"></i></span></div></div>`
+      : `<div class="d-flex flex-column align-items-start" style="max-width: 85%; min-width: 0;"><div class="bg-light text-body p-2 px-3 rounded-2 small text-break">${textHtml}${attachHtml}${sharedHtml}</div><div class="small text-secondary my-1 js-toast-time-row" style="font-size:0.7rem;">${t}</div></div>`;
     box.appendChild(wrap);
+    box._lastToastMeta = { senderKey, timeKey, el: wrap };
     initLightboxes();
     box.scrollTop = box.scrollHeight;
   }
@@ -2315,6 +2495,9 @@
     localStream: null,
     micEnabled: true,
     camEnabled: false,
+    monitorSelf: false,
+    audioCtx: null,
+    audioMeterTimer: null,
     expanded: false,
     rosterOpen: false,
     members: new Map(), // userId -> { _id, fullName, avatarUrl, state, micEnabled, camEnabled }
@@ -2402,6 +2585,63 @@
     return tracks.some((t) => t.readyState === 'live' && t.enabled);
   }
 
+  function syncLocalMonitorAudio() {
+    const monEl = document.getElementById('localCallMonitorAudio');
+    if (monEl) {
+      if (rtcState.localStream && rtcState.monitorSelf && rtcState.micEnabled) {
+        if (monEl.srcObject !== rtcState.localStream) {
+          monEl.srcObject = rtcState.localStream;
+        }
+        monEl.muted = false;
+        monEl.volume = 0.85;
+        monEl.play().catch(() => {});
+      } else {
+        monEl.muted = true;
+      }
+    }
+    document.querySelectorAll('.js-webrtc-toggle-monitor').forEach((btn) => {
+      btn.classList.toggle('btn-primary', rtcState.monitorSelf);
+      btn.classList.toggle('btn-secondary-soft', !rtcState.monitorSelf);
+      btn.title = rtcState.monitorSelf ? 'Stop hearing myself' : 'Hear myself (mic monitor)';
+    });
+  }
+
+  function startLocalAudioLevelMeter(stream) {
+    if (rtcState.audioMeterTimer) {
+      clearInterval(rtcState.audioMeterTimer);
+      rtcState.audioMeterTimer = null;
+    }
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx || !stream || !stream.getAudioTracks().length) return;
+      if (rtcState.audioCtx) {
+        try { rtcState.audioCtx.close(); } catch { }
+      }
+      const ctx = new Ctx();
+      rtcState.audioCtx = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      rtcState.audioMeterTimer = setInterval(() => {
+        const pip = document.getElementById('localCallWrap');
+        if (!pip || !rtcState.active || !rtcState.micEnabled) {
+          pip?.classList.remove('border-success');
+          pip?.classList.add('border-light');
+          return;
+        }
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 1) sum += data[i];
+        const avg = sum / data.length;
+        const speaking = avg > 14;
+        pip.classList.toggle('border-success', speaking);
+        pip.classList.toggle('border-light', !speaking);
+      }, 180);
+    } catch { }
+  }
+
   function syncLocalVideoPreview() {
     const localVid = document.getElementById('localCallVideo');
     const offCard = document.getElementById('localCallOffCard');
@@ -2411,10 +2651,15 @@
         localVid.srcObject = rtcState.localStream;
       }
       localVid.classList.toggle('d-none', !camOn);
+      if (camOn) {
+        localVid.muted = true;
+        localVid.play().catch(() => {});
+      }
     }
     if (offCard) {
       offCard.classList.toggle('d-none', camOn);
     }
+    syncLocalMonitorAudio();
     document.querySelectorAll('.js-webrtc-toggle-cam').forEach((btn) => {
       btn.innerHTML = rtcState.camEnabled ? '<i class="bi bi-camera-video-fill"></i>' : '<i class="bi bi-camera-video-off-fill"></i>';
       btn.classList.toggle('btn-warning', !rtcState.camEnabled);
@@ -2515,11 +2760,11 @@
           <video autoplay playsinline class="w-100 h-100 object-fit-cover js-tile-video d-none"></video>
           <div class="d-flex flex-column align-items-center justify-content-center text-center text-white p-3 w-100 js-tile-avatar-card">
             <div class="avatar avatar-xl mb-2"><img src="${escapeHtml(m.avatarUrl || '/images/avatar/placeholder.jpg')}" alt="" class="avatar-img rounded-circle border border-2 border-light js-tile-avatar-img"/></div>
-            <div class="fw-semibold small text-truncate mw-100 px-2 js-tile-name"></div>
-            <div class="smaller text-white-50 js-tile-sub"></div>
+            <div class="fw-semibold fs-6 text-truncate mw-100 px-2 js-tile-name"></div>
+            <div class="small text-white-50 js-tile-sub"></div>
           </div>
-          <div class="position-absolute bottom-0 start-0 m-2 px-2 py-1 rounded bg-dark bg-opacity-75 text-white smaller d-flex align-items-center gap-1 js-tile-pill">
-            <span class="text-truncate js-tile-pill-name" style="max-width: 140px;"></span>
+          <div class="position-absolute bottom-0 start-0 m-2 px-2 py-1 rounded bg-dark bg-opacity-75 text-white small d-flex align-items-center gap-1 js-tile-pill">
+            <span class="text-truncate js-tile-pill-name" style="max-width: 160px;"></span>
             <i class="bi bi-mic-mute-fill text-warning d-none js-tile-mic-off"></i>
             <i class="bi bi-camera-video-off-fill text-white-50 d-none js-tile-cam-off"></i>
           </div>
@@ -2599,7 +2844,7 @@
         <div class="d-flex align-items-center gap-2 overflow-hidden">
           <div class="avatar avatar-xs flex-shrink-0"><img src="${escapeHtml(m.avatarUrl || '/images/avatar/placeholder.jpg')}" alt="" class="avatar-img rounded-circle"/></div>
           <div class="overflow-hidden">
-            <div class="small fw-semibold text-truncate">${escapeHtml(m.fullName)}</div>
+            <div class="fs-6 fw-semibold text-truncate">${escapeHtml(m.fullName)}</div>
             <span class="badge ${badgeCls} smaller">${badgeTxt}</span>
           </div>
         </div>
@@ -2720,6 +2965,7 @@
       rtcState.localStream = stream;
       rtcState.micEnabled = true;
       rtcState.camEnabled = kind === 'video' && stream.getVideoTracks().length > 0;
+      startLocalAudioLevelMeter(stream);
       syncLocalVideoPreview();
       return stream;
     } catch (err) {
@@ -2729,6 +2975,7 @@
         rtcState.localStream = audioStream;
         rtcState.micEnabled = true;
         rtcState.camEnabled = false;
+        startLocalAudioLevelMeter(audioStream);
         syncLocalVideoPreview();
         showToast('Camera unavailable; joined with profile avatar.', 'info');
         return audioStream;
@@ -3068,6 +3315,20 @@
       });
       rtcState.localStream = null;
     }
+    if (rtcState.audioMeterTimer) {
+      clearInterval(rtcState.audioMeterTimer);
+      rtcState.audioMeterTimer = null;
+    }
+    if (rtcState.audioCtx) {
+      try { rtcState.audioCtx.close(); } catch { }
+      rtcState.audioCtx = null;
+    }
+    rtcState.monitorSelf = false;
+    const monEl = document.getElementById('localCallMonitorAudio');
+    if (monEl) {
+      monEl.muted = true;
+      monEl.srcObject = null;
+    }
     rtcState.active = false;
     rtcState.isHost = false;
     rtcState.conversationId = '';
@@ -3088,6 +3349,13 @@
     if (stage) stage.style.minHeight = '320px';
     bootstrap.Modal.getInstance(document.getElementById('modalActiveCall'))?.hide();
     bootstrap.Modal.getInstance(document.getElementById('modalIncomingCall'))?.hide();
+  }
+
+  function toggleWebRtcMonitor() {
+    if (!rtcState.localStream) return;
+    rtcState.monitorSelf = !rtcState.monitorSelf;
+    syncLocalMonitorAudio();
+    showToast(rtcState.monitorSelf ? 'Mic self-monitor enabled (use headphones to avoid echo).' : 'Mic self-monitor turned off.', 'info');
   }
 
   function toggleWebRtcMic() {
@@ -3460,10 +3728,12 @@
             <h6 class="mt-3"><a href="/events/${escapeHtml(ev._id)}">${escapeHtml(ev.title)}</a></h6>
             <p class="mb-0 small"><i class="bi bi-calendar-check pe-1"></i> ${escapeHtml(ev.scheduleText || ev.startDate || 'Upcoming')}</p>
             <p class="small mb-2"><i class="bi bi-geo-alt pe-1"></i> ${escapeHtml(ev.location || (ev.isOnline ? (i18n.onlineTab || 'Online') : 'TBA'))}</p>
-            <ul class="avatar-group list-unstyled align-items-center mb-0 mt-auto">
-              ${avatars}${extra}
-              <li class="ms-3"><small class="js-event-attending-label">${totalAtt} ${escapeHtml(i18n.attendingLower || 'attending')}</small></li>
-            </ul>
+            <div class="d-flex align-items-center flex-wrap gap-2 mt-auto">
+              <ul class="avatar-group list-unstyled align-items-center mb-0 flex-shrink-0">
+                ${avatars}${extra}
+              </ul>
+              <small class="text-secondary js-event-attending-label">${totalAtt} ${escapeHtml(i18n.attendingLower || 'attending')}</small>
+            </div>
             <div class="d-flex mt-3 justify-content-between">
               <div class="w-100">
                 <input class="btn-check d-block js-event-check" id="${cardCheckId}" type="checkbox" data-event-id="${escapeHtml(ev._id)}" ${isInterested ? 'checked' : ''}/>
@@ -3607,6 +3877,7 @@
             if (typeof GLightbox !== 'undefined') {
               try { GLightbox({ selector: '*[data-glightbox]' }); } catch { }
             }
+            hydrateMissingVideoPosters(container);
           }
 
           sentinel.dataset.cursor = data.nextCursor || '';
@@ -4337,21 +4608,221 @@
     });
   }
 
+  function wireStoryModalUx() {
+    const modalEl = document.getElementById('modalCreateStory');
+    if (!modalEl) return;
+    const storyForm = modalEl.querySelector('.js-story-create-form');
+    const quickInput = document.getElementById('storyQuickFileInput');
+    const prevWrap = document.getElementById('storyLocalPreviewWrap');
+    const prevImg = document.getElementById('storyLocalPreviewImg');
+    const prevVid = document.getElementById('storyLocalPreviewVid');
+    const statusBadge = document.getElementById('storyUploadStatusBadge');
+    const clearBtn = document.getElementById('storyClearMediaBtn');
+    const submitBtn = document.getElementById('storySubmitBtn');
+    const dzBox = document.getElementById('storyDropzoneBox');
+
+    function showLocalStoryPreview(file, state = 'uploading', uploaded = null) {
+      if (!prevWrap) return;
+      if (!file) {
+        prevWrap.classList.add('d-none');
+        prevImg?.classList.add('d-none');
+        prevVid?.classList.add('d-none');
+        if (prevVid) { prevVid.pause(); prevVid.removeAttribute('src'); }
+        if (storyForm) storyForm._quickUploadedMedia = null;
+        if (dzBox) dzBox._uploadedMedia = [];
+        return;
+      }
+      prevWrap.classList.remove('d-none');
+      const isVid = String(file.type || '').startsWith('video/');
+      if (!prevWrap.dataset.objectUrl || state === 'uploading') {
+        try { if (prevWrap.dataset.objectUrl) URL.revokeObjectURL(prevWrap.dataset.objectUrl); } catch { }
+        prevWrap.dataset.objectUrl = URL.createObjectURL(file);
+      }
+      if (isVid) {
+        prevImg?.classList.add('d-none');
+        if (prevVid) {
+          if (prevVid.src !== prevWrap.dataset.objectUrl) prevVid.src = prevWrap.dataset.objectUrl;
+          prevVid.classList.remove('d-none');
+        }
+      } else {
+        prevVid?.classList.add('d-none');
+        if (prevImg) {
+          prevImg.src = prevWrap.dataset.objectUrl;
+          prevImg.classList.remove('d-none');
+        }
+      }
+      if (statusBadge) {
+        statusBadge.textContent = state === 'ready'
+          ? 'Ready to share'
+          : state === 'error'
+            ? 'Upload failed'
+            : (isVid ? 'Processing & uploading video...' : 'Uploading photo...');
+        statusBadge.className = `badge position-absolute top-0 start-0 m-2 ${state === 'ready' ? 'bg-success' : state === 'error' ? 'bg-danger' : 'bg-dark bg-opacity-75 text-white'}`;
+      }
+      if (submitBtn) submitBtn.disabled = state === 'uploading';
+      if (uploaded && storyForm) storyForm._quickUploadedMedia = uploaded;
+    }
+
+    window.__onStoryLocalPreview = showLocalStoryPreview;
+
+    quickInput?.addEventListener('change', async function () {
+      const f = this.files?.[0];
+      if (!f) return;
+      showLocalStoryPreview(f, 'uploading');
+      try {
+        const up = await uploadFileToR2(f, 'story');
+        if (dzBox) dzBox._uploadedMedia = [up];
+        showLocalStoryPreview(f, 'ready', up);
+        showToast('Story media ready!', 'success');
+      } catch (err) {
+        showLocalStoryPreview(f, 'error');
+        showToast(err.message || 'Story upload failed.', 'danger');
+      }
+    });
+
+    clearBtn?.addEventListener('click', () => {
+      if (quickInput) quickInput.value = '';
+      try { dzBox?.dropzone?.removeAllFiles(true); } catch { }
+      showLocalStoryPreview(null);
+      if (submitBtn) submitBtn.disabled = false;
+    });
+
+    async function refreshMyActiveStories() {
+      const listEl = document.getElementById('myActiveStoriesList');
+      const countEl = document.getElementById('myActiveStoriesCount');
+      if (!listEl || !currentUserId) return;
+      try {
+        const data = await apiFetch('/api/stories/mine');
+        const items = data.items || [];
+        if (countEl) countEl.textContent = String(items.length);
+        if (!items.length) {
+          listEl.innerHTML = '<p class="small text-secondary mb-0">No active status items yet.</p>';
+          return;
+        }
+        listEl.innerHTML = items.map((it) => `
+          <div class="d-flex align-items-center justify-content-between gap-2 p-2 border rounded">
+            <div class="d-flex align-items-center gap-2 overflow-hidden">
+              <img src="${escapeHtml(it.preview || it.src)}" alt="" class="rounded flex-shrink-0" style="width:42px;height:42px;object-fit:cover;"/>
+              <div class="overflow-hidden">
+                <div class="small fw-semibold text-truncate">${it.type === 'video' ? 'Video status' : 'Photo status'} · ${formatLocalShortTime(it.createdAt)}</div>
+                <div class="smaller text-secondary">${it.viewsCount || 0} ${(it.viewsCount === 1 ? 'view' : 'views')}</div>
+              </div>
+            </div>
+            <div class="d-flex align-items-center gap-1 flex-shrink-0">
+              <button type="button" class="btn btn-xs btn-primary-soft js-open-story-viewers" data-story-id="${escapeHtml(it.storyId)}" data-item-id="${escapeHtml(it.id)}" title="Who viewed">
+                <i class="bi bi-eye-fill me-1"></i>${it.viewsCount || 0}
+              </button>
+              <button type="button" class="btn btn-xs btn-danger-soft js-delete-story-slide" data-story-id="${escapeHtml(it.storyId)}" data-item-id="${escapeHtml(it.id)}" title="Delete status">
+                <i class="bi bi-trash"></i>
+              </button>
+            </div>
+          </div>
+        `).join('');
+      } catch { }
+    }
+
+    window.refreshMyActiveStories = refreshMyActiveStories;
+    modalEl.addEventListener('shown.bs.modal', refreshMyActiveStories);
+
+    window.openStoryViewersModal = async function (storyId, itemId) {
+      const mEl = document.getElementById('modalStoryViewers');
+      const listEl = document.getElementById('storyViewersList');
+      const badgeEl = document.getElementById('storyViewersTotalBadge');
+      if (!mEl || !listEl) return;
+      listEl.innerHTML = '<li class="list-group-item text-secondary small text-center py-3">Loading viewers...</li>';
+      bootstrap.Modal.getOrCreateInstance(mEl).show();
+      try {
+        const res = await apiFetch(`/api/stories/${encodeURIComponent(storyId)}/items/${encodeURIComponent(itemId)}/viewers`);
+        if (badgeEl) badgeEl.textContent = String(res.viewsCount || 0);
+        const viewers = res.viewers || [];
+        if (!viewers.length) {
+          listEl.innerHTML = '<li class="list-group-item text-secondary small text-center py-3">No views yet.</li>';
+          return;
+        }
+        listEl.innerHTML = viewers.map((v) => `
+          <li class="list-group-item d-flex align-items-center gap-2 py-2">
+            <a href="/u/${escapeHtml(v.username)}" class="avatar avatar-sm flex-shrink-0">
+              <img src="${escapeHtml(v.avatarUrl || '/images/avatar/placeholder.jpg')}" alt="" class="avatar-img rounded-circle"/>
+            </a>
+            <div class="overflow-hidden flex-grow-1">
+              <a href="/u/${escapeHtml(v.username)}" class="fw-semibold fs-6 text-body d-block text-truncate">${escapeHtml(v.fullName)}${v.isVerified ? '<i class="bi bi-patch-check-fill text-success small ms-1"></i>' : ''}</a>
+              <div class="small text-secondary text-truncate">@${escapeHtml(v.username)}${v.viewedAt ? ' · ' + formatLocalShortTime(v.viewedAt) : ''}</div>
+            </div>
+          </li>
+        `).join('');
+      } catch (err) {
+        listEl.innerHTML = `<li class="list-group-item text-danger small text-center py-3">${escapeHtml(err.message)}</li>`;
+      }
+    };
+  }
+
   function wirePwaRegistration() {
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
       });
     }
+
+    const isStandalone = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
+    const isDismissed = () => localStorage.getItem('babagang_pwa_prompt_dismissed') === '1';
+
+    function showInstallPopup(deferredEvent) {
+      if (isStandalone || isDismissed() || document.getElementById('pwaInstallPopupCard')) return;
+      const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+      if (!deferredEvent && !isIos) return;
+
+      const card = document.createElement('div');
+      card.id = 'pwaInstallPopupCard';
+      card.className = 'card shadow-lg border p-3 pwa-install-popup';
+      card.innerHTML = `
+        <div class="d-flex align-items-start gap-2">
+          <img src="/images/pwa/icon-192.png" alt="Babagang" class="rounded-2 flex-shrink-0" style="width:40px;height:40px;object-fit:cover;"/>
+          <div class="flex-grow-1 overflow-hidden">
+            <div class="d-flex align-items-center justify-content-between gap-2">
+              <h6 class="mb-0 fs-6 fw-semibold">Install Babagang App</h6>
+              <button type="button" class="btn-close btn-close-sm" id="pwaInstallCloseBtn" aria-label="Close" style="font-size:0.65rem;"></button>
+            </div>
+            <p class="small text-secondary mb-2 mt-1">${deferredEvent ? 'Add Babagang to your home screen for faster access and instant alerts.' : 'Tap Share <i class="bi bi-box-arrow-up"></i> then "Add to Home Screen" to install.'}</p>
+            ${deferredEvent ? '<div class="d-flex gap-2"><button type="button" class="btn btn-sm btn-primary" id="pwaInstallActionBtn">Install App</button><button type="button" class="btn btn-sm btn-light" id="pwaInstallLaterBtn">Not now</button></div>' : ''}
+          </div>
+        </div>
+      `;
+      document.body.appendChild(card);
+
+      const dismiss = () => {
+        localStorage.setItem('babagang_pwa_prompt_dismissed', '1');
+        card.remove();
+      };
+      card.querySelector('#pwaInstallCloseBtn')?.addEventListener('click', dismiss);
+      card.querySelector('#pwaInstallLaterBtn')?.addEventListener('click', dismiss);
+      card.querySelector('#pwaInstallActionBtn')?.addEventListener('click', async () => {
+        if (!window.__pwaInstallPrompt) return;
+        try {
+          await window.__pwaInstallPrompt.prompt();
+          await window.__pwaInstallPrompt.userChoice;
+        } catch { }
+        window.__pwaInstallPrompt = null;
+        dismiss();
+      });
+    }
+
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       window.__pwaInstallPrompt = e;
+      setTimeout(() => showInstallPopup(e), 2500);
     });
+
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+    if (isIos && !isStandalone && !isDismissed()) {
+      setTimeout(() => showInstallPopup(null), 3000);
+    }
   }
 
   document.addEventListener('DOMContentLoaded', () => {
     wirePwaRegistration();
     wireDropzones();
+    wireStoryModalUx();
+    hydrateMissingVideoPosters();
     wireFloatingChatControls();
     wireInfiniteFeedScroll();
     wireEventTimePickers();

@@ -77,7 +77,9 @@ function isStoryItemActive(item, storyUpdatedAt = null, nowMs = Date.now()) {
 function filterActiveStoryItems(story, nowMs = Date.now()) {
     if (!story || !Array.isArray(story.items)) return [];
     const fallbackTs = story.updatedAt || story.createdAt || null;
-    return story.items.filter((it) => isStoryItemActive(it, fallbackTs, nowMs));
+    return story.items
+        .filter((it) => isStoryItemActive(it, fallbackTs, nowMs))
+        .sort((a, b) => new Date(b.createdAt || fallbackTs || 0).getTime() - new Date(a.createdAt || fallbackTs || 0).getTime());
 }
 
 function getNewestItemTime(story) {
@@ -136,9 +138,13 @@ async function getFeedStories(viewerId, limit = 25) {
         let totalViews = 0;
         const items = s.activeItems.map((item) => {
             const seenList = item.seenByUserIds || [];
-            const seen = viewerStr ? seenList.some((id) => String(id) === viewerStr) : false;
+            const viewRecords = Array.isArray(item.views) ? item.views : [];
+            const seenCount = Math.max(seenList.length, viewRecords.length);
+            const seen = viewerStr
+                ? (seenList.some((id) => String(id) === viewerStr) || viewRecords.some((v) => String(v.userId) === viewerStr))
+                : false;
             if (!seen) unseenCount += 1;
-            totalViews += seenList.length;
+            totalViews += seenCount;
             return {
                 id: String(item._id),
                 type: item.type || 'photo',
@@ -149,7 +155,8 @@ async function getFeedStories(viewerId, limit = 25) {
                 linkText: item.linkText || '',
                 time: Math.floor(new Date(item.createdAt || s.updatedAt).getTime() / 1000),
                 seen,
-                seenCount: seenList.length,
+                seenCount,
+                viewsCount: seenCount,
             };
         });
 
@@ -159,11 +166,11 @@ async function getFeedStories(viewerId, limit = 25) {
 
         let rankScore = 0;
         if (isOwn) {
-            rankScore = 10000 + (hasUnseen ? 100 : 0);
+            rankScore = 100000 + (hasUnseen ? 500 : 0) + newestMs / 1e8;
         } else {
             const tierBase = hasUnseen
-                ? (isFriend || isFollowing ? 2000 : 1000)
-                : (isFriend || isFollowing ? 400 : 100);
+                ? (isFriend || isFollowing ? 4000 : 2500)
+                : (isFriend || isFollowing ? 800 : 200);
             const relationshipWeight =
                 (isFriend ? 120 : 0) +
                 (isFollowing ? 70 : 0) +
@@ -171,8 +178,9 @@ async function getFeedStories(viewerId, limit = 25) {
                 Math.min(recentInteractions * 15, 75) +
                 (author.isVerifiedBadge ? 15 : 0);
             const engagementBoost = Math.log1p(totalViews + (author.followersCount || 0) * 0.1) * 10;
-            const freshness = 96 / Math.pow(ageHours + 2, 1.15);
-            rankScore = tierBase + relationshipWeight + engagementBoost + freshness;
+            // Strongly prioritize newest status updates so recent statuses appear first
+            const recencyBoost = 500 / Math.pow(ageHours + 0.5, 1.15);
+            rankScore = tierBase + recencyBoost + relationshipWeight + engagementBoost;
         }
 
         return {
