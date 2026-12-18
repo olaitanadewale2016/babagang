@@ -3,19 +3,81 @@
 (function () {
     'use strict';
 
-    const storiesEl = document.getElementById('stories');
-    if (!storiesEl || typeof Zuck === 'undefined') return;
-
     let storiesInstance = null;
     const seenSyncCache = new Set();
     const storyItemsLookup = new Map();
     const storyMetaLookup = new Map();
+    const capturedThumbCache = new Map();
+
+    function getStoriesEl() {
+        return document.getElementById('stories');
+    }
+
+    function isVideoFileUrl(url) {
+        return /\.(mp4|webm|mov|m4v|ogv|3gp)(\?|$)/i.test(String(url || '').trim());
+    }
+
+    function captureVideoFrameThumb(videoUrl) {
+        if (!videoUrl) return Promise.resolve('');
+        if (capturedThumbCache.has(videoUrl)) return Promise.resolve(capturedThumbCache.get(videoUrl));
+        return new Promise((resolve) => {
+            const vid = document.createElement('video');
+            let settled = false;
+            const finish = (dataUrl) => {
+                if (settled) return;
+                settled = true;
+                try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch {}
+                if (dataUrl) capturedThumbCache.set(videoUrl, dataUrl);
+                resolve(dataUrl || '');
+            };
+            const timer = setTimeout(() => finish(''), 4000);
+            const extract = () => {
+                try {
+                    const w = Math.min(480, vid.videoWidth || 360);
+                    const h = vid.videoHeight && vid.videoWidth ? Math.round((w * vid.videoHeight) / vid.videoWidth) : 480;
+                    const c = document.createElement('canvas');
+                    c.width = w;
+                    c.height = h;
+                    c.getContext('2d').drawImage(vid, 0, 0, w, h);
+                    const out = c.toDataURL('image/jpeg', 0.78);
+                    clearTimeout(timer);
+                    finish(out);
+                } catch {
+                    clearTimeout(timer);
+                    finish('');
+                }
+            };
+            vid.crossOrigin = 'anonymous';
+            vid.muted = true;
+            vid.playsInline = true;
+            vid.preload = 'metadata';
+            vid.addEventListener('loadeddata', () => {
+                try {
+                    if (Number.isFinite(vid.duration) && vid.duration > 0.3) {
+                        vid.currentTime = Math.min(0.6, vid.duration * 0.15);
+                    } else {
+                        extract();
+                    }
+                } catch { extract(); }
+            }, { once: true });
+            vid.addEventListener('seeked', extract, { once: true });
+            vid.addEventListener('error', () => { clearTimeout(timer); finish(''); }, { once: true });
+            vid.src = videoUrl;
+        });
+    }
+
+    function pauseModalVideos() {
+        document.querySelectorAll('#zuck-modal video').forEach((v) => {
+            try { v.pause(); } catch {}
+        });
+    }
 
     function getCurrentUserId() {
         return document.querySelector('meta[name="current-user-id"]')?.getAttribute('content') || '';
     }
 
     function closeZuckModalSafe() {
+        pauseModalVideos();
         try {
             if (storiesInstance && typeof storiesInstance.internalData?.close === 'function') {
                 storiesInstance.internalData.close();
@@ -117,7 +179,7 @@
         const allSeen = rawList.length > 0 && rawList.every((it) => Boolean(it.seen));
         if (allSeen) {
             if (storiesInstance?.data?.[storyId]) storiesInstance.data[storyId].seen = true;
-            const cardEl = storiesEl.querySelector(`.story[data-id="${storyId}"]`);
+            const cardEl = getStoriesEl()?.querySelector(`.story[data-id="${storyId}"]`);
             if (cardEl) cardEl.classList.add('seen');
         }
 
@@ -138,31 +200,68 @@
         }).catch(() => {});
     }
 
+    function decorateVideoStoryThumbnails(storiesEl) {
+        if (!storiesEl) return;
+        storiesEl.querySelectorAll('.story[data-id]').forEach((card) => {
+            const sid = card.getAttribute('data-id');
+            const items = storyItemsLookup.get(String(sid)) || [];
+            const previewItem = items.find((it) => !it.seen) || items[0];
+            if (!previewItem || previewItem.type !== 'video') return;
+            const linkEl = card.querySelector('.item-link') || card;
+            if (!linkEl.querySelector('.story-video-badge')) {
+                const badge = document.createElement('span');
+                badge.className = 'story-video-badge';
+                badge.title = 'Video status';
+                badge.innerHTML = '<i class="bi bi-play-fill"></i>';
+                linkEl.appendChild(badge);
+            }
+            if (!previewItem.hasImageThumb && previewItem.src) {
+                captureVideoFrameThumb(previewItem.src).then((dataUrl) => {
+                    if (!dataUrl) return;
+                    const img = card.querySelector('.item-preview img') || card.querySelector('img');
+                    if (img) img.src = dataUrl;
+                }).catch(() => {});
+            }
+        });
+    }
+
     function buildStories(items) {
+        const storiesEl = getStoriesEl();
+        if (!storiesEl || typeof Zuck === 'undefined') return;
         const timestamp = () => Math.floor(Date.now() / 1000);
         storyItemsLookup.clear();
         storyMetaLookup.clear();
         const mapped = (items || []).map((s) => {
             const sid = String(s.id);
-            const storyItems = (s.items || []).map((it) => ({
-                id: String(it.id),
-                type: it.type || 'photo',
-                length: it.length || 5,
-                src: it.src,
-                preview: it.preview || it.src,
-                link: it.link || '',
-                linkText: it.linkText || '',
-                seen: Boolean(it.seen),
-                seenCount: Number(it.viewsCount || it.seenCount || 0),
-                viewsCount: Number(it.viewsCount || it.seenCount || 0),
-                time: it.time || timestamp(),
-            }));
+            const fallbackAvatar = s.photo || '/images/avatar/placeholder.jpg';
+            const storyItems = (s.items || []).map((it) => {
+                const isVid = (it.type || 'photo') === 'video';
+                const rawPreview = it.preview || '';
+                const validPreview = rawPreview && !isVideoFileUrl(rawPreview) && (!isVid || rawPreview !== it.src)
+                    ? rawPreview
+                    : fallbackAvatar;
+                const cachedThumb = isVid && it.src ? capturedThumbCache.get(it.src) : '';
+                return {
+                    id: String(it.id),
+                    type: it.type || 'photo',
+                    length: it.length || 5,
+                    src: it.src,
+                    preview: cachedThumb || validPreview,
+                    hasImageThumb: Boolean(it.hasImageThumb || cachedThumb || (!isVid && !isVideoFileUrl(validPreview))),
+                    link: it.link || '',
+                    linkText: it.linkText || '',
+                    seen: Boolean(it.seen),
+                    seenCount: Number(it.viewsCount || it.seenCount || 0),
+                    viewsCount: Number(it.viewsCount || it.seenCount || 0),
+                    time: it.time || timestamp(),
+                };
+            });
             storyItemsLookup.set(sid, storyItems.map((it) => ({ ...it })));
             storyMetaLookup.set(sid, { isOwn: Boolean(s.isOwn), name: s.name || 'User' });
             const unseen = storyItems.some((it) => !it.seen);
             return {
                 id: sid,
-                photo: s.photo || '/images/avatar/07.jpg',
+                photo: fallbackAvatar,
                 name: s.name || 'User',
                 link: s.link || '#',
                 lastUpdated: s.lastUpdated || timestamp(),
@@ -209,18 +308,23 @@
                     syncOwnerOverlayControls(storyId, idx);
                 },
                 onEnd(storyId, callback) {
+                    pauseModalVideos();
                     markItemSeenAt(storyId, getActiveSlideIndex(storyId));
                     callback();
                 },
                 onClose(storyId, callback) {
+                    pauseModalVideos();
                     markItemSeenAt(storyId, getActiveSlideIndex(storyId));
                     callback();
                 },
             },
         });
+        decorateVideoStoryThumbnails(storiesEl);
     }
 
     async function loadStories() {
+        const storiesEl = getStoriesEl();
+        if (!storiesEl || typeof Zuck === 'undefined') return;
         try {
             const res = await fetch('/api/stories');
             const data = await res.json();
@@ -235,9 +339,11 @@
     }
 
     window.reloadSocialStories = loadStories;
+    window.mountSocialStories = loadStories;
 
     window.openSocialStory = function openSocialStory(storyId, fallbackUrl) {
-        if (storyId) {
+        const storiesEl = getStoriesEl();
+        if (storyId && storiesEl) {
             const trigger = storiesEl.querySelector(`.story[data-id="${storyId}"] .item-link`)
                 || storiesEl.querySelector(`.story[data-id="${storyId}"] > a`);
             if (trigger) {
@@ -251,16 +357,20 @@
         return false;
     };
 
-    document.addEventListener('click', (e) => {
-        const btn = e.target.closest('.js-play-story');
-        if (!btn) return;
-        const storyId = btn.dataset.storyId;
-        const fallback = btn.dataset.fallbackUrl || btn.getAttribute('href');
-        if (storyId && storiesEl.querySelector(`.story[data-id="${storyId}"]`)) {
-            e.preventDefault();
-            window.openSocialStory(storyId, fallback);
-        }
-    });
+    if (!window.__babagangZuckClickBound) {
+        window.__babagangZuckClickBound = true;
+        document.addEventListener('click', (e) => {
+            const btn = e.target.closest('.js-play-story');
+            if (!btn) return;
+            const storyId = btn.dataset.storyId;
+            const fallback = btn.dataset.fallbackUrl || btn.getAttribute('href');
+            const storiesEl = getStoriesEl();
+            if (storyId && storiesEl && storiesEl.querySelector(`.story[data-id="${storyId}"]`)) {
+                e.preventDefault();
+                window.openSocialStory(storyId, fallback);
+            }
+        });
+    }
 
     loadStories();
 })();

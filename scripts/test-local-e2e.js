@@ -875,8 +875,9 @@ function extractCookie(res, prevCookie = '') {
         assert.strictEqual(manifestJson.theme_color, '#ffffff');
         const swRes = await request(port, 'GET', '/sw.js');
         assert.strictEqual(swRes.status, 200);
-        assert.ok(swRes.body.includes('babagang-shell-v2') && swRes.body.includes('babagang-prefetch-v1'), 'Service worker must serve v2 shell & prefetch cache cleanly at /sw.js');
+        assert.ok(swRes.body.includes('babagang-shell-v3') && swRes.body.includes('babagang-prefetch-v1'), 'Service worker must serve v3 shell & prefetch cache cleanly at /sw.js');
         assert.ok(homeNavRes.body.includes('type="speculationrules"') && !homeNavRes.body.includes('feed-single-photo-wrap'), 'Views must include speculationrules for instant navigation and unconstrained feed images');
+        assert.ok(homeNavRes.body.includes('viewport-fit=cover') && homeNavRes.body.includes('pwa-status-bar-shield'), 'PWA views must fill top status bar cleanly on iOS and Android');
 
         // 8i. Local timezone sync & Geo-aware USD vs NGN ad pricing switcher
         const tzSyncRes = await request(port, 'POST', '/api/preferences/timezone', {

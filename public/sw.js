@@ -1,5 +1,5 @@
 /* Babagang Service Worker — Offline Shell, Prefetch Warm Cache & Fast Asset Caching */
-const CACHE_NAME = 'babagang-shell-v2';
+const CACHE_NAME = 'babagang-shell-v3';
 const PREFETCH_CACHE = 'babagang-prefetch-v1';
 const PREFETCH_TTL_MS = 15000;
 const OFFLINE_URL = '/offline';
@@ -9,6 +9,7 @@ const PRECACHE_ASSETS = [
   '/css/color.css',
   '/js/functions.js',
   '/js/app-client.js',
+  '/js/zuck-stories.js',
   '/vendor/bootstrap/dist/js/bootstrap.bundle.min.js',
   '/vendor/bootstrap-icons/bootstrap-icons.css',
   '/vendor/font-awesome/css/all.min.css',

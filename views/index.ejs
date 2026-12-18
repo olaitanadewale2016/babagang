@@ -101,7 +101,11 @@
                                         <div>
                                             <!-- Card START -->
                                             <div class="card card-overlay-bottom border-0 position-relative h-150px overflow-hidden"
-                                                 style="background-image:url(<%= bgImg %>); background-position: center left; background-size: cover;">
+                                                 style="background-image:url(<%= bgImg %>); background-position: center left; background-size: cover;"
+                                                 <% if (storyItem.mediaType === 'video' && !storyItem.hasImageThumb && storyItem.videoUrl) { %>data-video-thumb-src="<%= storyItem.videoUrl %>"<% } %>>
+                                                <% if (storyItem.mediaType === 'video') { %>
+                                                <span class="story-video-badge" title="Video status"><i class="bi bi-play-fill"></i></span>
+                                                <% } %>
                                                 <div class="card-img-overlay d-flex align-items-center p-2" style="min-width: 0;">
                                                     <div class="w-100 mt-auto overflow-hidden" style="min-width: 0;">
                                                         <!-- Name -->
@@ -169,7 +173,11 @@
                                 %>
                                 <div>
                                     <div class="card card-overlay-bottom border-0 position-relative h-150px overflow-hidden"
-                                         style="background-image:url(<%= bgImg %>); background-position: center left; background-size: cover;">
+                                         style="background-image:url(<%= bgImg %>); background-position: center left; background-size: cover;"
+                                         <% if (storyItem.mediaType === 'video' && !storyItem.hasImageThumb && storyItem.videoUrl) { %>data-video-thumb-src="<%= storyItem.videoUrl %>"<% } %>>
+                                        <% if (storyItem.mediaType === 'video') { %>
+                                        <span class="story-video-badge" title="Video status"><i class="bi bi-play-fill"></i></span>
+                                        <% } %>
                                         <div class="card-img-overlay d-flex align-items-center p-2" style="min-width: 0;">
                                             <div class="w-100 mt-auto overflow-hidden" style="min-width: 0;">
                                                 <a class="stretched-link text-white small d-block text-truncate w-100 js-play-story"

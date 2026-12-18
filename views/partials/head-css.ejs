@@ -23,6 +23,7 @@
             resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         }
         document.documentElement.setAttribute('data-bs-theme', resolved);
+        document.documentElement.style.backgroundColor = resolved === 'dark' ? '#141519' : '#ffffff';
         const metaTheme = document.getElementById('pwaThemeColorMeta');
         if (metaTheme) {
             metaTheme.setAttribute('content', resolved === 'dark' ? '#141519' : '#ffffff');

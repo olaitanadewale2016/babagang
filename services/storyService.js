@@ -65,6 +65,26 @@ async function getRecentInteractionAuthors(viewerId) {
 
 const STORY_TTL_MS = 24 * 60 * 60 * 1000;
 
+function isVideoMediaUrl(url) {
+    return /\.(mp4|webm|mov|m4v|ogv|3gp)(\?|$)/i.test(String(url || '').trim());
+}
+
+function resolveStoryThumbUrl(item, author) {
+    const rawPreview = String(item?.previewUrl || '').trim();
+    const rawSrc = String(item?.url || '').trim();
+    const isVid = item?.type === 'video' || isVideoMediaUrl(rawSrc);
+    if (rawPreview && !isVideoMediaUrl(rawPreview) && (!isVid || rawPreview !== rawSrc)) {
+        return { previewUrl: rawPreview, hasImageThumb: true };
+    }
+    if (!isVid && rawSrc && !isVideoMediaUrl(rawSrc)) {
+        return { previewUrl: rawSrc, hasImageThumb: true };
+    }
+    return {
+        previewUrl: author?.avatarUrl || '/images/avatar/placeholder.jpg',
+        hasImageThumb: false,
+    };
+}
+
 function isStoryItemActive(item, storyUpdatedAt = null, nowMs = Date.now()) {
     if (!item || !item.url) return false;
     if (item.expiresAt) {
@@ -145,15 +165,17 @@ async function getFeedStories(viewerId, limit = 25) {
                 : false;
             if (!seen) unseenCount += 1;
             totalViews += seenCount;
+            const { previewUrl, hasImageThumb } = resolveStoryThumbUrl(item, author);
             return {
                 id: String(item._id),
                 type: item.type || 'photo',
                 length: item.durationSec || 5,
                 src: item.url,
-                preview: item.previewUrl || item.url,
+                preview: previewUrl,
+                hasImageThumb,
+                time: Math.floor(new Date(item.createdAt || s.updatedAt).getTime() / 1000),
                 link: item.link || '',
                 linkText: item.linkText || '',
-                time: Math.floor(new Date(item.createdAt || s.updatedAt).getTime() / 1000),
                 seen,
                 seenCount,
                 viewsCount: seenCount,
@@ -283,6 +305,7 @@ async function getSuggestedStories(viewerId, limit = 10) {
         else if (author.isVerifiedBadge) reason = 'Verified creator';
         else if (totalViews > 0) reason = 'Trending story';
 
+        const resolvedPreview = resolveStoryThumbUrl(previewItem, author);
         return {
             score,
             item: {
@@ -295,7 +318,9 @@ async function getSuggestedStories(viewerId, limit = 10) {
                 username: author.username,
                 avatarUrl: author.avatarUrl || '/images/avatar/placeholder.jpg',
                 isVerifiedBadge: Boolean(author.isVerifiedBadge),
-                previewUrl: previewItem.previewUrl || previewItem.url || author.avatarUrl || '/images/albums/01.jpg',
+                previewUrl: resolvedPreview.previewUrl || '/images/albums/01.jpg',
+                hasImageThumb: resolvedPreview.hasImageThumb,
+                videoUrl: previewItem.type === 'video' ? previewItem.url : '',
                 mediaType: previewItem.type || 'photo',
                 itemsCount: s.activeItems.length,
                 unseenCount,
