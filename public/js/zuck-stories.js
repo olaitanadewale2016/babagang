@@ -8,6 +8,23 @@
     const storyItemsLookup = new Map();
     const storyMetaLookup = new Map();
     const capturedThumbCache = new Map();
+    const STHUMB_STORAGE_KEY = 'bg_sthumb_v1';
+
+    try {
+        const stored = JSON.parse(localStorage.getItem(STHUMB_STORAGE_KEY) || '{}');
+        Object.entries(stored).forEach(([k, v]) => {
+            if (typeof v === 'string' && v.startsWith('data:image/')) capturedThumbCache.set(k, v);
+        });
+    } catch {}
+
+    function persistStoryThumb(videoUrl, dataUrl) {
+        if (!videoUrl || !dataUrl || dataUrl.length > 45000) return;
+        capturedThumbCache.set(videoUrl, dataUrl);
+        try {
+            const entries = Array.from(capturedThumbCache.entries()).slice(-16);
+            localStorage.setItem(STHUMB_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+        } catch {}
+    }
 
     function getStoriesEl() {
         return document.getElementById('stories');
@@ -20,6 +37,10 @@
     function captureVideoFrameThumb(videoUrl) {
         if (!videoUrl) return Promise.resolve('');
         if (capturedThumbCache.has(videoUrl)) return Promise.resolve(capturedThumbCache.get(videoUrl));
+        const conn = navigator.connection;
+        if (conn && (conn.saveData || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g')) {
+            return Promise.resolve('');
+        }
         return new Promise((resolve) => {
             const vid = document.createElement('video');
             let settled = false;
@@ -27,7 +48,7 @@
                 if (settled) return;
                 settled = true;
                 try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch {}
-                if (dataUrl) capturedThumbCache.set(videoUrl, dataUrl);
+                if (dataUrl) persistStoryThumb(videoUrl, dataUrl);
                 resolve(dataUrl || '');
             };
             const timer = setTimeout(() => finish(''), 4000);

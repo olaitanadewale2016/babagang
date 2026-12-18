@@ -14,7 +14,7 @@
     </div>
     <% } else if (firstMedia && mime.startsWith('video/')) { %>
     <div class="ratio ratio-16x9 card-img-top overflow-hidden bg-dark position-relative">
-        <video class="w-100 h-100 object-fit-cover" preload="metadata" muted>
+        <video class="w-100 h-100 object-fit-cover" preload="none" muted playsinline<% if (firstMedia.thumbUrl) { %> poster="<%= firstMedia.thumbUrl %>"<% } %>>
             <source src="<%= firstMedia.url %>" type="<%= mime || 'video/mp4' %>"/>
         </video>
         <div class="position-absolute top-50 start-50 translate-middle">

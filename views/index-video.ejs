@@ -48,7 +48,7 @@
                         </div>
                         <% } else if (v.media && v.media[0]) { %>
                         <div class="player-wrapper card-img-top">
-                            <video class="player-html" controls crossorigin="anonymous">
+                            <video class="player-html" controls crossorigin="anonymous" preload="none" playsinline<% if (v.media[0].thumbUrl) { %> poster="<%= v.media[0].thumbUrl %>"<% } %>>
                                 <source src="<%= v.media[0].url %>" type="<%= v.media[0].mimeType || 'video/mp4' %>"/>
                             </video>
                         </div>

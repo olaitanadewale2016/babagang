@@ -243,21 +243,21 @@
             <% if (post.media.length === 1 && (post.media[0].mimeType || '').startsWith('video/')) { %>
                 <div class="fullscreen-video w-100 mb-3">
                     <div class="player-wrapper rounded">
-                        <video class="player-html" controls crossorigin="anonymous" preload="metadata" playsinline<% if (post.media[0].thumbUrl) { %> poster="<%= post.media[0].thumbUrl %>"<% } %>>
-                            <source src="<%= post.media[0].url %>#t=0.1" type="<%= post.media[0].mimeType || 'video/mp4' %>"/>
+                        <video class="player-html" controls crossorigin="anonymous" preload="none" playsinline<% if (post.media[0].thumbUrl) { %> poster="<%= post.media[0].thumbUrl %>"<% } %>>
+                            <source src="<%= post.media[0].url %>" type="<%= post.media[0].mimeType || 'video/mp4' %>"/>
                         </video>
                     </div>
                 </div>
             <% } else if (post.media.length === 1) { %>
                 <a data-gallery="post-<%= post._id %>" data-glightbox="" href="<%= post.media[0].url %>">
-                    <img alt="Post" class="card-img" src="<%= post.media[0].url %>" loading="lazy"/>
+                    <img alt="Post" class="card-img" src="<%= post.media[0].url %>" loading="lazy" decoding="async"/>
                 </a>
             <% } else { %>
                 <div class="row g-2 mb-2">
                     <% post.media.slice(0, 4).forEach(function(m) { %>
                     <div class="col-6">
                         <a data-gallery="post-<%= post._id %>" data-glightbox="" href="<%= m.url %>">
-                            <img alt="Post media" class="rounded img-fluid w-100" src="<%= m.thumbUrl || m.url %>" loading="lazy"/>
+                            <img alt="Post media" class="rounded img-fluid w-100" src="<%= m.thumbUrl || m.url %>" loading="lazy" decoding="async"/>
                         </a>
                     </div>
                     <% }) %>

@@ -240,7 +240,50 @@
     });
   }
 
-  async function uploadFileToR2(file, purpose = 'post', opts = {}) {
+  function compressImageBeforeUpload(file, purpose = 'post') {
+    const mime = String(file?.type || '');
+    if (!mime.startsWith('image/') || mime === 'image/gif' || mime === 'image/svg+xml' || (file.size && file.size < 90 * 1024)) {
+      return Promise.resolve(file);
+    }
+    const maxDim = ['avatar', 'group', 'page'].includes(purpose) ? 512 : 1280;
+    const quality = ['avatar', 'group', 'page', 'chat'].includes(purpose) ? 0.78 : 0.8;
+    return new Promise((resolve) => {
+      const img = new Image();
+      const objUrl = URL.createObjectURL(file);
+      const cleanup = () => { try { URL.revokeObjectURL(objUrl); } catch { } };
+      img.onload = () => {
+        try {
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (!w || !h) { cleanup(); return resolve(file); }
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          const outMime = mime === 'image/png' ? 'image/webp' : 'image/jpeg';
+          canvas.toBlob((blob) => {
+            cleanup();
+            if (!blob || blob.size >= file.size) return resolve(file);
+            const ext = outMime === 'image/webp' ? '.webp' : '.jpg';
+            const base = (file.name || 'image').replace(/\.[^.]+$/, '');
+            resolve(new File([blob], `${base}${ext}`, { type: outMime }));
+          }, outMime, quality);
+        } catch {
+          cleanup();
+          resolve(file);
+        }
+      };
+      img.onerror = () => { cleanup(); resolve(file); };
+      img.src = objUrl;
+    });
+  }
+
+  async function uploadFileToR2(rawFile, purpose = 'post', opts = {}) {
+    const file = await compressImageBeforeUpload(rawFile, purpose);
     let generatedThumbUrl = '';
     let durationSec = 0;
     if (!opts.skipThumb && String(file?.type || '').startsWith('video/')) {
@@ -344,7 +387,24 @@
 
   // Auto-generate posters for existing feed/video elements and suggested video story cards lacking a poster
   function hydrateMissingVideoPosters(root = document) {
+    const VTHUMB_KEY = 'bg_vthumb_v1';
+    let thumbStore = {};
+    try { thumbStore = JSON.parse(localStorage.getItem(VTHUMB_KEY) || '{}') || {}; } catch { thumbStore = {}; }
+    const saveThumb = (url, dataUrl) => {
+      if (!url || !dataUrl || dataUrl.length > 45000) return;
+      thumbStore[url] = dataUrl;
+      try {
+        const keys = Object.keys(thumbStore);
+        if (keys.length > 16) keys.slice(0, keys.length - 16).forEach((k) => { delete thumbStore[k]; });
+        localStorage.setItem(VTHUMB_KEY, JSON.stringify(thumbStore));
+      } catch { }
+    };
+    const conn = navigator.connection;
+    const isLowData = Boolean(conn && (conn.saveData || /2g|3g/.test(conn.effectiveType || '')));
+
     const extractRemoteFrame = (srcUrl, onReady) => {
+      if (thumbStore[srcUrl]) { onReady(thumbStore[srcUrl]); return; }
+      if (isLowData) return;
       try {
         const probe = document.createElement('video');
         probe.crossOrigin = 'anonymous';
@@ -357,14 +417,17 @@
           done = true;
           try {
             if (!probe.videoWidth || !probe.videoHeight) return;
-            const w = Math.min(640, probe.videoWidth);
+            const w = Math.min(480, probe.videoWidth);
             const h = Math.round((w * probe.videoHeight) / probe.videoWidth);
             const canvas = document.createElement('canvas');
             canvas.width = w;
             canvas.height = h;
             canvas.getContext('2d').drawImage(probe, 0, 0, w, h);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
-            if (dataUrl && dataUrl.length > 64) onReady(dataUrl);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.74);
+            if (dataUrl && dataUrl.length > 64) {
+              saveThumb(srcUrl, dataUrl);
+              onReady(dataUrl);
+            }
           } catch { }
           try { probe.pause(); probe.removeAttribute('src'); probe.load(); } catch { }
         };
@@ -5382,26 +5445,31 @@
         const cachedDoc = parser.parseFromString(cached.html, 'text/html');
         await applySoftDocument(cachedDoc, targetHref, opts);
 
-        // Silent Stale-While-Revalidate fetch in background for fresh posts & statuses
-        fetch(targetHref, { credentials: 'same-origin', cache: 'no-store', signal })
-          .then(async (res) => {
-            if (!res.ok || res.redirected) return;
-            const ct = (res.headers.get('content-type') || '').toLowerCase();
-            if (!ct.includes('text/html')) return;
-            const freshHtml = await res.text();
-            saveSnapshot(targetHref, freshHtml);
-            if (window.location.href !== targetHref) return;
-            const freshDoc = new DOMParser().parseFromString(freshHtml, 'text/html');
-            syncHeaderNotifications(freshDoc);
-            const liveFeed = document.querySelector('#feedPostsContainer, #profileFeedContainer');
-            if (liveFeed) {
-              tryHotUpdateFeedFromFresh(freshDoc);
-              if (typeof window.reloadSocialStories === 'function' && document.getElementById('stories')) {
-                window.reloadSocialStories();
+        const conn = navigator.connection;
+        const isConstrained = Boolean(conn && (conn.saveData || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g'));
+        const ageMs = Date.now() - (cached.fetchedAt || 0);
+        if (!isConstrained && ageMs > 20000) {
+          // Silent Stale-While-Revalidate fetch in background for fresh posts & statuses
+          fetch(targetHref, { credentials: 'same-origin', cache: 'no-store', signal })
+            .then(async (res) => {
+              if (!res.ok || res.redirected) return;
+              const ct = (res.headers.get('content-type') || '').toLowerCase();
+              if (!ct.includes('text/html')) return;
+              const freshHtml = await res.text();
+              saveSnapshot(targetHref, freshHtml);
+              if (window.location.href !== targetHref) return;
+              const freshDoc = new DOMParser().parseFromString(freshHtml, 'text/html');
+              syncHeaderNotifications(freshDoc);
+              const liveFeed = document.querySelector('#feedPostsContainer, #profileFeedContainer');
+              if (liveFeed) {
+                tryHotUpdateFeedFromFresh(freshDoc);
+                if (typeof window.reloadSocialStories === 'function' && document.getElementById('stories')) {
+                  window.reloadSocialStories();
+                }
               }
-            }
-          })
-          .catch(() => {});
+            })
+            .catch(() => {});
+        }
         return;
       }
 
@@ -5449,26 +5517,13 @@
       }
     } catch { }
 
-    let hoverTimer = null;
-    document.addEventListener('pointerenter', (e) => {
-      const a = e.target?.closest?.('a[href]');
-      const href = isPrefetchableAnchor(a);
-      if (!href) return;
-      clearTimeout(hoverTimer);
-      hoverTimer = setTimeout(() => prefetchUrl(href), 35);
-    }, true);
-
-    document.addEventListener('touchstart', (e) => {
+    // Intent-only prefetch on link press (zero wasteful idle/scroll background downloads)
+    document.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
       const a = e.target?.closest?.('a[href]');
       const href = isPrefetchableAnchor(a);
       if (href) prefetchUrl(href);
     }, { passive: true, capture: true });
-
-    document.addEventListener('focusin', (e) => {
-      const a = e.target?.closest?.('a[href]');
-      const href = isPrefetchableAnchor(a);
-      if (href) prefetchUrl(href);
-    }, true);
 
     document.addEventListener('click', (e) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -5501,27 +5556,6 @@
     window.addEventListener('pageshow', () => {
       document.querySelectorAll('.babagang-nav-progress').forEach((el) => el.remove());
     });
-
-    const warmTabs = () => {
-      const candidates = [
-        ...document.querySelectorAll('.nav-bottom-line a[href], .side-nav a[href], .navbar-nav a[href]'),
-      ];
-      const urls = [];
-      for (const a of candidates) {
-        const href = isPrefetchableAnchor(a);
-        if (href && !urls.includes(href)) urls.push(href);
-        if (urls.length >= 8) break;
-      }
-      urls.forEach((href, idx) => {
-        setTimeout(() => prefetchUrl(href), idx * 140);
-      });
-    };
-
-    if ('requestIdleCallback' in window) {
-      window.requestIdleCallback(warmTabs, { timeout: 1000 });
-    } else {
-      setTimeout(warmTabs, 500);
-    }
   }
 
   document.addEventListener('DOMContentLoaded', () => {

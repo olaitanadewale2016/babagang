@@ -1,5 +1,5 @@
 /* Babagang Service Worker — Offline Shell, Prefetch Warm Cache & Fast Asset Caching */
-const CACHE_NAME = 'babagang-shell-v3';
+const CACHE_NAME = 'babagang-shell-v4';
 const PREFETCH_CACHE = 'babagang-prefetch-v1';
 const PREFETCH_TTL_MS = 15000;
 const OFFLINE_URL = '/offline';
@@ -131,14 +131,14 @@ self.addEventListener('fetch', (event) => {
   if (isStaticAsset(url.pathname)) {
     event.respondWith(
       caches.match(req).then((cached) => {
-        const networkFetch = fetch(req).then((res) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
           if (res && res.ok && res.type === 'basic') {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
           }
           return res;
         }).catch(() => cached);
-        return cached || networkFetch;
       })
     );
   }

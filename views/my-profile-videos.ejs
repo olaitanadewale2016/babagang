@@ -21,7 +21,7 @@
                             <% (videos || []).forEach(function(v) { %>
                             <div class="col-sm-6">
                                 <% if (v.media && v.media[0]) { %>
-                                <div class="player-wrapper rounded-top"><video class="player-html" controls crossorigin="anonymous"><source src="<%= v.media[0].url %>" type="<%= v.media[0].mimeType || 'video/mp4' %>"/></video></div>
+                                <div class="player-wrapper rounded-top"><video class="player-html" controls crossorigin="anonymous" preload="none" playsinline<% if (v.media[0].thumbUrl) { %> poster="<%= v.media[0].thumbUrl %>"<% } %>><source src="<%= v.media[0].url %>" type="<%= v.media[0].mimeType || 'video/mp4' %>"/></video></div>
                                 <% } %>
                                 <h6 class="mt-2"><a href="/videos/<%= v._id %>"><%= v.title || 'Video' %></a></h6>
                             </div>

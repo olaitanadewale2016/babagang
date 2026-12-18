@@ -266,7 +266,7 @@
                                 <% groupVideos.forEach(function(vid) { const vm = vid.media?.[0]; if (!vm) return; %>
                                 <div class="col-md-6">
                                     <div class="card border h-100">
-                                        <video class="w-100 rounded-top" controls style="max-height: 220px;"><source src="<%= vm.url %>" type="<%= vm.mimeType || 'video/mp4' %>"/></video>
+                                        <video class="w-100 rounded-top" controls preload="none" playsinline<% if (vm.thumbUrl) { %> poster="<%= vm.thumbUrl %>"<% } %> style="max-height: 220px;"><source src="<%= vm.url %>" type="<%= vm.mimeType || 'video/mp4' %>"/></video>
                                         <div class="card-body py-2"><a class="small fw-semibold" href="/posts/<%= vid._id %>"><%= vid.title || vid.content || 'Watch video' %></a></div>
                                     </div>
                                 </div>
