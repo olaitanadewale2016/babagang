@@ -4,10 +4,6 @@
     "app.js": {
       "maxDuration": 30,
       "includeFiles": "{views/**,config/**,middleware/**,models/**,routes/**,services/**,jobs/**,utils/**}"
-    },
-    "api/index.js": {
-      "maxDuration": 30,
-      "includeFiles": "{views/**,config/**,middleware/**,models/**,routes/**,services/**,jobs/**,utils/**}"
     }
   },
   "headers": [

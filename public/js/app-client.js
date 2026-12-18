@@ -4218,12 +4218,13 @@
         postId: adLink.dataset.postId || null,
         campaignId: adLink.dataset.adId || null,
         metric: 'clicks',
+        _csrf: csrfToken,
       });
       if (navigator.sendBeacon) {
         const blob = new Blob([payload], { type: 'application/json' });
         navigator.sendBeacon('/api/ads/track', blob);
       } else {
-        fetch('/api/ads/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }).catch(() => {});
+        fetch('/api/ads/track', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken }, body: payload, keepalive: true }).catch(() => {});
       }
     });
 
@@ -4238,8 +4239,8 @@
           seenAds.add(postId);
           fetch('/api/ads/track', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ postId, campaignId: card.dataset.adId || null, metric: 'impressions' }),
+            headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken },
+            body: JSON.stringify({ postId, campaignId: card.dataset.adId || null, metric: 'impressions', _csrf: csrfToken }),
           }).catch(() => {});
         });
       }, { threshold: 0.45 });
