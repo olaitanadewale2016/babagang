@@ -249,8 +249,8 @@
                     </div>
                 </div>
             <% } else if (post.media.length === 1) { %>
-                <a class="feed-single-photo-wrap d-block rounded overflow-hidden mb-1" data-gallery="post-<%= post._id %>" data-glightbox="" href="<%= post.media[0].url %>">
-                    <img alt="Post" class="card-img feed-single-photo-img" src="<%= post.media[0].url %>" loading="lazy"/>
+                <a data-gallery="post-<%= post._id %>" data-glightbox="" href="<%= post.media[0].url %>">
+                    <img alt="Post" class="card-img" src="<%= post.media[0].url %>" loading="lazy"/>
                 </a>
             <% } else { %>
                 <div class="row g-2 mb-2">

@@ -18,6 +18,19 @@ const { normalizeLanguage, createTranslator } = require('../config/i18n');
 
 let roleCache = { map: null, loadedAt: 0 };
 let configCache = { doc: null, loadedAt: 0 };
+const authUserCache = new Map();
+const AUTH_CACHE_TTL_MS = 2500;
+
+function invalidateAuthCache(userId) {
+    if (!userId) {
+        authUserCache.clear();
+        return;
+    }
+    const prefix = `${String(userId)}:`;
+    for (const key of authUserCache.keys()) {
+        if (key.startsWith(prefix)) authUserCache.delete(key);
+    }
+}
 
 async function getRoleDefinitionsMap() {
     if (!isDbConnected()) return null;
@@ -159,12 +172,31 @@ async function attachUser(req, res, next) {
             return next();
         }
 
-        const [user, activeSession] = await Promise.all([
-            User.findById(req.session.userId).lean(),
-            req.sessionID
-                ? SessionActivity.findOne({ sessionId: req.sessionID }).lean()
-                : Promise.resolve(null),
-        ]);
+        const sessKey = `${String(req.session.userId)}:${req.sessionID || 'nosess'}`;
+        const isReadMethod = req.method === 'GET' || req.method === 'HEAD';
+        let user = null;
+        let activeSession = null;
+
+        const cachedAuth = isReadMethod ? authUserCache.get(sessKey) : null;
+        if (cachedAuth && Date.now() - cachedAuth.at < AUTH_CACHE_TTL_MS) {
+            user = cachedAuth.user;
+            activeSession = cachedAuth.activeSession;
+        } else {
+            [user, activeSession] = await Promise.all([
+                User.findById(req.session.userId)
+                    .select('-passwordHash -twoFactorSecretEncrypted -twoFactorBackupCodes -passwordResetTokenHash -searchHistory')
+                    .lean(),
+                req.sessionID
+                    ? SessionActivity.findOne({ sessionId: req.sessionID }).lean()
+                    : Promise.resolve(null),
+            ]);
+            if (isReadMethod && user) {
+                if (authUserCache.size > 400) authUserCache.clear();
+                authUserCache.set(sessKey, { user, activeSession, at: Date.now() });
+            } else if (!isReadMethod) {
+                invalidateAuthCache(req.session.userId);
+            }
+        }
 
         if (!user || (activeSession && activeSession.revokedAt)) {
             req.session.userId = null;
@@ -237,5 +269,6 @@ module.exports = {
     invalidateRoleCache,
     getPlatformConfig,
     invalidateConfigCache,
+    invalidateAuthCache,
     isJsonRequest,
 };

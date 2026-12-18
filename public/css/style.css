@@ -18341,24 +18341,23 @@ header.header-static {
     padding-top: env(safe-area-inset-top, 0px);
   }
 }
-/* Constrain 9:16 & tall portrait photos cleanly in feed */
-.feed-single-photo-wrap {
-  background-color: var(--bs-tertiary-bg, #eff2f6);
-  max-height: 460px;
+@view-transition {
+  navigation: auto;
 }
-.feed-single-photo-img {
-  width: 100%;
-  max-height: 460px;
-  height: auto;
-  object-fit: contain;
-  display: block;
-  margin: 0 auto;
+.babagang-nav-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 2.5px;
+  width: 0%;
+  background: var(--bs-primary, #0f6fec);
+  z-index: 2000;
+  pointer-events: none;
+  transition: width 180ms ease, opacity 180ms ease;
+  opacity: 0;
 }
-@media (max-width: 575.98px) {
-  .feed-single-photo-wrap,
-  .feed-single-photo-img {
-    max-height: 410px;
-  }
+.babagang-nav-progress.is-active {
+  opacity: 1;
 }
 /* WebRTC call stage & mobile portrait responsive UI */
 .call-stage-shell {

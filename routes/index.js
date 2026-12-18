@@ -41,7 +41,41 @@ const {
 } = require('../services/paystackService');
 const { finalizeCampaignPayment, trackAdMetric, selectPlacementAds } = require('../services/adService');
 
-async function loadChromeContext(req) {
+const CHROME_CACHE_TTL_MS = 10_000;
+const GLOBAL_CHROME_TTL_MS = 45_000;
+let cachedLatestNews = { data: null, ts: 0 };
+let cachedActiveContacts = { data: null, ts: 0 };
+const userChromeCache = new Map();
+const rightRailAdsCache = new Map();
+
+async function getCachedLatestNews() {
+    if (cachedLatestNews.data && Date.now() - cachedLatestNews.ts < GLOBAL_CHROME_TTL_MS) {
+        return cachedLatestNews.data;
+    }
+    const rows = await BlogPost.find({ isPublished: true, isFeaturedNews: true })
+        .sort({ publishedAt: -1 })
+        .limit(4)
+        .select('title slug publishedAt createdAt')
+        .lean();
+    cachedLatestNews = { data: rows, ts: Date.now() };
+    return rows;
+}
+
+async function getCachedNavContacts(excludeUserId) {
+    if (!excludeUserId) return [];
+    if (!cachedActiveContacts.data || Date.now() - cachedActiveContacts.ts >= 25_000) {
+        const rows = await User.find({ status: 'active' })
+            .sort({ lastActiveAt: -1, createdAt: -1 })
+            .limit(18)
+            .select('firstName lastName username avatarUrl headline lastActiveAt isVerifiedBadge planTier')
+            .lean();
+        cachedActiveContacts = { data: rows, ts: Date.now() };
+    }
+    const ex = String(excludeUserId);
+    return cachedActiveContacts.data.filter((u) => String(u._id) !== ex).slice(0, 15);
+}
+
+async function loadChromeContext(req, { includeSidebar = true, includeContacts = true } = {}) {
     if (!isDbConnected()) {
         return {
             navNotifications: [],
@@ -54,34 +88,43 @@ async function loadChromeContext(req) {
         };
     }
 
-    const userId = req.user?._id || null;
-    const [notifSummary, navConversations, whoToFollow, latestNews, navContacts, rightRailAds] = await Promise.all([
-        userId ? getUnreadSummary(userId, 6) : Promise.resolve({ items: [], unreadCount: 0 }),
-        userId ? getUserConversations(userId) : Promise.resolve([]),
-        getPeopleYouMayKnow(userId, 12, req.viewerGeo || null),
-        BlogPost.find({ isPublished: true, isFeaturedNews: true })
-            .sort({ publishedAt: -1 })
-            .limit(4)
-            .select('title slug publishedAt createdAt')
-            .lean(),
-        userId
-            ? User.find({ _id: { $ne: userId }, status: 'active' })
-                .sort({ lastActiveAt: -1, createdAt: -1 })
-                .limit(15)
-                .select('firstName lastName username avatarUrl headline lastActiveAt isVerifiedBadge planTier')
-                .lean()
-            : Promise.resolve([]),
-        selectPlacementAds({ placement: 'right_rail', viewerId: userId, viewerGeo: req.viewerGeo || null, limit: 1 }),
+    const userId = req.user?._id ? String(req.user._id) : null;
+    const geoSig = req.viewerGeo ? `${req.viewerGeo.city || ''}:${req.viewerGeo.state || ''}` : '';
+
+    let userSlice = userId ? userChromeCache.get(userId) : null;
+    const needUserFetch = Boolean(userId && (!userSlice || Date.now() - userSlice.ts >= CHROME_CACHE_TTL_MS));
+
+    let adSlice = includeSidebar ? rightRailAdsCache.get(`${userId || 'guest'}:${geoSig}`) : null;
+    const needAdFetch = Boolean(includeSidebar && (!adSlice || Date.now() - adSlice.ts >= 30_000));
+
+    const [freshNotifs, freshConvs, freshWho, freshNews, freshContacts, freshAds] = await Promise.all([
+        needUserFetch ? getUnreadSummary(req.user._id, 6) : Promise.resolve(userSlice?.notifSummary || { items: [], unreadCount: 0 }),
+        needUserFetch ? getUserConversations(req.user._id) : Promise.resolve(userSlice?.navConversations || []),
+        includeSidebar ? getPeopleYouMayKnow(req.user?._id || null, 12, req.viewerGeo || null) : Promise.resolve([]),
+        includeSidebar ? getCachedLatestNews() : Promise.resolve([]),
+        includeContacts ? getCachedNavContacts(userId) : Promise.resolve([]),
+        needAdFetch
+            ? selectPlacementAds({ placement: 'right_rail', viewerId: req.user?._id || null, viewerGeo: req.viewerGeo || null, limit: 1 })
+            : Promise.resolve(adSlice?.data || []),
     ]);
 
+    if (needUserFetch && userId) {
+        if (userChromeCache.size > 300) userChromeCache.clear();
+        userChromeCache.set(userId, { notifSummary: freshNotifs, navConversations: freshConvs, ts: Date.now() });
+    }
+    if (needAdFetch && includeSidebar) {
+        if (rightRailAdsCache.size > 200) rightRailAdsCache.clear();
+        rightRailAdsCache.set(`${userId || 'guest'}:${geoSig}`, { data: freshAds, ts: Date.now() });
+    }
+
     return {
-        navNotifications: notifSummary.items,
-        navUnreadCount: notifSummary.unreadCount,
-        navConversations,
-        navContacts,
-        whoToFollow,
-        latestNews,
-        rightRailAds,
+        navNotifications: freshNotifs.items || [],
+        navUnreadCount: freshNotifs.unreadCount || 0,
+        navConversations: freshConvs || [],
+        navContacts: freshContacts || [],
+        whoToFollow: freshWho || [],
+        latestNews: freshNews || [],
+        rightRailAds: freshAds || [],
     };
 }
 
@@ -399,36 +442,38 @@ route.get('/search', async (req, res, next) => {
 ============================================================ */
 async function renderPostDetails(req, res, next) {
     try {
-        const chrome = await loadChromeContext(req);
         let post = null;
         let totalTopLevelComments = 0;
-        if (isDbConnected()) {
-            const filter = req.params.id ? { _id: req.params.id } : { isHiddenByMod: false };
-            const raw = await Post.findOne(filter).sort({ createdAt: -1 })
-                .populate('authorId', 'firstName lastName username avatarUrl headline designation isVerifiedBadge planTier isFounder')
-                .populate('groupId', 'name slug')
-                .populate('pageId', 'displayName slug avatarUrl isVerified')
-                .populate('eventId', 'title slug coverUrl startDate startTime startAt location isOnline category')
-                .populate({
-                    path: 'repostOfId',
-                    populate: [
-                        { path: 'authorId', select: 'firstName lastName username avatarUrl headline isVerifiedBadge planTier isFounder' },
-                        { path: 'eventId', select: 'title slug coverUrl startDate startTime startAt location isOnline category' },
-                    ],
-                })
-                .lean();
-            if (raw) {
-                if (raw.type === 'sponsored') {
-                    trackAdMetric({ postId: raw._id, metric: 'views', viewerId: req.user?._id || null }).catch(() => {});
-                }
-                const graph = await getViewerGraph(req.user?._id || null);
-                const [[hydrated], topCount] = await Promise.all([
-                    hydratePosts([raw], req.user?._id || null, graph, { commentLimit: 100, replyLimit: 50, viewerLang: req.viewerLang || 'en' }),
-                    Comment.countDocuments({ targetType: 'post', targetId: raw._id, parentCommentId: null, isHiddenByMod: false }),
-                ]);
-                post = hydrated;
-                totalTopLevelComments = topCount;
+        const [chrome, raw] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
+            isDbConnected()
+                ? Post.findOne(req.params.id ? { _id: req.params.id } : { isHiddenByMod: false })
+                    .sort({ createdAt: -1 })
+                    .populate('authorId', 'firstName lastName username avatarUrl headline designation isVerifiedBadge planTier isFounder')
+                    .populate('groupId', 'name slug')
+                    .populate('pageId', 'displayName slug avatarUrl isVerified')
+                    .populate('eventId', 'title slug coverUrl startDate startTime startAt location isOnline category')
+                    .populate({
+                        path: 'repostOfId',
+                        populate: [
+                            { path: 'authorId', select: 'firstName lastName username avatarUrl headline isVerifiedBadge planTier isFounder' },
+                            { path: 'eventId', select: 'title slug coverUrl startDate startTime startAt location isOnline category' },
+                        ],
+                    })
+                    .lean()
+                : Promise.resolve(null),
+        ]);
+        if (isDbConnected() && raw) {
+            if (raw.type === 'sponsored') {
+                trackAdMetric({ postId: raw._id, metric: 'views', viewerId: req.user?._id || null }).catch(() => {});
             }
+            const graph = await getViewerGraph(req.user?._id || null);
+            const [[hydrated], topCount] = await Promise.all([
+                hydratePosts([raw], req.user?._id || null, graph, { commentLimit: 100, replyLimit: 50, viewerLang: req.viewerLang || 'en' }),
+                Comment.countDocuments({ targetType: 'post', targetId: raw._id, parentCommentId: null, isHiddenByMod: false }),
+            ]);
+            post = hydrated;
+            totalTopLevelComments = topCount;
         }
         return res.render('post-details', { ...chrome, post, totalTopLevelComments });
     } catch (err) {
@@ -442,7 +487,7 @@ route.get('/post-videos', async (req, res, next) => {
     try {
         const viewerId = req.user?._id || null;
         const [chrome, allVideos, liveVideos, savedVideoDocs, videoAds] = await Promise.all([
-            loadChromeContext(req),
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
             isDbConnected()
                 ? Post.find({ type: 'video', isHiddenByMod: false }).sort({ createdAt: -1 }).limit(36)
                     .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean()
@@ -481,15 +526,18 @@ route.get('/post-videos', async (req, res, next) => {
 
 async function renderVideoDetails(viewName, req, res, next) {
     try {
-        const chrome = await loadChromeContext(req);
-        let video = null;
         let relatedVideos = [];
         let comments = [];
+        const [chrome, video] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
+            isDbConnected()
+                ? Post.findOne(req.params.id ? { _id: req.params.id, type: 'video' } : { type: 'video', isHiddenByMod: false })
+                    .sort({ createdAt: -1 })
+                    .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier')
+                    .lean()
+                : Promise.resolve(null),
+        ]);
         if (isDbConnected()) {
-            const filter = req.params.id ? { _id: req.params.id, type: 'video' } : { type: 'video', isHiddenByMod: false };
-            video = await Post.findOne(filter).sort({ createdAt: -1 })
-                .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier')
-                .lean();
             if (video) {
                 await Post.updateOne({ _id: video._id }, { $inc: { viewsCount: 1 } });
                 [relatedVideos, comments] = await Promise.all([
@@ -515,8 +563,9 @@ route.get('/videos/:id', (req, res, next) => renderVideoDetails('video-details',
 ============================================================ */
 async function renderProfileView(viewName, req, res, next) {
     try {
+        const needWhoToFollow = viewName === 'my-profile-connections';
         const [chrome, profileUser] = await Promise.all([
-            loadChromeContext(req),
+            loadChromeContext(req, { includeSidebar: needWhoToFollow, includeContacts: true }),
             resolveProfileTarget(req),
         ]);
         if (!profileUser && isDbConnected() && req.params.username) {
@@ -737,28 +786,25 @@ route.get('/u/:username/events', (req, res, next) => renderProfileView('my-profi
 ============================================================ */
 route.get('/groups', async (req, res, next) => {
     try {
-        const chrome = await loadChromeContext(req);
         const activeTab = String(req.query.tab || (req.user ? 'friends' : 'popular'));
         const sortCode = String(req.query.sort || 'SG');
-        let friendsGroups = [];
-        let suggestedGroups = [];
-        let popularGroups = [];
-        let moreGroups = [];
-        let myGroups = [];
-        let discoveryAds = [];
+        const viewerId = req.user?._id || null;
+        const viewerLocation = req.user?.location || 'Lagos, Nigeria';
 
-        if (isDbConnected()) {
-            const viewerId = req.user?._id || null;
-            const viewerLocation = req.user?.location || 'Lagos, Nigeria';
-            [friendsGroups, suggestedGroups, popularGroups, moreGroups, myGroups, discoveryAds] = await Promise.all([
-                queryGroups({ viewerId, viewerLocation, tab: 'friends', sort: sortCode, limit: 12 }),
-                queryGroups({ viewerId, viewerLocation, tab: 'suggested', sort: sortCode, limit: 12 }),
-                queryGroups({ viewerId, viewerLocation, tab: 'popular', sort: sortCode, limit: 12 }),
-                queryGroups({ viewerId, viewerLocation, tab: 'more', sort: sortCode, limit: 12 }),
-                viewerId ? queryGroups({ viewerId, viewerLocation, tab: 'my', sort: sortCode, limit: 12 }) : Promise.resolve([]),
-                selectPlacementAds({ placement: 'discovery', viewerId, viewerGeo: req.viewerGeo || null, limit: 2 }),
-            ]);
-        }
+        const [chrome, groupsData] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
+            isDbConnected()
+                ? Promise.all([
+                    queryGroups({ viewerId, viewerLocation, tab: 'friends', sort: sortCode, limit: 12 }),
+                    queryGroups({ viewerId, viewerLocation, tab: 'suggested', sort: sortCode, limit: 12 }),
+                    queryGroups({ viewerId, viewerLocation, tab: 'popular', sort: sortCode, limit: 12 }),
+                    queryGroups({ viewerId, viewerLocation, tab: 'more', sort: sortCode, limit: 12 }),
+                    viewerId ? queryGroups({ viewerId, viewerLocation, tab: 'my', sort: sortCode, limit: 12 }) : Promise.resolve([]),
+                    selectPlacementAds({ placement: 'discovery', viewerId, viewerGeo: req.viewerGeo || null, limit: 2 }),
+                ])
+                : Promise.resolve([[], [], [], [], [], []]),
+        ]);
+        const [friendsGroups, suggestedGroups, popularGroups, moreGroups, myGroups, discoveryAds] = groupsData;
         return res.render('groups', {
             ...chrome,
             activeTab,
@@ -777,8 +823,6 @@ route.get('/groups', async (req, res, next) => {
 
 async function renderGroupDetails(req, res, next) {
     try {
-        const chrome = await loadChromeContext(req);
-        let group = null;
         let members = [];
         let pendingMembers = [];
         let groupPosts = [];
@@ -787,9 +831,14 @@ async function renderGroupDetails(req, res, next) {
         let groupEvents = [];
         let membership = null;
 
+        const [chrome, group] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
+            isDbConnected()
+                ? Group.findOne(req.params.slug ? { slug: req.params.slug } : { isSuspended: false }).sort({ createdAt: -1 }).lean()
+                : Promise.resolve(null),
+        ]);
+
         if (isDbConnected()) {
-            const filter = req.params.slug ? { slug: req.params.slug } : { isSuspended: false };
-            group = await Group.findOne(filter).sort({ createdAt: -1 }).lean();
             if (group) {
                 const viewerId = req.user?._id || null;
                 const [memList, pendList, postsRes, photoPosts, videoPosts, evDocs, viewerMem] = await Promise.all([
@@ -832,26 +881,20 @@ route.get('/groups/:slug', renderGroupDetails);
 
 route.get('/pages', async (req, res, next) => {
     try {
-        const chrome = await loadChromeContext(req);
         const category = String(req.query.category || '');
-        let discoverPages = [];
-        let followingPages = [];
-        let myPages = [];
-        let categories = [];
-
-        if (isDbConnected()) {
-            const viewerId = req.user?._id || null;
-            const [disc, fol, mine, cats] = await Promise.all([
-                queryPages({ viewerId, tab: 'discover', category, limit: 24 }),
-                viewerId ? queryPages({ viewerId, tab: 'following', category, limit: 24 }) : Promise.resolve([]),
-                viewerId ? queryPages({ viewerId, tab: 'my', category, limit: 24 }) : Promise.resolve([]),
-                Page.distinct('category', { isSuspended: false }),
-            ]);
-            discoverPages = disc;
-            followingPages = fol;
-            myPages = mine;
-            categories = (cats || []).filter(Boolean).sort();
-        }
+        const viewerId = req.user?._id || null;
+        const [chrome, [discoverPages, followingPages, myPages, rawCats]] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
+            isDbConnected()
+                ? Promise.all([
+                    queryPages({ viewerId, tab: 'discover', category, limit: 24 }),
+                    viewerId ? queryPages({ viewerId, tab: 'following', category, limit: 24 }) : Promise.resolve([]),
+                    viewerId ? queryPages({ viewerId, tab: 'my', category, limit: 24 }) : Promise.resolve([]),
+                    Page.distinct('category', { isSuspended: false }),
+                ])
+                : Promise.resolve([[], [], [], []]),
+        ]);
+        const categories = (rawCats || []).filter(Boolean).sort();
         return res.render('pages', {
             ...chrome,
             discoverPages,
@@ -867,7 +910,7 @@ route.get('/pages', async (req, res, next) => {
 
 route.get('/create-page', requireAuth, async (req, res, next) => {
     try {
-        const chrome = await loadChromeContext(req);
+        const chrome = await loadChromeContext(req, { includeSidebar: false, includeContacts: true });
         return res.render('create-page', { ...chrome });
     } catch (err) {
         return next(err);
@@ -876,12 +919,14 @@ route.get('/create-page', requireAuth, async (req, res, next) => {
 
 route.get('/pages/:slug', async (req, res, next) => {
     try {
-        const chrome = await loadChromeContext(req);
-        const rawPage = isDbConnected()
-            ? await Page.findOne({ slug: req.params.slug, isSuspended: false })
-                .populate('ownerId', 'firstName lastName username avatarUrl headline isVerifiedBadge planTier isFounder')
-                .lean()
-            : null;
+        const [chrome, rawPage] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
+            isDbConnected()
+                ? Page.findOne({ slug: req.params.slug, isSuspended: false })
+                    .populate('ownerId', 'firstName lastName username avatarUrl headline isVerifiedBadge planTier isFounder')
+                    .lean()
+                : Promise.resolve(null),
+        ]);
         if (!rawPage) return res.status(404).render('error-404', {});
 
         const viewerId = req.user?._id || null;
@@ -928,19 +973,15 @@ route.get('/pages/:slug', async (req, res, next) => {
 
 async function renderEventsList(viewName, req, res, next) {
     try {
-        const chrome = await loadChromeContext(req);
         const activeTab = String(req.query.tab || 'top');
         const filterCategory = String(req.query.category || '');
         const filterFrom = String(req.query.from || '');
         const filterTo = String(req.query.to || '');
 
-        let events = [];
-        let categories = [];
-        let bannerEvent = null;
-        let discoveryAds = [];
-        if (isDbConnected()) {
-            const [result, dAds] = await Promise.all([
-                queryEvents({
+        const [chrome, evResult, discoveryAds] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
+            isDbConnected()
+                ? queryEvents({
                     viewerId: req.user?._id || null,
                     tab: activeTab,
                     category: filterCategory,
@@ -950,14 +991,15 @@ async function renderEventsList(viewName, req, res, next) {
                     viewerGeo: req.viewerGeo || null,
                     timeZone: req.viewerTimeZone || null,
                     lang: req.viewerLang || 'en',
-                }),
-                selectPlacementAds({ placement: 'discovery', viewerId: req.user?._id || null, viewerGeo: req.viewerGeo || null, limit: 2 }),
-            ]);
-            events = result.events;
-            categories = result.categories;
-            bannerEvent = events.find((e) => e.isFeatured) || events[0] || null;
-            discoveryAds = dAds;
-        }
+                })
+                : Promise.resolve({ events: [], categories: [] }),
+            isDbConnected()
+                ? selectPlacementAds({ placement: 'discovery', viewerId: req.user?._id || null, viewerGeo: req.viewerGeo || null, limit: 2 })
+                : Promise.resolve([]),
+        ]);
+        const events = evResult.events || [];
+        const categories = evResult.categories || [];
+        const bannerEvent = events.find((e) => e.isFeatured) || events[0] || null;
         return res.render(viewName, {
             ...chrome,
             events,
@@ -978,19 +1020,22 @@ route.get('/events-2', (req, res, next) => renderEventsList('events-2', req, res
 
 async function renderEventDetails(viewName, req, res, next) {
     try {
-        const chrome = await loadChromeContext(req);
         let event = null;
         let relatedEvents = [];
         let viewerRsvp = null;
         let attendees = [];
+        const targetId = req.params.id || req.query.id || null;
+        const [chrome, rawEvent] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
+            isDbConnected()
+                ? Event.findOne(targetId ? { _id: targetId } : { isCancelled: false })
+                    .sort({ startAt: 1 })
+                    .populate('creatorId', 'firstName lastName username avatarUrl headline designation isVerifiedBadge planTier')
+                    .populate('coHostIds', 'firstName lastName username avatarUrl headline designation isVerifiedBadge planTier')
+                    .lean()
+                : Promise.resolve(null),
+        ]);
         if (isDbConnected()) {
-            const targetId = req.params.id || req.query.id || null;
-            const filter = targetId ? { _id: targetId } : { isCancelled: false };
-            const rawEvent = await Event.findOne(filter)
-                .sort({ startAt: 1 })
-                .populate('creatorId', 'firstName lastName username avatarUrl headline designation isVerifiedBadge planTier')
-                .populate('coHostIds', 'firstName lastName username avatarUrl headline designation isVerifiedBadge planTier')
-                .lean();
             if (rawEvent) {
                 const [enrichedArr, rawRelated, rsvpDoc, rsvpDocs] = await Promise.all([
                     enrichEvents([rawEvent], req.user?._id || null, req.viewerGeo || null, { timeZone: req.viewerTimeZone || null, lang: req.viewerLang || 'en' }),
@@ -1030,7 +1075,7 @@ route.get('/events/:id', (req, res, next) => renderEventDetails('event-details',
 route.get('/albums', async (req, res, next) => {
     try {
         const [chrome, albums] = await Promise.all([
-            loadChromeContext(req),
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
             isDbConnected()
                 ? Album.find({ isHiddenByMod: false }).sort({ createdAt: -1 }).limit(24)
                     .populate('ownerId', 'firstName lastName username avatarUrl headline').lean()
@@ -1044,15 +1089,16 @@ route.get('/albums', async (req, res, next) => {
 
 route.get('/celebration', requireAuth, async (req, res, next) => {
     try {
-        const chrome = await loadChromeContext(req);
-        let celebrationData = {
-            todayItems: [],
-            upcomingItems: [],
-            prefs: { birthdaysEnabled: true, eventsEnabled: true, celebrationsMuted: false },
-        };
-        if (isDbConnected()) {
-            celebrationData = await getCelebrationsData(req.user, { timeZone: req.viewerTimeZone || null, lang: req.viewerLang || 'en' });
-        }
+        const [chrome, celebrationData] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: true, includeContacts: true }),
+            isDbConnected()
+                ? getCelebrationsData(req.user, { timeZone: req.viewerTimeZone || null, lang: req.viewerLang || 'en' })
+                : Promise.resolve({
+                    todayItems: [],
+                    upcomingItems: [],
+                    prefs: { birthdaysEnabled: true, eventsEnabled: true, celebrationsMuted: false },
+                }),
+        ]);
         return res.render('celebration', {
             ...chrome,
             ...celebrationData,
@@ -1067,15 +1113,11 @@ route.get('/celebration', requireAuth, async (req, res, next) => {
 ============================================================ */
 async function renderMessaging(viewName, req, res, next) {
     try {
-        const chrome = await loadChromeContext(req);
-        const contacts = isDbConnected()
-            ? await User.find({ _id: { $ne: req.user._id }, status: 'active' }).limit(20)
-                .select('firstName lastName username avatarUrl headline isVerifiedBadge planTier').lean()
-            : [];
+        const chrome = await loadChromeContext(req, { includeSidebar: false, includeContacts: true });
         return res.render(viewName, {
             ...chrome,
             conversations: chrome.navConversations,
-            contacts,
+            contacts: chrome.navContacts,
         });
     } catch (err) {
         return next(err);
@@ -1087,7 +1129,7 @@ route.get('/messaging-os', requireAuth, (req, res, next) => renderMessaging('mes
 route.get('/notifications', requireAuth, async (req, res, next) => {
     try {
         const [chrome, notifications] = await Promise.all([
-            loadChromeContext(req),
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
             isDbConnected()
                 ? Notification.find({ recipientId: req.user._id }).sort({ createdAt: -1 }).limit(40)
                     .populate('latestActorId', 'firstName lastName username avatarUrl').lean()
@@ -1102,7 +1144,7 @@ route.get('/notifications', requireAuth, async (req, res, next) => {
 route.get('/ads', requireAuth, async (req, res, next) => {
     try {
         const [chrome, campaigns, userPosts] = await Promise.all([
-            loadChromeContext(req),
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
             isDbConnected()
                 ? AdCampaign.find({ advertiserId: req.user._id }).sort({ createdAt: -1 }).lean()
                 : Promise.resolve([]),
@@ -1220,44 +1262,42 @@ route.get('/payments/paystack/callback', async (req, res) => {
 
 route.get('/settings', requireAuth, async (req, res, next) => {
     try {
-        let chrome = await loadChromeContext(req);
-        let sessions = [];
-        let blockedUsers = [];
-        let savedPosts = [];
-        let hiddenPosts = [];
-        if (isDbConnected()) {
-            const [sessDocs, blockedConns, savedDocs, hiddenDocs] = await Promise.all([
-                SessionActivity.find({ userId: req.user._id, revokedAt: null }).sort({ lastActiveAt: -1 }).lean(),
-                Connection.find({ status: 'blocked', blockedBy: req.user._id })
-                    .populate('requesterId recipientId', 'firstName lastName username avatarUrl headline')
-                    .sort({ updatedAt: -1 })
-                    .lean(),
-                SavedPost.find({ userId: req.user._id })
-                    .sort({ createdAt: -1 })
-                    .limit(30)
-                    .populate({
-                        path: 'postId',
-                        select: 'title content type authorId createdAt',
-                        populate: { path: 'authorId', select: 'firstName lastName username avatarUrl' },
-                    })
-                    .lean(),
-                HiddenPost.find({ userId: req.user._id })
-                    .sort({ createdAt: -1 })
-                    .limit(30)
-                    .populate({
-                        path: 'postId',
-                        select: 'title content type authorId createdAt',
-                        populate: { path: 'authorId', select: 'firstName lastName username avatarUrl' },
-                    })
-                    .lean(),
-            ]);
-            sessions = sessDocs;
-            blockedUsers = blockedConns
-                .map((c) => (String(c.requesterId?._id) === String(req.user._id) ? c.recipientId : c.requesterId))
-                .filter(Boolean);
-            savedPosts = savedDocs.filter((s) => s.postId);
-            hiddenPosts = hiddenDocs.filter((h) => h.postId);
-        }
+        const [chrome, settingsData] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: false, includeContacts: false }),
+            isDbConnected()
+                ? Promise.all([
+                    SessionActivity.find({ userId: req.user._id, revokedAt: null }).sort({ lastActiveAt: -1 }).lean(),
+                    Connection.find({ status: 'blocked', blockedBy: req.user._id })
+                        .populate('requesterId recipientId', 'firstName lastName username avatarUrl headline')
+                        .sort({ updatedAt: -1 })
+                        .lean(),
+                    SavedPost.find({ userId: req.user._id })
+                        .sort({ createdAt: -1 })
+                        .limit(30)
+                        .populate({
+                            path: 'postId',
+                            select: 'title content type authorId createdAt',
+                            populate: { path: 'authorId', select: 'firstName lastName username avatarUrl' },
+                        })
+                        .lean(),
+                    HiddenPost.find({ userId: req.user._id })
+                        .sort({ createdAt: -1 })
+                        .limit(30)
+                        .populate({
+                            path: 'postId',
+                            select: 'title content type authorId createdAt',
+                            populate: { path: 'authorId', select: 'firstName lastName username avatarUrl' },
+                        })
+                        .lean(),
+                ])
+                : Promise.resolve([[], [], [], []]),
+        ]);
+        const [sessions, blockedConns, savedDocs, hiddenDocs] = settingsData;
+        const blockedUsers = (blockedConns || [])
+            .map((c) => (String(c.requesterId?._id) === String(req.user._id) ? c.recipientId : c.requesterId))
+            .filter(Boolean);
+        const savedPosts = (savedDocs || []).filter((s) => s.postId);
+        const hiddenPosts = (hiddenDocs || []).filter((h) => h.postId);
         return res.render('settings', {
             ...chrome,
             sessions: sessions.map((s) => ({ ...s, isCurrent: s.sessionId === req.sessionID })),
@@ -1275,12 +1315,14 @@ route.get('/settings', requireAuth, async (req, res, next) => {
 ============================================================ */
 route.get('/blog', async (req, res, next) => {
     try {
-        const chrome = await loadChromeContext(req);
         const tagFilter = req.query.tag ? { tags: String(req.query.tag).toLowerCase() } : {};
-        const blogs = isDbConnected()
-            ? await BlogPost.find({ isPublished: true, ...tagFilter }).sort({ publishedAt: -1 }).limit(20)
-                .populate('authorId', 'firstName lastName username avatarUrl').lean()
-            : [];
+        const [chrome, blogs] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: true, includeContacts: true }),
+            isDbConnected()
+                ? BlogPost.find({ isPublished: true, ...tagFilter }).sort({ publishedAt: -1 }).limit(20)
+                    .populate('authorId', 'firstName lastName username avatarUrl').lean()
+                : Promise.resolve([]),
+        ]);
         return res.render('blog', { ...chrome, blogs });
     } catch (err) {
         return next(err);
@@ -1289,16 +1331,17 @@ route.get('/blog', async (req, res, next) => {
 
 async function renderBlogDetails(req, res, next) {
     try {
-        const chrome = await loadChromeContext(req);
-        let blog = null;
         let comments = [];
-        if (isDbConnected()) {
-            const filter = req.params.slug ? { slug: req.params.slug, isPublished: true } : { isPublished: true };
-            blog = await BlogPost.findOne(filter).sort({ publishedAt: -1 }).populate('authorId', 'firstName lastName username avatarUrl').lean();
-            if (blog) {
-                comments = await Comment.find({ targetType: 'blog', targetId: blog._id, isHiddenByMod: false })
-                    .sort({ createdAt: -1 }).limit(30).populate('authorId', 'firstName lastName username avatarUrl').lean();
-            }
+        const [chrome, blog] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: true, includeContacts: true }),
+            isDbConnected()
+                ? BlogPost.findOne(req.params.slug ? { slug: req.params.slug, isPublished: true } : { isPublished: true })
+                    .sort({ publishedAt: -1 }).populate('authorId', 'firstName lastName username avatarUrl').lean()
+                : Promise.resolve(null),
+        ]);
+        if (isDbConnected() && blog) {
+            comments = await Comment.find({ targetType: 'blog', targetId: blog._id, isHiddenByMod: false })
+                .sort({ createdAt: -1 }).limit(30).populate('authorId', 'firstName lastName username avatarUrl').lean();
         }
         return res.render('blog-details', { ...chrome, blog, comments });
     } catch (err) {
@@ -1310,8 +1353,10 @@ route.get('/blog/:slug', renderBlogDetails);
 
 route.get('/help', async (req, res, next) => {
     try {
-        const chrome = await loadChromeContext(req);
-        const articles = isDbConnected() ? await HelpArticle.find({ isPublished: true }).lean() : [];
+        const [chrome, articles] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
+            isDbConnected() ? HelpArticle.find({ isPublished: true }).lean() : Promise.resolve([]),
+        ]);
         return res.render('help', { ...chrome, articles });
     } catch (err) {
         return next(err);
@@ -1320,9 +1365,11 @@ route.get('/help', async (req, res, next) => {
 
 async function renderHelpDetails(req, res, next) {
     try {
-        const chrome = await loadChromeContext(req);
         const filter = req.params.slug ? { slug: req.params.slug, isPublished: true } : { isPublished: true };
-        const article = isDbConnected() ? await HelpArticle.findOne(filter).lean() : null;
+        const [chrome, article] = await Promise.all([
+            loadChromeContext(req, { includeSidebar: false, includeContacts: true }),
+            isDbConnected() ? HelpArticle.findOne(filter).lean() : Promise.resolve(null),
+        ]);
         return res.render('help-details', { ...chrome, article });
     } catch (err) {
         return next(err);
@@ -1333,7 +1380,7 @@ route.get('/help/:slug', renderHelpDetails);
 
 route.get('/privacy-and-terms', async (req, res, next) => {
     try {
-        const chrome = await loadChromeContext(req);
+        const chrome = await loadChromeContext(req, { includeSidebar: false, includeContacts: true });
         return res.render('privacy-and-terms', { ...chrome });
     } catch (err) {
         return next(err);
