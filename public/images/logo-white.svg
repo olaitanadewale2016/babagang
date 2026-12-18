@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="172" height="45" viewBox="0 0 172 45" role="img" aria-label="Babagang">
+  <defs>
+    <linearGradient id="babagangSparkGradWhite" x1="0%" y1="100%" x2="80%" y2="0%">
+      <stop offset="0%" stop-color="#f43f6b"/>
+      <stop offset="68%" stop-color="#f95b5d"/>
+      <stop offset="100%" stop-color="#ffa23a"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(5, 38) rotate(-3.2)" fill="none" stroke="#ffffff" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 4 -24 L 4 0"/>
+    <path d="M 4 -10 C 4 -16 16 -16 16 -7 C 16 0 4 0 4 -5"/>
+    <path d="M 34 -12 C 32 -16 22 -16 22 -7 C 22 0 33 0 34 -5"/>
+    <path d="M 34 -14 L 34 0"/>
+    <path d="M 43 -24 L 43 0"/>
+    <path d="M 43 -10 C 43 -16 55 -16 55 -7 C 55 0 43 0 43 -5"/>
+    <path d="M 73 -12 C 71 -16 61 -16 61 -7 C 61 0 72 0 73 -5"/>
+    <path d="M 73 -14 L 73 0"/>
+    <path d="M 93 -12 C 91 -16 81 -16 81 -7 C 81 0 92 0 93 -5"/>
+    <path d="M 93 -14 L 93 3 C 93 9 84 10 81 6"/>
+    <path d="M 114 -12 C 112 -16 102 -16 102 -7 C 102 0 113 0 114 -5"/>
+    <path d="M 114 -14 L 114 0"/>
+    <path d="M 122 -14 L 122 0"/>
+    <path d="M 122 -9 C 123 -16 134 -16 134 -8 L 134 0"/>
+    <path d="M 153 -12 C 151 -16 141 -16 141 -7 C 141 0 152 0 153 -5"/>
+    <path d="M 153 -14 L 153 3 C 153 9 144 10 141 6"/>
+    <g transform="translate(160, -19) rotate(26)" stroke="none">
+      <path d="M 0 -9.5 C 3.4 -4.1 5.2 -0.4 5.2 3.2 A 5.2 5.2 0 1 1 -5.2 3.2 C -5.2 -0.4 -3.4 -4.1 0 -9.5 Z" fill="url(#babagangSparkGradWhite)"/>
+      <circle cx="0" cy="-5.6" r="1.9" fill="#ffa83e" opacity="0.92"/>
+    </g>
+  </g>
+</svg>

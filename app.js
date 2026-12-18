@@ -1,0 +1,238 @@
+const path = require('path');
+const express = require('express');
+const helmet = require('helmet');
+const session = require('express-session');
+const { MongoStore } = require('connect-mongo');
+const cookieParser = require('cookie-parser');
+const upload = require('express-fileupload');
+
+const env = require('./config/env');
+const { connectDB, isDbConnected } = require('./config/db');
+const { getR2ObjectStream } = require('./config/r2');
+const { PERMISSIONS } = require('./config/permissions');
+const { attachUser, requireAuth } = require('./middleware/auth');
+const { verifyCsrf } = require('./middleware/csrf');
+const { maintenanceGuard } = require('./middleware/maintenance');
+const { readOnlyGuard, requirePermission } = require('./middleware/rbac');
+const { uploadLimiter } = require('./middleware/rateLimit');
+const { handleDirectBufferUpload } = require('./services/mediaService');
+const { getUnreadSummary } = require('./services/notificationService');
+const { ensureRoleDefinitionsSeeded } = require('./services/adminService');
+const { startCleanupJobs } = require('./jobs/cleanupJobs');
+
+const indexRoutes = require('./routes/index');
+const authRoutes = require('./routes/auth');
+const apiRoutes = require('./routes/api');
+const adminRoutes = require('./routes/admin');
+const pusherRoutes = require('./routes/pusher');
+
+const app = express();
+
+app.set('trust proxy', 1);
+app.set('views', path.join(__dirname, 'views'));
+app.set('view engine', 'ejs');
+
+app.use(helmet({
+    contentSecurityPolicy: {
+        directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'", "'unsafe-inline'", 'https://js.pusher.com'],
+            styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+            fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+            imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+            mediaSrc: ["'self'", 'blob:', 'https:'],
+            connectSrc: ["'self'", 'https:', 'wss:'],
+            frameSrc: ["'self'", 'https://www.youtube.com', 'https://player.vimeo.com', 'https://maps.google.com', 'https://www.google.com'],
+        },
+    },
+    crossOriginEmbedderPolicy: false,
+}));
+
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+app.use(cookieParser());
+app.use(upload({
+    limits: { fileSize: 200 * 1024 * 1024 },
+    abortOnLimit: true,
+}));
+
+const sessionOptions = {
+    name: 'social.sid',
+    secret: env.sessionSecret,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: env.isProd,
+        maxAge: 24 * 60 * 60 * 1000,
+    },
+};
+
+if (env.flags.hasMongo) {
+    sessionOptions.store = MongoStore.create({
+        mongoUrl: env.mongodbUri,
+        collectionName: 'sessions',
+        ttl: 30 * 24 * 60 * 60,
+        autoRemove: 'native',
+    });
+}
+
+app.use(session(sessionOptions));
+
+// Ensure serverless cold starts complete DB + RBAC setup before handling requests
+app.use(async (req, res, next) => {
+    if (!isDbConnected() && env.flags.hasMongo) {
+        try {
+            await ensureReady();
+        } catch { }
+    }
+    return next();
+});
+
+app.get('/sw.js', (req, res) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Service-Worker-Allowed', '/');
+    return res.sendFile(path.join(__dirname, 'public', 'sw.js'));
+});
+
+app.get('/manifest.webmanifest', (req, res) => {
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.sendFile(path.join(__dirname, 'public', 'manifest.webmanifest'));
+});
+
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.use(attachUser);
+app.use(maintenanceGuard);
+app.use(readOnlyGuard);
+app.use(verifyCsrf);
+
+// R2 range-capable media proxy (for private buckets or when R2_PUBLIC_URL is unset)
+app.get('/media/:key', async (req, res, next) => {
+    try {
+        const key = decodeURIComponent(req.params.key || '');
+        if (!key || key.includes('..')) return res.status(400).send('Invalid media key');
+        const range = req.headers.range || null;
+        const obj = await getR2ObjectStream(key, range);
+        if (!obj) return res.status(404).send('Media not found');
+
+        if (obj.contentType) res.setHeader('Content-Type', obj.contentType);
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+
+        if (obj.isPartial) {
+            res.status(206);
+            if (obj.contentRange) res.setHeader('Content-Range', obj.contentRange);
+            else if (obj.totalSize) res.setHeader('Content-Range', `bytes ${obj.start}-${obj.end}/${obj.totalSize}`);
+            if (obj.totalSize && obj.end !== undefined) res.setHeader('Content-Length', obj.end - obj.start + 1);
+            else if (obj.contentLength) res.setHeader('Content-Length', obj.contentLength);
+        } else if (obj.contentLength || obj.totalSize) {
+            res.setHeader('Content-Length', obj.contentLength || obj.totalSize);
+        }
+        return obj.stream.pipe(res);
+    } catch (err) {
+        return next(err);
+    }
+});
+
+// Direct Dropzone /upload compatibility endpoint (from public/js/functions.js)
+app.post('/upload', requireAuth, requirePermission(PERMISSIONS.MEDIA_UPLOAD), uploadLimiter, async (req, res) => {
+    try {
+        const file = req.files && (req.files.file || Object.values(req.files)[0]);
+        if (!file) return res.status(400).json({ ok: false, error: 'No file uploaded.' });
+        const purpose = req.body.purpose || req.query.purpose || 'post';
+        const uploaded = await handleDirectBufferUpload({
+            userId: req.user._id,
+            buffer: file.data,
+            originalName: file.name,
+            declaredMime: file.mimetype,
+            purpose,
+            platformConfig: req.platformConfig,
+        });
+        return res.json({ ok: true, ...uploaded });
+    } catch (err) {
+        return res.status(400).json({ ok: false, error: err.message });
+    }
+});
+
+app.use('/auth', authRoutes);
+app.use('/api', apiRoutes);
+app.use('/admin', adminRoutes);
+app.use('/pusher', pusherRoutes);
+app.use('/', indexRoutes);
+
+async function renderError404(req, res, status = 404) {
+    let navNotifications = [];
+    let navUnreadCount = 0;
+    if (req.user && isDbConnected()) {
+        try {
+            const summary = await getUnreadSummary(req.user._id, 6);
+            navNotifications = summary.items || [];
+            navUnreadCount = summary.unreadCount || 0;
+        } catch { }
+    }
+    return res.status(status).render('error-404', { statusCode: String(status), navNotifications, navUnreadCount });
+}
+
+// 404 Catch-All using existing error-404.ejs
+app.use((req, res) => {
+    if (req.originalUrl.startsWith('/api/')) {
+        return res.status(404).json({ ok: false, error: 'Endpoint not found.' });
+    }
+    return renderError404(req, res, 404);
+});
+
+// Central error handler
+app.use((err, req, res, _next) => {
+    console.error('[App Error]', err);
+    const status = err.status || 500;
+    if (req.originalUrl.startsWith('/api/')) {
+        return res.status(status).json({ ok: false, error: env.isProd ? 'Server error.' : err.message });
+    }
+    return renderError404(req, res, status);
+});
+
+let readyPromise = null;
+
+async function ensureReady() {
+    if (readyPromise && isDbConnected()) {
+        return readyPromise;
+    }
+    readyPromise = (async () => {
+        const dbOk = await connectDB();
+        if (dbOk) {
+            await ensureRoleDefinitionsSeeded();
+            if (!process.env.VERCEL) {
+                startCleanupJobs();
+            }
+        }
+        return dbOk;
+    })().catch((err) => {
+        readyPromise = null;
+        throw err;
+    });
+    return readyPromise;
+}
+
+async function bootstrap() {
+    await ensureReady();
+    console.log(`[Config] MongoDB=${isDbConnected()} | R2=${env.flags.hasR2} | Pusher=${env.flags.hasPusher} | SMTP=${env.flags.hasSmtp}`);
+
+    if (require.main === module) {
+        const http = require('http').createServer(app);
+        http.listen(env.port, () => {
+            console.log(`Server running on port ${env.port}`);
+            console.log(`http://localhost:${env.port}`);
+        });
+    }
+}
+
+if (!process.env.VERCEL) {
+    bootstrap();
+}
+
+module.exports = app;
+module.exports.ensureReady = ensureReady;

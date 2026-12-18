@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 30,
+      "includeFiles": "{views/**,config/**,middleware/**,models/**,routes/**,services/**,jobs/**,utils/**,public/**}"
+    }
+  },
+  "rewrites": [
+    { "source": "/sw.js", "destination": "/api/index.js" },
+    { "source": "/manifest.webmanifest", "destination": "/api/index.js" },
+    { "source": "/((?!css/|js/|vendor/|images/|favicon\\.ico|robots\\.txt).*)", "destination": "/api/index.js" }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/cleanup",
+      "schedule": "0 * * * *"
+    }
+  ]
+}

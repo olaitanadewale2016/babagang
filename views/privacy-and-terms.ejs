@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/title-meta') %>
+    <%- include('partials/head-css') %>
+</head>
+<body>
+<%- include('partials/navbar') %>
+<main>
+    <div class="container">
+        <div class="row g-4">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header border-0 pb-0">
+                        <h1 class="card-title h4 mb-0">Privacy &amp; terms</h1>
+                    </div>
+                    <div class="card-body">
+                        <% if (platformConfig && platformConfig.privacyTermsHtml) { %>
+                            <%- platformConfig.privacyTermsHtml %>
+                        <% } else { %>
+                            <h5>1. Your Privacy &amp; Data Control</h5>
+                            <p>You control your profile visibility, connection policies, search history, and notification preferences in <a href="/settings">Settings</a>.</p>
+                            <h5>2. Community Standards &amp; Safety</h5>
+                            <p>All members are expected to uphold respectful conduct. Content violating community rules can be reported and reviewed by moderators.</p>
+                        <% } %>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+<script src="/vendor/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+<%- include('partials/footer-script') %>
+</body>
+</html>

@@ -1,0 +1,138 @@
+/* Babagang Brand Theme — Primary App Blue (#0F6FEC) + Logo Spark Accents */
+:root,
+[data-bs-theme=light],
+[data-bs-theme=dark] {
+  --bs-primary: #0f6fec !important;
+  --bs-primary-rgb: 15, 111, 236 !important;
+  --bs-link-color: #0f6fec !important;
+  --bs-link-hover-color: #0c59bd !important;
+  --bs-link-color-rgb: 15, 111, 236 !important;
+  --bs-link-hover-color-rgb: 12, 89, 189;
+  --bs-nav-pills-link-active-bg: #0f6fec !important;
+  --bg-spark-coral: #f43f6b;
+  --bg-spark-amber: #ffa23a;
+  --bg-brand-gradient: linear-gradient(135deg, #0f6fec 0%, #f43f6b 65%, #ffa23a 100%);
+}
+
+[data-bs-theme=dark] {
+  --bs-link-color: #4f9ef8 !important;
+  --bs-link-hover-color: #7ab6ff !important;
+  --bs-link-color-rgb: 79, 158, 248 !important;
+}
+
+/* Primary component overrides */
+.navbar {
+  --bs-navbar-hover-color: var(--bs-primary);
+  --bs-navbar-active-color: var(--bs-primary);
+}
+
+.navbar-dark {
+  --bs-navbar-hover-color: var(--bs-primary) !important;
+  --bs-navbar-active-color: var(--bs-primary) !important;
+}
+
+.nav {
+  --bs-nav-link-hover-color: var(--bs-link-hover-color);
+}
+
+.nav.nav-bottom-line .nav-link.active,
+.nav.nav-bottom-line .nav-link:hover {
+  color: var(--bs-primary);
+}
+
+.nav.nav-bottom-line .nav-link.active {
+  border-bottom-color: var(--bs-primary);
+}
+
+.dropdown-menu {
+  --bs-dropdown-link-hover-color: var(--bs-primary) !important;
+  --bs-dropdown-link-active-color: var(--bs-primary) !important;
+}
+
+.btn-primary {
+  --bs-btn-color: #ffffff;
+  --bs-btn-bg: #0f6fec;
+  --bs-btn-border-color: #0f6fec;
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-hover-bg: #0c59bd;
+  --bs-btn-hover-border-color: #0c59bd;
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-active-bg: #0a4ea6;
+  --bs-btn-active-border-color: #0a4ea6;
+  --bs-btn-disabled-bg: #0f6fec;
+  --bs-btn-disabled-border-color: #0f6fec;
+}
+
+.btn-link {
+  --bs-btn-color: var(--bs-link-color);
+  --bs-link-color: var(--bs-link-color);
+  --bs-btn-hover-color: var(--bs-link-hover-color);
+  --bs-btn-active-color: var(--bs-link-hover-color);
+}
+
+.btn-outline-primary {
+  --bs-btn-color: #0f6fec;
+  --bs-btn-border-color: #0f6fec;
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-hover-bg: #0f6fec;
+  --bs-btn-hover-border-color: #0f6fec;
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-active-bg: #0f6fec;
+  --bs-btn-active-border-color: #0f6fec;
+  --bs-btn-disabled-color: #0f6fec;
+  --bs-btn-disabled-border-color: #0f6fec;
+}
+
+.btn-primary-soft {
+  color: #0f6fec;
+  background-color: rgba(15, 111, 236, 0.1);
+}
+
+[data-bs-theme=dark] .btn-primary-soft {
+  color: #5ea5ff;
+  background-color: rgba(15, 111, 236, 0.18);
+}
+
+.btn-primary-soft:hover,
+.btn-primary-soft:focus,
+.btn-primary-soft.active {
+  color: #ffffff !important;
+  background-color: #0f6fec !important;
+  border-color: #0f6fec !important;
+}
+
+.fill-primary {
+  fill: #0f6fec !important;
+}
+
+.nav-pills {
+  --bs-nav-pills-link-active-bg: #0f6fec;
+  --bs-nav-pills-link-active-color: #ffffff;
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: rgba(15, 111, 236, 0.65);
+  box-shadow: 0 0 0 0.2rem rgba(15, 111, 236, 0.18);
+}
+
+.text-bg-primary {
+  background-color: #0f6fec !important;
+}
+
+.form-check-input:checked {
+  background-color: #0f6fec;
+  border-color: #0f6fec;
+}
+
+.choices.is-focused .choices__inner {
+  border-color: #0f6fec;
+}
+
+.avatar-story .avatar-img {
+  border-color: #0f6fec !important;
+}
+
+.badge-notif {
+  background: var(--bg-spark-coral, #f43f6b);
+}

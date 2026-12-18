@@ -1,0 +1,42 @@
+const crypto = require('crypto');
+
+function ensureCsrfToken(req) {
+    if (!req.session) return '';
+    if (!req.session.csrfToken) {
+        req.session.csrfToken = crypto.randomBytes(24).toString('hex');
+    }
+    return req.session.csrfToken;
+}
+
+function verifyCsrf(req, res, next) {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+        return next();
+    }
+    if (!req.session) {
+        return next();
+    }
+    const expected = ensureCsrfToken(req);
+    const provided = req.get('x-csrf-token')
+        || (req.body && req.body._csrf)
+        || (req.query && req.query._csrf)
+        || '';
+
+    if (!provided || typeof provided !== 'string' || provided.length !== expected.length) {
+        if (req.originalUrl.startsWith('/api/') || req.xhr || req.accepts('json') === 'json') {
+            return res.status(403).json({ ok: false, error: 'Invalid or missing CSRF token.' });
+        }
+        return res.status(403).send('Invalid or missing CSRF token. Please refresh and try again.');
+    }
+
+    const ok = crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+    if (!ok) {
+        if (req.originalUrl.startsWith('/api/') || req.xhr || req.accepts('json') === 'json') {
+            return res.status(403).json({ ok: false, error: 'CSRF token mismatch.' });
+        }
+        return res.status(403).send('CSRF token mismatch. Please refresh and try again.');
+    }
+
+    return next();
+}
+
+module.exports = { ensureCsrfToken, verifyCsrf };

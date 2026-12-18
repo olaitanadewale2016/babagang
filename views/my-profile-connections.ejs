@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <%- include('partials/title-meta') %>
+        <link href="/vendor/glightbox-master/dist/css/glightbox.min.css" rel="stylesheet" type="text/css" />
+        <link href="/vendor/dropzone/dist/dropzone.css" rel="stylesheet" type="text/css" />
+        <link href="/vendor/zuck.js/dist/zuck.min.css" rel="stylesheet" type="text/css" />
+        <%- include('partials/head-css') %>
+</head>
+
+<body>
+    <%- include('partials/navbar') %>
+        <main>
+            <div class="container">
+                <div class="row g-4">
+                    <div class="col-lg-8 vstack gap-4">
+                        <%- include('partials/profile-header', { activeProfileTab: 'connections' }) %>
+
+                            <% const _pendingList=Array.isArray(pendingRequests) ? pendingRequests.filter(function (x) {
+                                return x && x.requesterId; }) : []; %>
+                                <% if (isOwnProfile && _pendingList.length !==0) { %>
+                                    <div class="card">
+                                        <div class="card-header border-0 pb-0">
+                                            <h5 class="card-title mb-0"><%= t('pendingRequestsTitle') %></h5>
+                                        </div>
+                                        <div class="card-body">
+                                            <% for (const reqItem of _pendingList) { const reqUser=reqItem.requesterId
+                                                || {}; const reqName=[reqUser.firstName,
+                                                reqUser.lastName].filter(Boolean).join(' ') || 'Member'; const
+                                                reqAvatar=reqUser.avatarUrl || '/images/avatar/placeholder.jpg' ; const
+                                                reqSub=reqUser.headline || ('@' + (reqUser.username || 'member' ));
+                                                const reqHref=reqUser.username ? ('/u/' + reqUser.username) : '#' ; %>
+                                                <div class="d-flex align-items-center mb-3 gap-2">
+                                                    <div class="avatar flex-shrink-0">
+                                                        <a href="<%= reqHref %>"><img class="avatar-img rounded-circle"
+                                                                src="<%= reqAvatar %>" alt="<%= reqName %>" /></a>
+                                                    </div>
+                                                    <div class="flex-grow-1 overflow-hidden" style="min-width: 0;">
+                                                        <h6 class="mb-0 text-truncate"><a href="<%= reqHref %>">
+                                                                <%= reqName %>
+                                                                    <% if (isVerifiedUser(reqUser)) { %><i
+                                                                            class="bi bi-patch-check-fill text-success small ms-1"></i>
+                                                                        <% } %>
+                                                            </a></h6>
+                                                        <small class="text-secondary d-block text-truncate">
+                                                            <%= reqSub %>
+                                                        </small>
+                                                    </div>
+                                                    <div class="d-flex gap-2 flex-shrink-0">
+                                                        <button class="btn btn-sm btn-primary js-conn-respond"
+                                                            data-id="<%= reqItem._id %>" data-action="accept"
+                                                            type="button"><%= t('accept') %></button>
+                                                        <button class="btn btn-sm btn-danger-soft js-conn-respond"
+                                                            data-id="<%= reqItem._id %>" data-action="decline"
+                                                            type="button"><%= t('deleteLabel') %></button>
+                                                    </div>
+                                                </div>
+                                                <% } %>
+                                        </div>
+                                    </div>
+                                    <% } %>
+
+                                        <div class="card">
+                                            <div class="card-header border-0 pb-0">
+                                                <h5 class="card-title mb-0"><%= t('connections') %></h5>
+                                            </div>
+                                            <div class="card-body">
+                                                <% const _connList=Array.isArray(connections) ?
+                                                    connections.filter(function (x) { return x && x.user; }) : []; %>
+                                                    <% if (_connList.length===0) { %>
+                                                        <p class="text-secondary small mb-0"><%= t('noConnectionsYet') %></p>
+                                                        <% } else { %>
+                                                            <% for (const item of _connList) { const u=item.user || {};
+                                                                const cname=[u.firstName,
+                                                                u.lastName].filter(Boolean).join(' ') || 'Member';
+                                                                const cavatar=u.avatarUrl
+                                                                || '/images/avatar/placeholder.jpg' ; const
+                                                                crole=u.designation || u.headline || ('@' + (u.username
+                                                                || 'member' )); const chref=u.username ? ('/u/' +
+                                                                u.username) : '#' ; %>
+                                                                <div class="d-flex align-items-center mb-4 gap-2">
+                                                                    <div class="avatar me-1 flex-shrink-0">
+                                                                        <a href="<%= chref %>"><img alt="<%= cname %>"
+                                                                                class="avatar-img rounded-circle"
+                                                                                src="<%= cavatar %>" /></a>
+                                                                    </div>
+                                                                    <div class="flex-grow-1 overflow-hidden"
+                                                                        style="min-width: 0;">
+                                                                        <div
+                                                                            class="d-sm-flex align-items-start gap-sm-2">
+                                                                            <h6 class="mb-0 text-truncate"><a
+                                                                                    href="<%= chref %>">
+                                                                                    <%= cname %>
+                                                                                        <% if (isVerifiedUser(u)) { %><i
+                                                                                                class="bi bi-patch-check-fill text-success small ms-1"></i>
+                                                                                            <% } %>
+                                                                                </a></h6>
+                                                                            <p
+                                                                                class="small mb-0 text-truncate text-secondary">
+                                                                                <%= crole %>
+                                                                            </p>
+                                                                        </div>
+                                                                    </div>
+                                                                    <div class="ms-auto d-flex gap-2 flex-shrink-0">
+                                                                        <% if (isOwnProfile) { %>
+                                                                            <button
+                                                                                class="btn btn-danger-soft btn-sm mb-0 js-conn-remove"
+                                                                                data-id="<%= item.connectionId %>"
+                                                                                type="button"><%= t('removeBtn') %></button>
+                                                                            <% } %>
+                                                                                <% if (!currentUser || String(u._id)
+                                                                                    !==String(currentUser._id)) { %>
+                                                                                    <button
+                                                                                        class="btn btn-primary-soft btn-sm mb-0 js-start-dm"
+                                                                                        data-user-id="<%= u._id %>"
+                                                                                        type="button"><%= t('messageBtn') %></button>
+                                                                                    <% } %>
+                                                                    </div>
+                                                                </div>
+                                                                <% } %>
+                                                                    <% } %>
+                                            </div>
+                                        </div>
+
+                                        <% const _whoList=(typeof whoToFollow !=='undefined' &&
+                                            Array.isArray(whoToFollow)) ? whoToFollow : []; %>
+                                            <% if (_whoList.length !==0) { %>
+                                                <div class="card">
+                                                    <div class="card-header border-0 pb-0">
+                                                        <h5 class="card-title mb-0"><%= t('peopleYouMayKnow') %></h5>
+                                                    </div>
+                                                    <div class="card-body">
+                                                        <div class="row g-3">
+                                                            <% for (const person of _whoList) { const
+                                                                pname=[person.firstName,
+                                                                person.lastName].filter(Boolean).join(' ') || 'Member';
+                                                                const pavatar=person.avatarUrl
+                                                                || '/images/avatar/placeholder.jpg' ; const
+                                                                prole=person.designation || person.headline || ('@' +
+                                                                (person.username || 'member' )); const
+                                                                pfollowCls=person.isFollowing ? 'btn-primary'
+                                                                : 'btn-primary-soft' ; const
+                                                                pfollowIcon=person.isFollowing ? 'bi-person-check-fill'
+                                                                : 'bi-person-plus' ; const
+                                                                pfollowText=person.isFollowing ? t('followingBtn') : t('follow')
+                                                                ; const pmutual=person.mutualCount ? (person.mutualCount
+                                                                + ' ' + (person.mutualCount===1 ? t('mutualConnection')
+                                                                : t('mutualConnections') )) : (person.suggestionReason || ('@' + (person.username || 'member'
+                                                                ))); const phref=person.username ? ('/u/' +
+                                                                person.username) : '#' ; %>
+                                                                <div class="col-sm-6 col-xl-4">
+                                                                    <div
+                                                                        class="card shadow-none border text-center h-100">
+                                                                        <div class="card-body p-3 pb-2">
+                                                                            <div class="avatar avatar-lg mb-2">
+                                                                                <a href="<%= phref %>"><img
+                                                                                        class="avatar-img rounded-circle"
+                                                                                        src="<%= pavatar %>"
+                                                                                        alt="<%= pname %>" /></a>
+                                                                            </div>
+                                                                            <h6 class="card-title mb-1 text-truncate"><a
+                                                                                    href="<%= phref %>">
+                                                                                    <%= pname %>
+                                                                                        <% if (isVerifiedUser(person)) {
+                                                                                            %><i
+                                                                                                class="bi bi-patch-check-fill text-success small ms-1"></i>
+                                                                                            <% } %>
+                                                                                </a></h6>
+                                                                            <p
+                                                                                class="mb-0 small text-secondary text-truncate">
+                                                                                <%= prole %>
+                                                                            </p>
+                                                                            <p
+                                                                                class="mb-0 small text-secondary text-truncate">
+                                                                                <%= pmutual %>
+                                                                            </p>
+                                                                        </div>
+                                                                        <div
+                                                                            class="card-footer border-0 pt-0 p-3 d-flex flex-wrap gap-2">
+                                                                            <button
+                                                                                class="btn btn-sm btn-primary-soft flex-fill js-conn-request"
+                                                                                data-user-id="<%= person._id %>"
+                                                                                type="button"><%= t('connect') %></button>
+                                                                            <button
+                                                                                class="btn btn-sm <%= pfollowCls %> flex-fill js-follow-btn"
+                                                                                data-user-id="<%= person._id %>"
+                                                                                data-user-name="<%= pname %>"
+                                                                                type="button">
+                                                                                <i
+                                                                                    class="bi <%= pfollowIcon %> pe-1"></i>
+                                                                                <%= pfollowText %>
+                                                                            </button>
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                                <% } %>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <% } %>
+                    </div>
+                    <%- include('partials/profile-right-sidebar', { activeProfileTab: 'connections' }) %>
+                </div>
+            </div>
+        </main>
+        <%- include('partials/feed-modals') %>
+            <script src="/vendor/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+            <script src="/vendor/glightbox-master/dist/js/glightbox.min.js"></script>
+            <script src="/vendor/zuck.js/dist/zuck.min.js"></script>
+            <%- include('partials/footer-script') %>
+</body>
+
+</html>
