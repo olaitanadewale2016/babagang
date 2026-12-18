@@ -7,7 +7,7 @@ const cookieParser = require('cookie-parser');
 const upload = require('express-fileupload');
 
 const env = require('./config/env');
-const { connectDB, isDbConnected } = require('./config/db');
+const { connectDB, isDbConnected, mongoose } = require('./config/db');
 const { getR2ObjectStream } = require('./config/r2');
 const { PERMISSIONS } = require('./config/permissions');
 const { attachUser, requireAuth } = require('./middleware/auth');
@@ -56,40 +56,6 @@ app.use(upload({
     abortOnLimit: true,
 }));
 
-const sessionOptions = {
-    name: 'social.sid',
-    secret: env.sessionSecret,
-    resave: false,
-    saveUninitialized: false,
-    cookie: {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: env.isProd,
-        maxAge: 24 * 60 * 60 * 1000,
-    },
-};
-
-if (env.flags.hasMongo) {
-    sessionOptions.store = MongoStore.create({
-        mongoUrl: env.mongodbUri,
-        collectionName: 'sessions',
-        ttl: 30 * 24 * 60 * 60,
-        autoRemove: 'native',
-    });
-}
-
-app.use(session(sessionOptions));
-
-// Ensure serverless cold starts complete DB + RBAC setup before handling requests
-app.use(async (req, res, next) => {
-    if (!isDbConnected() && env.flags.hasMongo) {
-        try {
-            await ensureReady();
-        } catch { }
-    }
-    return next();
-});
-
 app.get('/sw.js', (req, res) => {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -104,6 +70,66 @@ app.get('/manifest.webmanifest', (req, res) => {
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Ensure DB + RBAC initialization runs before session store lookup on serverless cold starts
+app.use(async (req, res, next) => {
+    if (!isDbConnected() && env.flags.hasMongo) {
+        try {
+            await ensureReady();
+        } catch (err) {
+            console.warn('[App] Database cold-start warning:', err.message);
+        }
+    }
+    return next();
+});
+
+const sessionOptions = {
+    name: 'social.sid',
+    secret: env.sessionSecret,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: env.isProd,
+        maxAge: 24 * 60 * 60 * 1000,
+    },
+};
+
+const fallbackSessionMiddleware = session({ ...sessionOptions });
+let mongoSessionMiddleware = null;
+
+function getSessionMiddleware() {
+    if (mongoSessionMiddleware) return mongoSessionMiddleware;
+    if (!env.flags.hasMongo || !isDbConnected()) return fallbackSessionMiddleware;
+    try {
+        const client = mongoose.connection.getClient();
+        const store = MongoStore.create({
+            client,
+            collectionName: 'sessions',
+            ttl: 30 * 24 * 60 * 60,
+            autoRemove: 'native',
+        });
+        if (store.collectionP && typeof store.collectionP.catch === 'function') {
+            store.collectionP.catch((err) => {
+                console.warn('[SessionStore] Non-fatal init error:', err.message);
+            });
+        }
+        store.on('error', (err) => {
+            console.warn('[SessionStore] Store error:', err.message);
+        });
+        mongoSessionMiddleware = session({
+            ...sessionOptions,
+            store,
+        });
+        return mongoSessionMiddleware;
+    } catch (err) {
+        console.warn('[SessionStore] Falling back to memory session store:', err.message);
+        return fallbackSessionMiddleware;
+    }
+}
+
+app.use((req, res, next) => getSessionMiddleware()(req, res, next));
 
 app.use(attachUser);
 app.use(maintenanceGuard);
@@ -198,9 +224,8 @@ app.use((err, req, res, _next) => {
 let readyPromise = null;
 
 async function ensureReady() {
-    if (readyPromise && isDbConnected()) {
-        return readyPromise;
-    }
+    if (isDbConnected()) return true;
+    if (readyPromise) return readyPromise;
     readyPromise = (async () => {
         const dbOk = await connectDB();
         if (dbOk) {
@@ -208,6 +233,8 @@ async function ensureReady() {
             if (!process.env.VERCEL) {
                 startCleanupJobs();
             }
+        } else {
+            readyPromise = null;
         }
         return dbOk;
     })().catch((err) => {

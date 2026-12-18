@@ -3,7 +3,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 30,
-      "includeFiles": "{views/**,config/**,middleware/**,models/**,routes/**,services/**,jobs/**,utils/**,public/**}"
+      "includeFiles": "{views/**,config/**,middleware/**,models/**,routes/**,services/**,jobs/**,utils/**,public/sw.js,public/manifest.webmanifest}"
     }
   },
   "rewrites": [

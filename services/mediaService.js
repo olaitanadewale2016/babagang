@@ -1,6 +1,5 @@
 const path = require('path');
-const { v4: uuidv4 } = require('uuid');
-const sharp = require('sharp');
+const { randomUUID } = require('crypto');
 const { MediaAsset } = require('../models');
 const {
     resolvePublicUrl,
@@ -120,7 +119,7 @@ async function createPresignedUploadIntent({ userId, filename, mimeType, sizeByt
 
     const dir = PURPOSE_DIRS[purpose] || 'posts';
     const ext = sanitizeExt(filename, mimeType);
-    const r2Key = `${dir}/${userId}/${uuidv4()}${ext}`;
+    const r2Key = `${dir}/${userId}/${randomUUID()}${ext}`;
     const publicUrl = resolvePublicUrl(r2Key);
 
     const asset = await MediaAsset.create({
@@ -189,7 +188,7 @@ async function handleDirectBufferUpload({ userId, buffer, originalName, declared
 
     const dir = PURPOSE_DIRS[purpose] || 'posts';
     const ext = sanitizeExt(originalName, mimeType);
-    const baseKey = `${dir}/${userId}/${uuidv4()}`;
+    const baseKey = `${dir}/${userId}/${randomUUID()}`;
     const r2Key = `${baseKey}${ext}`;
 
     let thumbUrl = '';
@@ -198,6 +197,7 @@ async function handleDirectBufferUpload({ userId, buffer, originalName, declared
     // Generate optimized WebP thumbnail for non-GIF images
     if (mimeType.startsWith('image/') && mimeType !== 'image/gif') {
         try {
+            const sharp = require('sharp');
             const thumbBuf = await sharp(buffer)
                 .rotate()
                 .resize(640, 640, { fit: 'inside', withoutEnlargement: true })
