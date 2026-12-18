@@ -18390,6 +18390,13 @@ header.fixed-top + main {
   pointer-events: none;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
 }
+.story-video-snapshot {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
 .babagang-feed-new-pill {
   position: sticky;
   top: calc(64px + env(safe-area-inset-top, 0px));

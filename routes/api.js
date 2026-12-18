@@ -741,19 +741,25 @@ router.get('/stories/mine', requireAuth, async (req, res) => {
     const nowMs = now.getTime();
     const story = await Story.findOne({ authorId: req.user._id, expiresAt: { $gt: now } }).lean();
     if (!story) return res.json({ ok: true, storyId: null, items: [] });
-    const items = filterActiveStoryItems(story, nowMs).map((it) => ({
-        id: String(it._id),
-        storyId: String(story._id),
-        type: it.type || 'photo',
-        src: it.url,
-        preview: it.previewUrl || it.url,
-        durationSec: it.durationSec || 5,
-        link: it.link || '',
-        linkText: it.linkText || '',
-        viewsCount: Math.max((it.seenByUserIds || []).length, (it.views || []).length),
-        createdAt: it.createdAt || story.updatedAt,
-        expiresAt: it.expiresAt || story.expiresAt,
-    }));
+    const items = filterActiveStoryItems(story, nowMs).map((it) => {
+        const rawPrev = String(it.previewUrl || '').trim();
+        const isVidUrl = /\.(mp4|webm|mov|m4v|ogv|3gp)(\?|$)/i.test(rawPrev);
+        const hasImageThumb = Boolean(rawPrev && !isVidUrl && (it.type !== 'video' || rawPrev !== it.url));
+        return {
+            id: String(it._id),
+            storyId: String(story._id),
+            type: it.type || 'photo',
+            src: it.url,
+            preview: hasImageThumb ? rawPrev : '',
+            hasImageThumb,
+            durationSec: it.durationSec || 5,
+            link: it.link || '',
+            linkText: it.linkText || '',
+            viewsCount: Math.max((it.seenByUserIds || []).length, (it.views || []).length),
+            createdAt: it.createdAt || story.updatedAt,
+            expiresAt: it.expiresAt || story.expiresAt,
+        };
+    });
     return res.json({ ok: true, storyId: String(story._id), items });
 });
 

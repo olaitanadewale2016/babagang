@@ -99,7 +99,7 @@ function filterActiveStoryItems(story, nowMs = Date.now()) {
     const fallbackTs = story.updatedAt || story.createdAt || null;
     return story.items
         .filter((it) => isStoryItemActive(it, fallbackTs, nowMs))
-        .sort((a, b) => new Date(b.createdAt || fallbackTs || 0).getTime() - new Date(a.createdAt || fallbackTs || 0).getTime());
+        .sort((a, b) => new Date(a.createdAt || fallbackTs || 0).getTime() - new Date(b.createdAt || fallbackTs || 0).getTime());
 }
 
 function getNewestItemTime(story) {
@@ -270,18 +270,18 @@ async function getSuggestedStories(viewerId, limit = 10) {
         const mutualCount = mutualCounts.get(authorId) || 0;
         const recentInteractions = interactionBoosts.get(authorId) || 0;
 
-        // Prefer newest unseen item for card preview
+        // Prefer oldest unseen item (or newest item if all seen) for preview continuity
         let previewItem = s.activeItems[s.activeItems.length - 1];
         let unseenCount = 0;
         let totalViews = 0;
-        for (let i = s.activeItems.length - 1; i >= 0; i -= 1) {
+        for (let i = 0; i < s.activeItems.length; i += 1) {
             const it = s.activeItems[i];
             const views = it.seenByUserIds || [];
             totalViews += views.length;
             const seen = viewerStr ? views.some((id) => String(id) === viewerStr) : false;
             if (!seen) {
+                if (unseenCount === 0) previewItem = it;
                 unseenCount += 1;
-                previewItem = it;
             }
         }
 

@@ -395,9 +395,31 @@
       card.dataset.thumbAttempted = '1';
       const vUrl = card.getAttribute('data-video-thumb-src') || '';
       if (!vUrl) return;
+      const mountSuggestedVideoSnap = () => {
+        if (card.querySelector('video.story-video-snapshot')) return;
+        const vid = document.createElement('video');
+        vid.className = 'story-video-snapshot position-absolute top-0 start-0 w-100 h-100';
+        vid.style.zIndex = '0';
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.preload = 'metadata';
+        vid.disablePictureInPicture = true;
+        vid.setAttribute('aria-hidden', 'true');
+        vid.addEventListener('play', () => { try { vid.pause(); } catch { } });
+        vid.addEventListener('loadeddata', () => { try { vid.pause(); } catch { } }, { once: true });
+        vid.src = vUrl.includes('#') ? vUrl : `${vUrl}#t=0.5`;
+        card.prepend(vid);
+        const overlay = card.querySelector('.card-img-overlay');
+        if (overlay) overlay.style.zIndex = '2';
+      };
+      let gotCanvas = false;
       extractRemoteFrame(vUrl, (dataUrl) => {
+        gotCanvas = true;
         card.style.backgroundImage = `url("${dataUrl}")`;
       });
+      setTimeout(() => {
+        if (!gotCanvas) mountSuggestedVideoSnap();
+      }, 1500);
     });
   }
 
@@ -4764,13 +4786,17 @@
         listEl.innerHTML = items.map((it) => {
           const isVid = it.type === 'video';
           const thumbOk = it.hasImageThumb !== false && it.preview && !/\.(mp4|webm|mov|m4v|ogv|3gp)(\?|$)/i.test(it.preview);
-          const thumbSrc = thumbOk ? it.preview : '/images/avatar/placeholder.jpg';
+          const thumbMediaHtml = thumbOk
+            ? `<img src="${escapeHtml(it.preview)}" alt="" class="rounded w-100 h-100" style="object-fit:cover;"/>`
+            : isVid && it.src
+              ? `<video src="${escapeHtml(it.src)}#t=0.5" muted playsinline preload="metadata" disablepictureinpicture class="story-video-snapshot rounded"></video>`
+              : `<img src="/images/avatar/placeholder.jpg" alt="" class="rounded w-100 h-100" style="object-fit:cover;"/>`;
           return `
           <div class="d-flex align-items-center justify-content-between gap-2 p-2 border rounded">
             <div class="d-flex align-items-center gap-2 overflow-hidden">
               <div class="position-relative flex-shrink-0" style="width:42px;height:42px;">
-                <img src="${escapeHtml(thumbSrc)}" alt="" class="rounded w-100 h-100" style="object-fit:cover;"/>
-                ${isVid ? '<span class="position-absolute top-50 start-50 translate-middle badge rounded-pill bg-dark bg-opacity-75 p-1" style="line-height:1;"><i class="bi bi-play-fill"></i></span>' : ''}
+                ${thumbMediaHtml}
+                ${isVid ? '<span class="position-absolute top-50 start-50 translate-middle badge rounded-pill bg-dark bg-opacity-75 p-1" style="line-height:1;pointer-events:none;"><i class="bi bi-play-fill"></i></span>' : ''}
               </div>
               <div class="overflow-hidden">
                 <div class="small fw-semibold text-truncate">${isVid ? 'Video status' : 'Photo status'} · ${formatLocalShortTime(it.createdAt)}</div>

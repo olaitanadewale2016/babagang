@@ -200,12 +200,28 @@
         }).catch(() => {});
     }
 
+    function mountFrozenVideoSnapshot(previewContainer, videoUrl) {
+        if (!previewContainer || !videoUrl || previewContainer.querySelector('video.story-video-snapshot')) return;
+        const vid = document.createElement('video');
+        vid.className = 'story-video-snapshot';
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.preload = 'metadata';
+        vid.disablePictureInPicture = true;
+        vid.setAttribute('aria-hidden', 'true');
+        vid.addEventListener('play', () => { try { vid.pause(); } catch {} });
+        vid.addEventListener('loadeddata', () => { try { vid.pause(); } catch {} }, { once: true });
+        vid.src = videoUrl.includes('#') ? videoUrl : `${videoUrl}#t=0.5`;
+        previewContainer.innerHTML = '';
+        previewContainer.appendChild(vid);
+    }
+
     function decorateVideoStoryThumbnails(storiesEl) {
         if (!storiesEl) return;
         storiesEl.querySelectorAll('.story[data-id]').forEach((card) => {
             const sid = card.getAttribute('data-id');
             const items = storyItemsLookup.get(String(sid)) || [];
-            const previewItem = items.find((it) => !it.seen) || items[0];
+            const previewItem = items.find((it) => !it.seen) || items[items.length - 1] || items[0];
             if (!previewItem || previewItem.type !== 'video') return;
             const linkEl = card.querySelector('.item-link') || card;
             if (!linkEl.querySelector('.story-video-badge')) {
@@ -216,11 +232,34 @@
                 linkEl.appendChild(badge);
             }
             if (!previewItem.hasImageThumb && previewItem.src) {
+                let gotCanvas = false;
+                const snapFallback = setTimeout(() => {
+                    if (gotCanvas) return;
+                    const previewBox = card.querySelector('.item-preview');
+                    mountFrozenVideoSnapshot(previewBox, previewItem.src);
+                }, 1400);
                 captureVideoFrameThumb(previewItem.src).then((dataUrl) => {
-                    if (!dataUrl) return;
-                    const img = card.querySelector('.item-preview img') || card.querySelector('img');
-                    if (img) img.src = dataUrl;
-                }).catch(() => {});
+                    if (dataUrl) {
+                        gotCanvas = true;
+                        clearTimeout(snapFallback);
+                        const existingSnap = card.querySelector('.item-preview video.story-video-snapshot');
+                        if (existingSnap) {
+                            const previewBox = card.querySelector('.item-preview');
+                            if (previewBox) previewBox.innerHTML = `<img src="${dataUrl}" />`;
+                            return;
+                        }
+                        const img = card.querySelector('.item-preview img') || card.querySelector('img');
+                        if (img) img.src = dataUrl;
+                        return;
+                    }
+                    clearTimeout(snapFallback);
+                    const previewBox = card.querySelector('.item-preview');
+                    mountFrozenVideoSnapshot(previewBox, previewItem.src);
+                }).catch(() => {
+                    clearTimeout(snapFallback);
+                    const previewBox = card.querySelector('.item-preview');
+                    mountFrozenVideoSnapshot(previewBox, previewItem.src);
+                });
             }
         });
     }

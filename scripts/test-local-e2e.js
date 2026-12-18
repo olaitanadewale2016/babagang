@@ -955,6 +955,37 @@ function extractCookie(res, prevCookie = '') {
         const createdStoryRes = JSON.parse(storyCreateRes.body).story;
         const createdStoryItemId = createdStoryRes.items[createdStoryRes.items.length - 1]._id;
 
+        await new Promise((r) => setTimeout(r, 20));
+        const videoStoryRes = await request(port, 'POST', '/api/stories', {
+            Accept: 'application/json', 'Content-Type': 'application/json', Cookie: tuCookie, 'x-csrf-token': tuCsrf,
+        }, JSON.stringify({
+            url: '/videos/demo-status.mp4',
+            previewUrl: '/videos/demo-status.mp4',
+            type: 'video',
+            linkText: 'Watch status',
+        }));
+        assert.strictEqual(videoStoryRes.status, 201);
+        const updatedStoryObj = JSON.parse(videoStoryRes.body).story;
+        const videoStoryItemId = updatedStoryObj.items[updatedStoryObj.items.length - 1]._id;
+
+        const feedStoriesRes = await request(port, 'GET', '/api/stories', { Accept: 'application/json', Cookie: tuCookie });
+        assert.strictEqual(feedStoriesRes.status, 200);
+        const myFeedStory = JSON.parse(feedStoriesRes.body).stories.find((s) => String(s.id) === String(createdStoryRes._id));
+        assert.ok(myFeedStory && myFeedStory.items.length >= 2, 'Feed story must contain both statuses');
+        const prevSlide = myFeedStory.items[myFeedStory.items.length - 2];
+        const lastSlide = myFeedStory.items[myFeedStory.items.length - 1];
+        assert.strictEqual(String(prevSlide.id), String(createdStoryItemId), 'Older status must appear before recent status');
+        assert.strictEqual(String(lastSlide.id), String(videoStoryItemId), 'Recent status must appear last');
+        for (let i = 1; i < myFeedStory.items.length; i += 1) {
+            assert.ok(myFeedStory.items[i].time >= myFeedStory.items[i - 1].time, 'Status items must be sorted oldest first, recent last');
+        }
+        assert.strictEqual(lastSlide.hasImageThumb, false, 'Video status without separate poster must not use raw video URL as <img> preview');
+        assert.ok(!lastSlide.preview.endsWith('.mp4'), 'Video status preview img fallback must never be raw .mp4');
+
+        await request(port, 'DELETE', `/api/stories/${createdStoryRes._id}/items/${videoStoryItemId}`, {
+            Accept: 'application/json', Cookie: tuCookie, 'x-csrf-token': tuCsrf,
+        });
+
         const mineStoriesRes = await request(port, 'GET', '/api/stories/mine', { Accept: 'application/json', Cookie: tuCookie });
         assert.strictEqual(mineStoriesRes.status, 200);
         assert.ok(JSON.parse(mineStoriesRes.body).items.some((x) => String(x.id) === String(createdStoryItemId)));
