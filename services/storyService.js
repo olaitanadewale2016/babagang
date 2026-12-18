@@ -1,4 +1,5 @@
 const { Story, Connection, Reaction } = require('../models');
+const { isDbConnected } = require('../config/db');
 const { getViewerGraph } = require('./feedRankerService');
 
 /**
@@ -93,6 +94,7 @@ function getNewestItemTime(story) {
  * Order: Own story -> Unseen friends/followed (affinity + freshness) -> Unseen discovery -> Seen stories.
  */
 async function getFeedStories(viewerId, limit = 25) {
+    if (!isDbConnected()) return [];
     const now = new Date();
     const nowMs = now.getTime();
     const viewerStr = viewerId ? String(viewerId) : null;
@@ -202,6 +204,7 @@ async function getFeedStories(viewerId, limit = 25) {
  * Prioritizes non-followed / mutual-friend active stories with real visual previews.
  */
 async function getSuggestedStories(viewerId, limit = 10) {
+    if (!isDbConnected()) return [];
     const now = new Date();
     const nowMs = now.getTime();
     const viewerStr = viewerId ? String(viewerId) : null;

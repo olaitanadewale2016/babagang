@@ -1,8 +1,12 @@
 const bcrypt = require('bcryptjs');
 const { UAParser } = require('ua-parser-js');
-const { generateSecret, generateURI, verifySync } = require('otplib');
-const QRCode = require('qrcode');
 const { User, SessionActivity, Follow } = require('../models');
+
+function getTwoFactorTools() {
+    const { generateSecret, generateURI, verifySync } = require('otplib');
+    const QRCode = require('qrcode');
+    return { generateSecret, generateURI, verifySync, QRCode };
+}
 const { sha256Hex, randomTokenHex, encryptSecret, decryptSecret } = require('../utils/crypto');
 const { slugify } = require('../utils/text');
 const { sendVerificationEmail, sendPasswordResetEmail } = require('./emailService');
@@ -191,6 +195,7 @@ async function authenticateUser({ identifier, password, totpCode }) {
             return { requires2FA: true, userId: String(user._id) };
         }
         const secret = decryptSecret(user.privacyPrefs.twoFactorSecretEncrypted);
+        const { verifySync } = getTwoFactorTools();
         const res = verifySync({ secret, token: String(totpCode).trim(), epochTolerance: 30 });
         if (!res.valid) {
             const backupHash = sha256Hex(String(totpCode).trim());
@@ -213,6 +218,7 @@ async function authenticateUser({ identifier, password, totpCode }) {
 async function beginTwoFactorSetup(userId) {
     const user = await User.findById(userId);
     if (!user) throw new Error('User not found.');
+    const { generateSecret, generateURI, QRCode } = getTwoFactorTools();
     const secret = generateSecret();
     const otpauthUri = generateURI({
         issuer: 'Babagang',
@@ -224,6 +230,7 @@ async function beginTwoFactorSetup(userId) {
 }
 
 async function confirmTwoFactorSetup(userId, secret, token) {
+    const { verifySync } = getTwoFactorTools();
     const res = verifySync({ secret, token: String(token || '').trim(), epochTolerance: 30 });
     if (!res.valid) throw new Error('Invalid authenticator code.');
 

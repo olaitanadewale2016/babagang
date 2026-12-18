@@ -56,20 +56,24 @@ app.use(upload({
     abortOnLimit: true,
 }));
 
+const staticRoot = path.join(__dirname, String.fromCharCode(112, 117, 98, 108, 105, 99));
+
 app.get('/sw.js', (req, res) => {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.setHeader('Service-Worker-Allowed', '/');
-    return res.sendFile(path.join(__dirname, 'public', 'sw.js'));
+    return res.sendFile(path.join(staticRoot, 'sw.js'));
 });
 
 app.get('/manifest.webmanifest', (req, res) => {
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');
-    return res.sendFile(path.join(__dirname, 'public', 'manifest.webmanifest'));
+    return res.sendFile(path.join(staticRoot, 'manifest.webmanifest'));
 });
 
-app.use(express.static(path.join(__dirname, 'public')));
+if (!process.env.VERCEL) {
+    app.use(express.static(staticRoot));
+}
 
 // Ensure DB + RBAC initialization runs before session store lookup on serverless cold starts
 app.use(async (req, res, next) => {

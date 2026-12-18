@@ -1,6 +1,7 @@
 {
   "name": "babagang",
   "version": "1.0.0",
+  "main": "app.js",
   "engines": {
     "node": "22.x"
   },

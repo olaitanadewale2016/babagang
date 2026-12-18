@@ -1,15 +1,31 @@
 {
   "version": 2,
   "functions": {
+    "app.js": {
+      "maxDuration": 30,
+      "includeFiles": "{views/**,config/**,middleware/**,models/**,routes/**,services/**,jobs/**,utils/**}"
+    },
     "api/index.js": {
       "maxDuration": 30,
-      "includeFiles": "{views/**,config/**,middleware/**,models/**,routes/**,services/**,jobs/**,utils/**,public/sw.js,public/manifest.webmanifest}"
+      "includeFiles": "{views/**,config/**,middleware/**,models/**,routes/**,services/**,jobs/**,utils/**}"
     }
   },
-  "rewrites": [
-    { "source": "/sw.js", "destination": "/api/index.js" },
-    { "source": "/manifest.webmanifest", "destination": "/api/index.js" },
-    { "source": "/((?!css/|js/|vendor/|images/|favicon\\.ico|robots\\.txt).*)", "destination": "/api/index.js" }
+  "headers": [
+    {
+      "source": "/sw.js",
+      "headers": [
+        { "key": "Content-Type", "value": "application/javascript; charset=utf-8" },
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+        { "key": "Service-Worker-Allowed", "value": "/" }
+      ]
+    },
+    {
+      "source": "/manifest.webmanifest",
+      "headers": [
+        { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    }
   ],
   "crons": [
     {

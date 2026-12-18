@@ -22,9 +22,11 @@ async function connectDB() {
     connectPromise = (async () => {
         try {
             mongoose.set('strictQuery', true);
+            mongoose.set('bufferTimeoutMS', process.env.VERCEL ? 3000 : 10000);
             await mongoose.connect(env.mongodbUri, {
                 maxPoolSize: process.env.VERCEL ? 10 : 20,
-                serverSelectionTimeoutMS: 8000,
+                serverSelectionTimeoutMS: process.env.VERCEL ? 3500 : 8000,
+                connectTimeoutMS: process.env.VERCEL ? 3500 : 8000,
             });
             connected = true;
             console.log('[DB] Connected to MongoDB');
