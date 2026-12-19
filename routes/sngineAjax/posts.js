@@ -169,6 +169,13 @@ async function handlePostsAjax(req, res) {
                     await Post.updateOne({ _id: pid, authorId: viewer._id }, { $set: { isPinned: doAct === 'pin_post' } });
                     return res.json({ ok: true });
                 }
+                if (doAct === 'boost_post' || doAct === 'unboost_post') {
+                    const filter = ['admin', 'super_admin', 'moderator'].includes(viewer.role)
+                        ? { _id: pid }
+                        : { _id: pid, authorId: viewer._id };
+                    await Post.updateOne(filter, { $set: { isBoosted: doAct === 'boost_post' } });
+                    return res.json({ ok: true, boosted: doAct === 'boost_post' });
+                }
                 if (doAct === 'disable_comments' || doAct === 'enable_comments') {
                     await Post.updateOne({ _id: pid, authorId: viewer._id }, { $set: { commentsDisabled: doAct === 'disable_comments' } });
                     return res.json({ ok: true });

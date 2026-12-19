@@ -1033,6 +1033,12 @@ function convertTemplateSource(src, relPath) {
         '<%- _mediaUrl(L.system?.["system_uploads"], ($1)) %>'
     );
 
+    // Quote unquoted MongoDB ObjectId EJS interpolations inside JSON `data-options='...'` (MySQL used numeric IDs; MongoDB uses 24-hex ObjectId strings)
+    out = out.replace(/"([a-zA-Z0-9_]*id)":\s*(<%-(?:(?!%>).)+%>)(?=\s*[,}])/g, '"$1": "$2"');
+    if (relPath === '__period.tpl') {
+        out = out.trim();
+    }
+
     // Post-process Grovia enhancements into head/header/js shells
     const XHR_CSRF_SNIPPET = '<script>(function(){var t=<%- JSON.stringify(L.csrfToken || "") %>;window.__GROVIA_CSRF__=t;if(!t)return;var oOpen=XMLHttpRequest.prototype.open,oSet=XMLHttpRequest.prototype.setRequestHeader,oSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__gm=m;this.__gu=u;this.__ghCsrf=false;return oOpen.apply(this,arguments);};XMLHttpRequest.prototype.setRequestHeader=function(k,v){if(String(k||"").toLowerCase()==="x-csrf-token"){if(this.__ghCsrf)return;this.__ghCsrf=true;}return oSet.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){try{if(!this.__ghCsrf&&this.__gm&&!/^(GET|HEAD|OPTIONS)$/i.test(this.__gm)&&(!this.__gu||this.__gu.indexOf("http")!==0||this.__gu.indexOf(location.origin)===0)){this.setRequestHeader("X-CSRF-Token",t);}}catch(e){}return oSend.apply(this,arguments);};})();</script>';
     if (relPath === '_head.tpl') {

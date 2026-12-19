@@ -134,7 +134,7 @@ async function main() {
             method: 'POST',
             cookie,
             headers: { 'X-CSRF-Token': csrf },
-            body: { username_email: 'admin@babagang.app', password: 'megamisAma@#' },
+            body: { username_email: 'admin@mygrovia.com', password: 'megamisAma@#' },
         });
         cookie = mergeCookies(cookie, loginRes.setCookies);
         const loginJson = JSON.parse(loginRes.text || '{}');
@@ -247,10 +247,11 @@ async function main() {
 
         console.log('[E2E] Admin AJAX login, authenticated Nova home parity, sticky shell, right sidebar, stories & infinite scroll verified.');
 
-        // 4. Authenticated user & settings routes
+        // 4. Authenticated user & settings routes + Games, Movies, Dating, Packages, Ads, Blogs
         const userPages = [
             '/popular', '/discover', '/saved', '/scheduled', '/memories', '/messages',
-            '/notifications', '/birthdays', '/reels', '/watch', '/wallet', '/ads',
+            '/notifications', '/birthdays', '/reels', '/watch', '/wallet', '/ads', '/ads/new',
+            '/games', '/games/played', '/movies', '/dating', '/packages', '/merits',
             '/live', '/support', '/developers', '/my-profile', '/settings',
             '/settings/account', '/settings/profile', '/settings/security', '/settings/privacy',
             '/settings/notifications', '/settings/blocking', '/settings/membership',
@@ -262,23 +263,70 @@ async function main() {
             const r = await request(baseUrl, p, { cookie });
             assert(r.status === 200, `Auth page ${p} returned ${r.status}`);
             assert(!r.text.includes('nova partial error'), `Auth page ${p} had partial error`);
+            if (p === '/games') assert(r.text.includes('2048') || r.text.includes('Chess'), '/games missing seeded HTML5 games');
+            if (p === '/movies') assert(r.text.includes('Big Buck Bunny') || r.text.includes('Tech Future'), '/movies missing seeded movies');
+            if (p === '/packages') {
+                assert(r.text.includes('Grovia Pro Creator'), '/packages missing seeded Pro packages');
+                // Verify all data-options JSON on /packages is strictly valid JSON (quoted MongoDB ObjectIds)
+                for (const om of r.text.matchAll(/data-options='([^']+)'/g)) {
+                    try { JSON.parse(om[1]); } catch (e) { assert(false, `/packages invalid JSON in data-options: ${om[1]}`); }
+                }
+            }
         }
-        console.log(`[E2E] Authenticated Nova pages & settings checked (${userPages.length}).`);
+        assert(authedHome.text.includes('/games') && authedHome.text.includes('Games'), 'Main sidebar missing Games link');
 
-        // 5. ALL 143+ AdminCP routes from inventory!
+        // Verify all seeded users are emailVerified and use @mygrovia.com, and all have active stories
+        const { User, Story, SystemCatalog, Game, Movie, DatingProfile } = require('../models');
+        const allUsers = await User.find().lean();
+        assert(allUsers.length >= 5 && allUsers.every((u) => u.emailVerified === true && u.email.endsWith('@mygrovia.com')), 'All seeded users must be emailVerified with @mygrovia.com emails');
+        const activeStoriesCount = await Story.countDocuments({ expiresAt: { $gt: new Date() } });
+        assert(activeStoriesCount >= 5, `Expected >=5 active story docs, got ${activeStoriesCount}`);
+        const langCount = await SystemCatalog.countDocuments({ catalogType: 'language' });
+        assert(langCount === 20, `Expected 20 Sngine PHP languages seeded, got ${langCount}`);
+        const firstGame = await Game.findOne().lean();
+        const firstMovie = await Movie.findOne().lean();
+        assert(Boolean(firstGame && firstMovie), 'Expected seeded Game and Movie docs');
+        const singleGameRes = await request(baseUrl, `/games/${firstGame._id}/${firstGame.slug}`, { cookie });
+        assert(singleGameRes.status === 200 && singleGameRes.text.includes(firstGame.title), `Single game route failed: ${singleGameRes.status}`);
+        const singleMovieRes = await request(baseUrl, `/movies/${firstMovie._id}/${firstMovie.slug}`, { cookie });
+        assert(singleMovieRes.status === 200 && singleMovieRes.text.includes(firstMovie.title), `Single movie route failed: ${singleMovieRes.status}`);
+        const datingCount = await DatingProfile.countDocuments();
+        assert(datingCount >= 5, `Expected >=5 seeded Dating profiles, got ${datingCount}`);
+        console.log(`[E2E] Authenticated Nova pages, Games/Movies/Dating/Packages, verified @mygrovia.com users & 20 languages checked (${userPages.length}).`);
+
+        // 4b. Multi-language switcher (?lang=fr_fr, ?lang=ar_sa RTL, back to ?lang=en_us) & Dropdowns
+        const frRes = await request(baseUrl, '/?lang=fr_fr', { cookie });
+        cookie = mergeCookies(cookie, frRes.setCookies);
+        assert(frRes.status === 200 && /Fil d|Actualit|Amis|Messages/i.test(frRes.text), 'French (?lang=fr_fr) translation did not apply to UI chrome');
+        const arRes = await request(baseUrl, '/?lang=ar_sa', { cookie });
+        cookie = mergeCookies(cookie, arRes.setCookies);
+        assert(arRes.status === 200 && /dir="rtl"/i.test(arRes.text), 'Arabic (?lang=ar_sa) did not set dir="rtl"');
+        const enRes = await request(baseUrl, '/?lang=en_us', { cookie });
+        cookie = mergeCookies(cookie, enRes.setCookies);
+        assert(enRes.status === 200 && /dir="ltr"/i.test(enRes.text), 'English (?lang=en_us) did not restore dir="ltr"');
+
+        for (const dd of ['notifications', 'messages', 'friend_requests']) {
+            const ddRes = await request(baseUrl, `/includes/ajax/data/dropdown.php?get=${dd}`, { cookie });
+            const ddJson = JSON.parse(ddRes.text || '{}');
+            assert(ddRes.status === 200 && typeof ddJson.html === 'string', `Header dropdown ${dd} failed: ${ddRes.text.slice(0, 120)}`);
+        }
+        console.log('[E2E] Multi-language switching (EN/FR/AR RTL) & header dropdowns verified.');
+
+        // 5. ALL 144 AdminCP routes from inventory — ZERO __licence_lock screens allowed!
         const adminInv = require('../migration/admin-routes-inventory.json');
         const adminPaths = ['/admincp', ...adminInv.routes.map((r) => `/admincp/${r}`)];
         let adminOk = 0;
         for (const p of adminPaths) {
             const r = await request(baseUrl, p, { cookie });
-            if (r.status === 200 && !r.text.includes('nova partial error')) {
+            const hasLock = r.text.includes('admin-licence-lock') || r.text.includes('requires a monetization licence');
+            if (r.status === 200 && !r.text.includes('nova partial error') && !hasLock) {
                 adminOk += 1;
             } else {
-                const snippet = r.text.match(/<!-- nova partial error[^>]+-->/)?.[0] || r.text.slice(0, 140);
+                const snippet = hasLock ? 'HIT __licence_lock!' : (r.text.match(/<!-- nova partial error[^>]+-->/)?.[0] || r.text.slice(0, 140));
                 assert(false, `AdminCP route ${p} failed: status=${r.status} | ${snippet}`);
             }
         }
-        console.log(`[E2E] AdminCP routes verified: ${adminOk}/${adminPaths.length} returned HTTP 200 cleanly.`);
+        console.log(`[E2E] AdminCP routes verified: ${adminOk}/${adminPaths.length} returned HTTP 200 cleanly (0 licence locks!).`);
 
         // Check AdminCP dashboard has real ApexCharts JSON
         const dashRes = await request(baseUrl, '/admincp', { cookie });
@@ -315,19 +363,90 @@ async function main() {
         const adminIdxRes = await request(baseUrl, '/includes/ajax/admin/settings_search_index.php', { cookie });
         assert(adminIdxRes.status === 200 && (JSON.parse(adminIdxRes.text || '{}').items || []).length >= 20, 'Admin Ctrl+K search index failed');
 
-        const adminSaveRes = await request(baseUrl, '/includes/ajax/admin/settings.php', {
+        const adminSaveRes = await request(baseUrl, '/includes/ajax/admin/settings.php?edit=payments', {
             method: 'POST',
             cookie,
             headers: { 'X-CSRF-Token': csrf },
-            body: { allow_unfollow_admin: 'false', movies_enabled: 'false' },
+            body: { allow_unfollow_admin: 'false', paystack_enabled: 'on', payment_vat_percentage: '7.5', system_currency: 'NGN' },
         });
-        assert(adminSaveRes.status === 200 && JSON.parse(adminSaveRes.text || '{}').success === true, `Admin settings save failed: ${adminSaveRes.text}`);
+        assert(adminSaveRes.status === 200 && JSON.parse(adminSaveRes.text || '{}').success === true, `Admin payments settings save failed: ${adminSaveRes.text}`);
+
+        // Post translation endpoint (exact Sngine PHP response contract)
+        const translateRes = await request(baseUrl, '/includes/ajax/data/translate.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { node_type: 'post', node_id: createdPost.post_id, field: 'text', target_lang: 'fr_fr' },
+        });
+        const translateJson = JSON.parse(translateRes.text || '{}');
+        assert(translateRes.status === 200 && translateJson.success === true && translateJson.translations && typeof translateJson.translations.text === 'string', `data/translate.php failed: ${translateRes.text.slice(0, 180)}`);
+
+        // Boost post & community modal categories
+        const boostRes = await request(baseUrl, '/includes/ajax/posts/reaction.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'boost_post', id: createdPost.post_id },
+        });
+        assert(boostRes.status === 200 && JSON.parse(boostRes.text || '{}').boosted === true, `boost_post failed: ${boostRes.text}`);
+
+        const addPageModalRes = await request(baseUrl, '/includes/ajax/modules/add.php?type=page', { cookie });
+        assert(addPageModalRes.status === 200 && JSON.parse(addPageModalRes.text || '{}').modal?.includes('Technology'), 'modules/add.php?type=page missing seeded categories');
+
+        // Payments: Bank transfer, Creator monetization plan, Admin Pro Package CRUD, Admin Game CRUD, Admin Permissions Groups
+        const bankRes = await request(baseUrl, '/includes/ajax/payments/bank.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { handle: 'wallet', price: 2500, reference: 'GTB-REF-2026' },
+        });
+        assert(bankRes.status === 200 && !JSON.parse(bankRes.text || '{}').error, `payments/bank.php failed: ${bankRes.text}`);
+
+        const planRes = await request(baseUrl, '/includes/ajax/payments/plans.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'add', title: 'VIP Campus Mentorship', price: 3000, period_num: 1, period: 'month' },
+        });
+        assert(planRes.status === 200 && !JSON.parse(planRes.text || '{}').error, `payments/plans.php failed: ${planRes.text}`);
+
+        const proAddRes = await request(baseUrl, '/includes/ajax/admin/pro.php?do=add', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { name: 'Grovia Campus VIP', price: 2000, period_num: 1, period: 'month', color: '#0f6fec', boost_posts: 10, free_points: 500, verification_badge_enabled: 'on' },
+        });
+        assert(proAddRes.status === 200 && !JSON.parse(proAddRes.text || '{}').error, `admin/pro.php?do=add failed: ${proAddRes.text}`);
+
+        const gameAddRes = await request(baseUrl, '/includes/ajax/admin/games.php?do=add', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { title: 'Grovia Trivia Blitz', description: 'African tech trivia', source: 'https://2048game.com/', thumbnail: '/images/post/4by3/01.jpg' },
+        });
+        assert(gameAddRes.status === 200 && !JSON.parse(gameAddRes.text || '{}').error, `admin/games.php?do=add failed: ${gameAddRes.text}`);
+
+        const permSaveRes = await request(baseUrl, '/includes/ajax/admin/permissions_groups.php?do=edit&id=users', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { title: 'Users Permissions', games_permission: 'on', movies_permission: 'on', monetization_permission: 'on', posts_permission: 'on' },
+        });
+        assert(permSaveRes.status === 200 && JSON.parse(permSaveRes.text || '{}').success === true, `admin/permissions_groups.php failed: ${permSaveRes.text}`);
+
+        const modsSaveRes = await request(baseUrl, '/includes/ajax/admin/permissions_groups.php?do=edit_mods', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { mods_users_permission: 'on', mods_games_permission: 'on', mods_payments_permission: 'on' },
+        });
+        assert(modsSaveRes.status === 200 && JSON.parse(modsSaveRes.text || '{}').success === true, `admin/permissions_groups.php?do=edit_mods failed: ${modsSaveRes.text}`);
 
         const mobileRes = await request(baseUrl, '/api/v1/app/settings');
         const mobileJson = JSON.parse(mobileRes.text || '{}');
         assert(mobileRes.status === 200 && mobileJson.app_name === 'Grovia', `Mobile API /api/v1/app/settings failed: ${mobileRes.text}`);
 
-        console.log('[E2E] All AJAX CRUD & Mobile API checks completed.');
+        console.log('[E2E] All AJAX CRUD, Translation, Payments, Monetization, AdminCP CRUD, RBAC & Mobile API checks completed.');
     } finally {
         server.close();
         const { disconnectDB } = require('../config/db');

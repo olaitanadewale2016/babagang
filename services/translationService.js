@@ -1,4 +1,4 @@
-const { normalizeLanguage } = require('../config/i18n');
+const { normalizeLanguage, resolveLanguageMeta } = require('../config/i18n');
 
 const memCache = new Map();
 const MAX_CACHE_ENTRIES = 1500;
@@ -38,13 +38,15 @@ function setCache(key, value) {
  */
 async function translateWithGoogle(text, targetLang = 'en') {
     const input = String(text || '').trim();
-    const target = normalizeLanguage(targetLang);
+    const meta = resolveLanguageMeta(targetLang);
+    const target = meta.google || 'en';
+    const targetShort = meta.short || 'en';
     if (!input || input.length < 2) {
-        return { text: input, translated: false, sourceLang: target, targetLang: target, label: '' };
+        return { text: input, translated: false, sourceLang: targetShort, targetLang: targetShort, label: '' };
     }
     // Skip URLs/pure handles/numbers
     if (/^(https?:\/\/\S+|[@#\d\s.,!?-]+)$/i.test(input)) {
-        return { text: input, translated: false, sourceLang: target, targetLang: target, label: '' };
+        return { text: input, translated: false, sourceLang: targetShort, targetLang: targetShort, label: '' };
     }
 
     const cacheKey = `${target}::${input}`;
@@ -57,7 +59,7 @@ async function translateWithGoogle(text, targetLang = 'en') {
         const res = await fetch(url, {
             method: 'GET',
             headers: { 'User-Agent': 'Mozilla/5.0' },
-            signal: AbortSignal.timeout(3500),
+            signal: AbortSignal.timeout(4500),
         });
         if (res.ok) {
             const data = await res.json();
@@ -65,22 +67,20 @@ async function translateWithGoogle(text, targetLang = 'en') {
                 ? data[0].map((seg) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : '')).join('')
                 : '';
             const rawDetected = String(data?.[2] || '').toLowerCase();
-            const srcLang = rawDetected.startsWith('fr') ? 'fr' : rawDetected.startsWith('en') ? 'en' : rawDetected.slice(0, 2);
+            const srcLang = rawDetected.split('-')[0] || '';
             const cleanOut = translatedParts.trim();
 
             if (
                 cleanOut
-                && srcLang
-                && srcLang !== target
-                && (srcLang === 'fr' || srcLang === 'en')
                 && cleanOut.toLowerCase() !== input.toLowerCase()
+                && (!srcLang || srcLang !== targetShort)
             ) {
                 const result = {
                     text: cleanOut,
                     translated: true,
-                    sourceLang: srcLang,
-                    targetLang: target,
-                    label: getAttributionLabel(srcLang, target),
+                    sourceLang: srcLang || 'auto',
+                    targetLang: targetShort,
+                    label: getAttributionLabel(srcLang || 'en', targetShort),
                 };
                 setCache(cacheKey, result);
                 return result;
@@ -88,8 +88,8 @@ async function translateWithGoogle(text, targetLang = 'en') {
             const same = {
                 text: input,
                 translated: false,
-                sourceLang: srcLang || target,
-                targetLang: target,
+                sourceLang: srcLang || targetShort,
+                targetLang: targetShort,
                 label: '',
             };
             setCache(cacheKey, same);
@@ -103,8 +103,8 @@ async function translateWithGoogle(text, targetLang = 'en') {
     const out = {
         text: input,
         translated: false,
-        sourceLang: guessed || target,
-        targetLang: target,
+        sourceLang: guessed || targetShort,
+        targetLang: targetShort,
         label: '',
     };
     setCache(cacheKey, out);

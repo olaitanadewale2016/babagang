@@ -81,10 +81,12 @@ function formatUserRow(u) {
         user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
         user_subscribed: u.planTier === 'pro',
         user_activated: u.status !== 'deactivated',
+        user_email_verified: u.emailVerified !== false,
         user_approved: u.status === 'active',
         user_banned: u.status === 'banned',
         user_banned_message: u.statusReason || '',
         user_group: (u.role === 'admin' || u.role === 'super_admin') ? 1 : (u.role === 'moderator' ? 2 : 3),
+        user_group_custom: u.customUserGroupId ? String(u.customUserGroupId) : '0',
         user_group_title: u.role || 'user',
         user_registered: u.createdAt ? new Date(u.createdAt).toISOString().slice(0, 19).replace('T', ' ') : '',
         user_last_seen: u.lastActiveAt ? new Date(u.lastActiveAt).toISOString().slice(0, 19).replace('T', ' ') : '',
@@ -607,8 +609,50 @@ async function getAdminViewData(req, view, subView, id, system) {
         }));
         if (subView === 'edit' && id) {
             const p = await ProPackage.findById(id).lean().catch(() => null);
-            if (p) base.data = { package_id: String(p._id), name: p.name, price: p.price, period_num: p.periodNum, period: p.period, color: p.color, custom_description: p.customDescription, order: p.order };
+            if (p) {
+                base.data = {
+                    package_id: String(p._id),
+                    name: p.name,
+                    price: p.price,
+                    period_num: p.periodNum,
+                    period: p.period,
+                    color: p.color,
+                    custom_description: p.customDescription,
+                    order: p.order,
+                    boost_posts: p.boostPostsLimit || 0,
+                    free_points: p.pointsBonus || 0,
+                    verification_badge_enabled: p.verificationBadgeEnabled !== false,
+                };
+            }
         }
+        return base;
+    }
+
+    if (view === 'earnings') {
+        const now = new Date();
+        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+        const [txns, proCount, adsList] = await Promise.all([
+            WalletTransaction.find({ status: { $in: ['completed', 'approved'] } }).populate('userId', 'firstName lastName username').sort({ createdAt: -1 }).limit(100).lean(),
+            User.countDocuments({ planTier: 'pro' }),
+            AdCampaign.find().select('budgetAmount').lean(),
+        ]);
+        const totalRevenue = txns.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+        const monthRevenue = txns.filter((t) => t.createdAt >= startOfMonth).reduce((s, t) => s + (Number(t.amount) || 0), 0);
+        const adsRevenue = adsList.reduce((s, a) => s + (Number(a.budgetAmount) || 0), 0);
+        base.data = {
+            total_revenue: totalRevenue,
+            month_revenue: monthRevenue,
+            pro_subscribers: proCount,
+            ads_revenue: adsRevenue,
+        };
+        base.rows = txns.map((t) => ({
+            tx_id: String(t._id),
+            user_fullname: t.userId ? `${t.userId.firstName} ${t.userId.lastName}`.trim() : 'Member',
+            node_type: t.nodeType || 'wallet',
+            gateway: t.gateway || 'wallet',
+            amount: Number(t.amount || 0),
+            time: t.createdAt ? new Date(t.createdAt).toISOString().slice(0, 10) : '',
+        }));
         return base;
     }
 
@@ -717,14 +761,33 @@ async function getAdminViewData(req, view, subView, id, system) {
             base.rows = (await SystemCatalog.find({ catalogType: 'category', domain: 'funding' }).sort({ order: 1 }).lean()).map(formatCategoryRow);
             return base;
         }
+        if (subView === 'payments') {
+            const payouts = await PayoutRequest.find({ source: 'funding' }).populate('userId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(80).lean();
+            base.rows = payouts.map((p) => ({
+                payment_id: String(p._id),
+                amount: p.amount,
+                method: p.method,
+                method_value: p.methodValue,
+                status: p.status === 'paid' ? 1 : (p.status === 'declined' ? -1 : 0),
+                time: p.createdAt ? new Date(p.createdAt).toISOString().slice(0, 10) : '',
+                user_fullname: p.userId ? `${p.userId.firstName} ${p.userId.lastName}`.trim() : 'Member',
+                user_name: p.userId?.username || '',
+            }));
+            return base;
+        }
         const funds = await FundingCampaign.find().populate('authorId', 'firstName lastName username').sort({ createdAt: -1 }).limit(80).lean();
-        base.rows = funds.map((f) => ({
+        const mappedFunds = funds.map((f) => ({
+            funding_id: String(f._id),
             post_id: String(f._id),
             title: f.title,
             amount: f.amount,
             raised_amount: f.raisedAmount,
+            total_donations: (f.donors || []).length,
             user_fullname: f.authorId ? `${f.authorId.firstName} ${f.authorId.lastName}`.trim() : 'Creator',
+            user_name: f.authorId?.username || '',
         }));
+        base.campaigns = mappedFunds;
+        base.rows = mappedFunds;
         return base;
     }
 
@@ -772,14 +835,108 @@ async function getAdminViewData(req, view, subView, id, system) {
     }
 
     if (view === 'movies') {
+        const genreDocs = await SystemCatalog.find({ catalogType: 'category', domain: 'movies' }).sort({ order: 1 }).lean();
+        base.genres = genreDocs.map((g, i) => ({
+            genre_id: String(g._id),
+            genre_name: g.name,
+            genre_description: g.description || '',
+            genre_order: g.order || i + 1,
+        }));
+        if (subView === 'genres') {
+            base.rows = base.genres;
+            return base;
+        }
+        if (subView === 'edit_genre' && id) {
+            const g = await SystemCatalog.findById(id).lean().catch(() => null);
+            if (g) base.data = { genre_id: String(g._id), genre_name: g.name, genre_description: g.description || '', genre_order: g.order || 1 };
+            return base;
+        }
         const movies = await Movie.find().sort({ createdAt: -1 }).limit(80).lean();
-        base.rows = movies.map((m) => ({ movie_id: String(m._id), title: m.title, poster: m.poster, release_year: m.releaseYear, views: m.views, price: m.price }));
+        base.insights = {
+            movies: movies.length,
+            genres: genreDocs.length,
+            views: movies.reduce((s, m) => s + (Number(m.views) || 0), 0),
+        };
+        base.rows = movies.map((m) => ({
+            movie_id: String(m._id),
+            title: m.title,
+            title_url: m.slug || String(m._id),
+            poster: m.poster || '/images/events/02.jpg',
+            release_year: m.releaseYear || 2026,
+            duration: m.duration || 0,
+            views: m.views || 0,
+            is_paid: Boolean(m.isPaid),
+            price: m.price || 0,
+            genres_list: (m.genres || []).map((name) => ({ genre_name: name })),
+        }));
+        if (subView === 'edit' && id) {
+            const m = await Movie.findById(id).lean().catch(() => null);
+            if (m) {
+                base.data = {
+                    movie_id: String(m._id),
+                    title: m.title,
+                    description: m.description || '',
+                    source_url: m.source || '',
+                    source_type: m.sourceType || 'youtube',
+                    poster: m.poster || '',
+                    stars: m.stars || '',
+                    release_year: m.releaseYear || 2026,
+                    duration: m.duration || 0,
+                    is_paid: Boolean(m.isPaid),
+                    price: m.price || 0,
+                    genres: m.genres || [],
+                };
+            }
+        }
         return base;
     }
 
     if (view === 'games') {
+        const genreDocs = await SystemCatalog.find({ catalogType: 'category', domain: 'games' }).sort({ order: 1 }).lean();
+        base.genres = genreDocs.map((g, i) => ({
+            genre_id: String(g._id),
+            genre_name: g.name,
+            genre_description: g.description || '',
+            genre_order: g.order || i + 1,
+        }));
+        if (subView === 'genres') {
+            base.rows = base.genres;
+            return base;
+        }
+        if (subView === 'edit_genre' && id) {
+            const g = await SystemCatalog.findById(id).lean().catch(() => null);
+            if (g) base.data = { genre_id: String(g._id), genre_name: g.name, genre_description: g.description || '', genre_order: g.order || 1 };
+            return base;
+        }
         const games = await Game.find().sort({ createdAt: -1 }).limit(80).lean();
-        base.rows = games.map((g) => ({ game_id: String(g._id), title: g.title, thumbnail: g.thumbnail, source: g.source }));
+        const uniquePlayers = new Set(games.flatMap((g) => (g.players || []).map((p) => String(p))));
+        base.insights = {
+            games: games.length,
+            genres: genreDocs.length,
+            players: uniquePlayers.size,
+            played: games.reduce((s, g) => s + ((g.players && g.players.length) || 0), 0),
+        };
+        base.rows = games.map((g) => ({
+            game_id: String(g._id),
+            title: g.title,
+            title_url: g.slug || String(g._id),
+            thumbnail: g.thumbnail || '/images/post/4by3/01.jpg',
+            source: g.source || '',
+            genres_list: (g.genres || []).map((name) => ({ genre_name: name })),
+        }));
+        if (subView === 'edit' && id) {
+            const g = await Game.findById(id).lean().catch(() => null);
+            if (g) {
+                base.data = {
+                    game_id: String(g._id),
+                    title: g.title,
+                    description: g.description || '',
+                    source: g.source || '',
+                    thumbnail: g.thumbnail || '',
+                    genres: g.genres || [],
+                };
+            }
+        }
         return base;
     }
 
@@ -820,7 +977,23 @@ async function getAdminViewData(req, view, subView, id, system) {
 
     if (view === 'languages') {
         const langs = await SystemCatalog.find({ catalogType: 'language' }).sort({ order: 1 }).lean();
-        base.rows = langs.map((l) => ({ language_id: String(l._id), code: l.code, title: l.name, flag: l.image, dir: l.dir, default: l.isDefault, enabled: l.enabled !== false, language_order: l.order }));
+        base.rows = langs.map((l) => ({ language_id: String(l._id), code: l.code, title: l.name, flag: l.image, dir: l.dir || 'LTR', default: Boolean(l.isDefault), enabled: l.enabled !== false, language_order: l.order || 1 }));
+        base.next_order = langs.length + 1;
+        if (subView === 'edit' && id) {
+            const found = langs.find((l) => String(l._id) === String(id));
+            if (found) {
+                base.data = {
+                    language_id: String(found._id),
+                    code: found.code,
+                    title: found.name,
+                    flag: found.image || '',
+                    dir: found.dir || 'LTR',
+                    default: Boolean(found.isDefault),
+                    enabled: found.enabled !== false,
+                    language_order: found.order || 1,
+                };
+            }
+        }
         return base;
     }
 
@@ -886,9 +1059,11 @@ async function getAdminViewData(req, view, subView, id, system) {
     }
 
     if (view === 'payouts' || view === 'wallet' || view === 'affiliates' || view === 'points' || view === 'monetization') {
-        const payouts = await PayoutRequest.find().populate('userId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(80).lean();
+        const filter = (view === 'payouts') ? {} : { source: view };
+        const payouts = await PayoutRequest.find(filter).populate('userId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(80).lean();
         base.rows = payouts.map((p) => ({
             payment_id: String(p._id),
+            source: p.source || view,
             amount: p.amount,
             method: p.method,
             method_value: p.methodValue,
@@ -898,6 +1073,18 @@ async function getAdminViewData(req, view, subView, id, system) {
             user_name: p.userId?.username || '',
             user_picture: p.userId?.avatarUrl || '/images/avatar/placeholder.jpg',
         }));
+        if (view === 'monetization') {
+            const plans = await MonetizationPlan.find().populate('userId', 'firstName lastName username').sort({ createdAt: -1 }).limit(80).lean();
+            base.plans = plans.map((pl) => ({
+                plan_id: String(pl._id),
+                title: pl.title,
+                price: pl.price,
+                period_num: pl.periodNum,
+                period: pl.period,
+                user_fullname: pl.userId ? `${pl.userId.firstName} ${pl.userId.lastName}`.trim() : 'Creator',
+                user_name: pl.userId?.username || '',
+            }));
+        }
         return base;
     }
 
@@ -947,10 +1134,59 @@ async function getAdminViewData(req, view, subView, id, system) {
         const roles = await Role.find().sort({ createdAt: 1 }).lean();
         base.rows = roles.map((r) => ({
             permissions_group_id: String(r._id),
-            permissions_group_title: r.name,
+            permissions_group_title: r.description || r.name,
             user_group_id: String(r._id),
-            user_group_title: r.name,
+            user_group_title: r.description || r.name,
         }));
+        base.permissions_groups = base.rows;
+        if (subView === 'edit' && id) {
+            const cfg = await PlatformConfig.findOne({ key: 'global' }).lean().catch(() => null);
+            const savedGroups = cfg?.sngineOptions?.permissions_groups || {};
+            if (id === 'mods') {
+                base.data = {
+                    permissions_group_id: 'mods',
+                    permissions_group_title: 'Moderators Permissions',
+                    edit_mods: true,
+                };
+            } else if (id === 'users' || id === 'verified') {
+                const defaultAllOn = {
+                    pages_permission: true, groups_permission: true, events_permission: true,
+                    reels_permission: true, watch_permission: true, blogs_permission: true, blogs_permission_read: true,
+                    market_permission: true, offers_permission: true, offers_permission_read: true,
+                    jobs_permission: true, courses_permission: true, forums_permission: true,
+                    movies_permission: true, games_permission: true, posts_permission: true, comments_permission: true,
+                    colored_posts_permission: true, activity_posts_permission: true, polls_posts_permission: true,
+                    geolocation_posts_permission: true, gif_posts_permission: true, stories_permission: true,
+                    gifts_permission: true, audio_call_permission: true, video_call_permission: true,
+                    videos_upload_permission: true, audios_upload_permission: true, files_upload_permission: true,
+                    ads_permission: true, funding_permission: true, monetization_permission: true,
+                    dating_permission: true, tips_permission: true,
+                };
+                base.data = {
+                    ...defaultAllOn,
+                    ...(savedGroups[id] || {}),
+                    permissions_group_id: id,
+                    permissions_group_title: id === 'verified' ? 'Verified Permissions' : 'Users Permissions',
+                    edit_mods: false,
+                };
+            } else {
+                const r = roles.find((item) => String(item._id) === String(id));
+                const saved = savedGroups[id] || {};
+                const permObj = {};
+                if (r && Array.isArray(r.permissions)) {
+                    for (const p of r.permissions) permObj[p] = true;
+                }
+                base.data = {
+                    ...permObj,
+                    ...saved,
+                    permissions_group_id: String(id),
+                    permissions_group_title: saved.title || r?.description || r?.name || 'Custom Group',
+                    user_group_id: String(id),
+                    user_group_title: r?.description || r?.name || 'Custom Group',
+                    edit_mods: false,
+                };
+            }
+        }
         return base;
     }
 

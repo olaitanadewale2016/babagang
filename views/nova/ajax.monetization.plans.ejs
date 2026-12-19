@@ -20,12 +20,12 @@
             </button>
           <% } else { %>
             <% if (L.plan?.["discounted_price"]) { %>
-              <button type="button" class="button button--primary button--full-width js_modal" data-url="#payment" data-options='{ "handle": "subscribe", "subscribe": "true", "id": <%- (L.plan?.["plan_id"]) ?? '' %>, "price": <%- (L.plan?.["discounted_price"]) ?? '' %>, "vat": "<%- (get_payment_vat_value(L.plan?.["discounted_price"])) ?? '' %>", "fees": "<%- (get_payment_fees_value(L.plan?.["discounted_price"])) ?? '' %>", "total": "<%- (get_payment_total_value(L.plan?.["discounted_price"])) ?? '' %>", "total_printed": "<%- (get_payment_total_value(L.plan?.["discounted_price"], true)) ?? '' %>" }'>
+              <button type="button" class="button button--primary button--full-width js_modal" data-url="#payment" data-options='{ "handle": "subscribe", "subscribe": "true", "id": "<%- (L.plan?.["plan_id"]) ?? '' %>", "price": <%- (L.plan?.["discounted_price"]) ?? '' %>, "vat": "<%- (get_payment_vat_value(L.plan?.["discounted_price"])) ?? '' %>", "fees": "<%- (get_payment_fees_value(L.plan?.["discounted_price"])) ?? '' %>", "total": "<%- (get_payment_total_value(L.plan?.["discounted_price"])) ?? '' %>", "total_printed": "<%- (get_payment_total_value(L.plan?.["discounted_price"], true)) ?? '' %>" }'>
                 <span class="icon-[tabler--credit-card] size-4" aria-hidden="true"></span>
                 <%- (__("Subscribe")) ?? '' %>
               </button>
             <% } else { %>
-              <button type="button" class="button button--primary button--full-width js_modal" data-url="#payment" data-options='{ "handle": "subscribe", "subscribe": "true", "id": <%- (L.plan?.["plan_id"]) ?? '' %>, "price": <%- (L.plan?.["price"]) ?? '' %>, "vat": "<%- (get_payment_vat_value(L.plan?.["price"])) ?? '' %>", "fees": "<%- (get_payment_fees_value(L.plan?.["price"])) ?? '' %>", "total": "<%- (get_payment_total_value(L.plan?.["price"])) ?? '' %>", "total_printed": "<%- (get_payment_total_value(L.plan?.["price"], true)) ?? '' %>" }'>
+              <button type="button" class="button button--primary button--full-width js_modal" data-url="#payment" data-options='{ "handle": "subscribe", "subscribe": "true", "id": "<%- (L.plan?.["plan_id"]) ?? '' %>", "price": <%- (L.plan?.["price"]) ?? '' %>, "vat": "<%- (get_payment_vat_value(L.plan?.["price"])) ?? '' %>", "fees": "<%- (get_payment_fees_value(L.plan?.["price"])) ?? '' %>", "total": "<%- (get_payment_total_value(L.plan?.["price"])) ?? '' %>", "total_printed": "<%- (get_payment_total_value(L.plan?.["price"], true)) ?? '' %>" }'>
                 <span class="icon-[tabler--credit-card] size-4" aria-hidden="true"></span>
                 <%- (__("Subscribe")) ?? '' %>
               </button>

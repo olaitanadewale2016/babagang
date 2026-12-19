@@ -31,9 +31,9 @@ async function startLocal() {
     const server = http.createServer(app);
     server.listen(env.port, () => {
         console.log(`\n[Local Dev] Grovia full-stack server running locally at http://localhost:${env.port}`);
-        console.log('[Local Dev] Super Admin: admin@babagang.app / megamisAma@#');
-        console.log('[Local Dev] Moderator:   adaeze@babagang.app / Social@1234');
-        console.log('[Local Dev] Editor:      tunde@babagang.app  / Social@1234\n');
+        console.log('[Local Dev] Super Admin: admin@mygrovia.com / megamisAma@#');
+        console.log('[Local Dev] Moderator:   adaeze@mygrovia.com / Social@1234');
+        console.log('[Local Dev] Editor:      tunde@mygrovia.com  / Social@1234\n');
     });
 
     const shutdown = async () => {

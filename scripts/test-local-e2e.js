@@ -62,7 +62,7 @@ function extractCookie(res, prevCookie = '') {
         }, JSON.stringify({
             firstName: 'Test',
             lastName: 'Member',
-            email: 'testuser@babagang.app',
+            email: 'testuser@mygrovia.com',
             password: 'User@1234',
             confirmPassword: 'User@1234',
         }));
@@ -160,7 +160,7 @@ function extractCookie(res, prevCookie = '') {
             'Content-Type': 'application/json',
             Cookie: adminCookie,
             'x-csrf-token': adminCsrf,
-        }, JSON.stringify({ email: 'admin@babagang.app', password: 'megamisAma@#', rememberMe: true }));
+        }, JSON.stringify({ email: 'admin@mygrovia.com', password: 'megamisAma@#', rememberMe: true }));
         assert.strictEqual(loginRes.status, 200);
         adminCookie = extractCookie(loginPage, adminCookie);
         adminCookie = extractCookie(loginRes, adminCookie);
@@ -311,14 +311,14 @@ function extractCookie(res, prevCookie = '') {
         console.log('[PASS] Navbar cleanup, sidebar links, post-videos tabs, dual event maps, geocode, and location-aware ranking verified.');
 
         // 6. Verify Profile blue story ring (only unviewed -> removed once viewed)
-        const testUser = await require('../models/User').findOne({ email: 'testuser@babagang.app' }).lean();
-        const adminUser = await require('../models/User').findOne({ email: 'admin@babagang.app' }).lean();
+        const testUser = await require('../models/User').findOne({ email: 'testuser@mygrovia.com' }).lean();
+        const adminUser = await require('../models/User').findOne({ email: 'admin@mygrovia.com' }).lean();
         const judyUser = await require('../models/User').findOne({ username: 'chidinmaokafor' }).lean();
         assert.ok(testUser && adminUser && judyUser, 'Test users should exist with Black African member profiles');
         assert.strictEqual(adminUser.avatarUrl, '/images/avatar/placeholder.jpg', 'Admin profile picture must default to placeholder.jpg');
         assert.strictEqual(judyUser.avatarUrl, '/images/avatar/member-3.jpg', 'Seeded African members must use member portraits');
         const demoAccounts = await require('../models/User').find({ username: { $in: ['olaitanemmanuel', 'adaezenwosu', 'tundebakare', 'chidinmaokafor', 'kofimensah'] } }).lean();
-        assert.ok(demoAccounts.length === 5 && demoAccounts.every((u) => u.email.endsWith('@babagang.app')), 'All admin and demo users must use @babagang.app emails');
+        assert.ok(demoAccounts.length === 5 && demoAccounts.every((u) => u.email.endsWith('@mygrovia.com')), 'All admin and demo users must use @mygrovia.com emails');
 
         // Re-login as testuser to post a story & create sponsored ad
         const suSign = await request(port, 'GET', '/sign-in');
@@ -326,7 +326,7 @@ function extractCookie(res, prevCookie = '') {
         let tuCsrf = extractCsrf(suSign.body);
         const tuLogin = await request(port, 'POST', '/auth/sign-in', {
             Accept: 'application/json', 'Content-Type': 'application/json', Cookie: tuCookie, 'x-csrf-token': tuCsrf,
-        }, JSON.stringify({ email: 'testuser@babagang.app', password: 'User@1234' }));
+        }, JSON.stringify({ email: 'testuser@mygrovia.com', password: 'User@1234' }));
         assert.strictEqual(tuLogin.status, 200);
         tuCookie = extractCookie(tuLogin, tuCookie);
         const tuProf = await request(port, 'GET', '/my-profile', { Cookie: tuCookie });
@@ -695,7 +695,7 @@ function extractCookie(res, prevCookie = '') {
         );
         const createUsrRes = await request(port, 'POST', '/admin/users', {
             Accept: 'application/json', 'Content-Type': 'application/json', Cookie: adminCookie, 'x-csrf-token': adminCsrf,
-        }, JSON.stringify({ firstName: 'Jean', lastName: 'Dupont', email: 'jean.dupont@babagang.app', password: 'User@1234', role: 'user', location: 'Paris, France' }));
+        }, JSON.stringify({ firstName: 'Jean', lastName: 'Dupont', email: 'jean.dupont@mygrovia.com', password: 'User@1234', role: 'user', location: 'Paris, France' }));
         assert.strictEqual(createUsrRes.status, 201);
         const createdUsr = JSON.parse(createUsrRes.body).user;
 
@@ -713,7 +713,7 @@ function extractCookie(res, prevCookie = '') {
         const bannedLoginPage = await request(port, 'GET', '/sign-in');
         const bannedSignIn = await request(port, 'POST', '/auth/sign-in', {
             Accept: 'application/json', 'Content-Type': 'application/json', Cookie: extractCookie(bannedLoginPage), 'x-csrf-token': extractCsrf(bannedLoginPage.body),
-        }, JSON.stringify({ email: 'jean.dupont@babagang.app', password: 'User@1234' }));
+        }, JSON.stringify({ email: 'jean.dupont@mygrovia.com', password: 'User@1234' }));
         assert.strictEqual(bannedSignIn.status, 401);
         assert.ok(bannedSignIn.body.toLowerCase().includes('banned'), 'Banned user login attempt must report banned message');
 
@@ -928,7 +928,7 @@ function extractCookie(res, prevCookie = '') {
 
         const legalRes = await request(port, 'GET', '/privacy-and-terms');
         assert.strictEqual(legalRes.status, 200);
-        assert.ok(legalRes.body.includes('Privacy Policy') && legalRes.body.includes('Terms of Service') && legalRes.body.includes('privacy@babagang.app'));
+        assert.ok(legalRes.body.includes('Privacy Policy') && legalRes.body.includes('Terms of Service') && legalRes.body.includes('privacy@mygrovia.com'));
 
         // Non-admin user cannot unfollow Founder/Admin while allowUnfollowAdmin is false
         const { User: UserModel } = require('../models');

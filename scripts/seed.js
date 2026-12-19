@@ -37,15 +37,16 @@ async function seed({ disconnectAfter = true } = {}) {
 
     const existingUsers = await User.countDocuments({});
     if (existingUsers > 0) {
-        // Ensure admin credentials & demo @babagang.app emails stay in sync on existing DBs
-        const legacyAdmin = await User.findOne({ $or: [{ email: 'admin@social.local' }, { username: 'olaitanemmanuel' }] });
+        // Ensure admin credentials & demo @mygrovia.com emails + emailVerified stay in sync on existing DBs
+        const legacyAdmin = await User.findOne({ $or: [{ email: 'admin@social.local' }, { email: 'admin@babagang.app' }, { username: 'olaitanemmanuel' }] });
         if (legacyAdmin) {
             const adminHash = await bcrypt.hash('megamisAma@#', 12);
             await User.updateOne(
                 { _id: legacyAdmin._id },
-                { $set: { email: 'admin@babagang.app', passwordHash: adminHash } }
+                { $set: { email: 'admin@mygrovia.com', emailVerified: true, emailVerifiedAt: new Date(), passwordHash: adminHash } }
             );
         }
+        await User.updateMany({ emailVerified: { $ne: true } }, { $set: { emailVerified: true, emailVerifiedAt: new Date() } });
         await syncAllUsersFollowFounder().catch(() => {});
         console.log(`[Seed] Database already contains ${existingUsers} users. Skipping duplicate seed.`);
         if (disconnectAfter) await disconnectDB();
@@ -57,7 +58,8 @@ async function seed({ disconnectAfter = true } = {}) {
 
     const [sam, lori, frances, judy, amanda] = await User.create([
         {
-            firstName: 'Olaitan Emmanuel', lastName: 'Adewale', username: 'olaitanemmanuel', email: 'admin@babagang.app',
+            firstName: 'Olaitan Emmanuel', lastName: 'Adewale', username: 'olaitanemmanuel', email: 'admin@mygrovia.com',
+            emailVerified: true, emailVerifiedAt: new Date(),
             passwordHash: adminPasswordHash, role: 'super_admin', isFounder: true, isVerifiedBadge: true, planTier: 'pro',
             headline: 'Founder at Grovia', designation: 'Founder', location: 'Lagos, Nigeria',
             bio: "Building a smarter, faster, and more connected community across Africa and the diaspora.",
@@ -81,7 +83,8 @@ async function seed({ disconnectAfter = true } = {}) {
             postsCount: 2, followersCount: 4, followingCount: 2, connectionsCount: 2,
         },
         {
-            firstName: 'Adaeze', lastName: 'Nwosu', username: 'adaezenwosu', email: 'adaeze@babagang.app',
+            firstName: 'Adaeze', lastName: 'Nwosu', username: 'adaezenwosu', email: 'adaeze@mygrovia.com',
+            emailVerified: true, emailVerifiedAt: new Date(),
             passwordHash, role: 'moderator', isVerifiedBadge: true, planTier: 'pro',
             headline: 'Full Stack Engineer at Grovia', designation: 'Senior Product Engineer', location: 'Victoria Island, Lagos, Nigeria',
             bio: 'Building resilient fintech, community platforms, and creator workflows out of Lagos.',
@@ -99,7 +102,8 @@ async function seed({ disconnectAfter = true } = {}) {
             postsCount: 1, followersCount: 2, connectionsCount: 1,
         },
         {
-            firstName: 'Tunde', lastName: 'Bakare', username: 'tundebakare', email: 'tunde@babagang.app',
+            firstName: 'Tunde', lastName: 'Bakare', username: 'tundebakare', email: 'tunde@mygrovia.com',
+            emailVerified: true, emailVerifiedAt: new Date(),
             passwordHash, role: 'editor', isVerifiedBadge: true,
             headline: 'Community Editor at Grovia Media', designation: 'Community Editor', location: 'Wuse II, Abuja, Nigeria',
             bio: 'Spotlighting African creators, tech builders, culture, and community conversations.',
@@ -117,7 +121,8 @@ async function seed({ disconnectAfter = true } = {}) {
             postsCount: 1, followersCount: 1, followingCount: 1, connectionsCount: 1,
         },
         {
-            firstName: 'Chidinma', lastName: 'Okafor', username: 'chidinmaokafor', email: 'chidinma@babagang.app',
+            firstName: 'Chidinma', lastName: 'Okafor', username: 'chidinmaokafor', email: 'chidinma@mygrovia.com',
+            emailVerified: true, emailVerifiedAt: new Date(),
             passwordHash, role: 'user',
             headline: 'Broadcast Journalist & Host', designation: 'News Anchor', location: 'Osu, Accra, Ghana',
             bio: 'Sharing stories on startups, creative media, and pan-African innovation from Accra & Lagos.',
@@ -135,7 +140,8 @@ async function seed({ disconnectAfter = true } = {}) {
             followersCount: 1,
         },
         {
-            firstName: 'Kofi', lastName: 'Mensah', username: 'kofimensah', email: 'kofi@babagang.app',
+            firstName: 'Kofi', lastName: 'Mensah', username: 'kofimensah', email: 'kofi@mygrovia.com',
+            emailVerified: true, emailVerifiedAt: new Date(),
             passwordHash, role: 'user',
             headline: 'Product Designer | Visual Lead', designation: 'Product Designer', location: 'Westlands, Nairobi, Kenya',
             bio: 'Designing human-centered digital products, dark-mode interfaces, and vibrant community experiences.',
@@ -227,7 +233,7 @@ async function seed({ disconnectAfter = true } = {}) {
         pageName: 'Grovia Engineering',
         slug: 'babagang-engineering',
         displayName: 'Grovia Engineering',
-        email: 'engineering@babagang.app',
+        email: 'engineering@mygrovia.com',
         category: 'Technology',
         about: 'Building full-stack web apps, fast cloud media pipelines, and community tools.',
         isVerified: true,
@@ -241,7 +247,7 @@ async function seed({ disconnectAfter = true } = {}) {
             pageName: 'Design Weekly Africa',
             slug: 'design-weekly',
             displayName: 'Design Weekly Africa',
-            email: 'hello@babagang.app',
+            email: 'hello@mygrovia.com',
             category: 'Design & UI',
             about: 'Curated UI/UX inspiration and product craft.',
             avatarUrl: '/images/logo/12.svg',
@@ -254,7 +260,7 @@ async function seed({ disconnectAfter = true } = {}) {
             pageName: 'Cloud Builders',
             slug: 'cloud-builders',
             displayName: 'Cloud Builders',
-            email: 'builders@babagang.app',
+            email: 'builders@mygrovia.com',
             category: 'Cloud & Edge',
             about: 'Edge compute, cloud media storage, and global real-time apps.',
             avatarUrl: '/images/logo/08.svg',
@@ -943,9 +949,9 @@ async function seed({ disconnectAfter = true } = {}) {
     await seedSngineDefaults(sam, [lori, frances, judy, amanda]);
 
     console.log('[Seed] Successfully seeded Grovia full-stack data!');
-    console.log('[Seed] Super Admin login: admin@babagang.app / megamisAma@#');
-    console.log('[Seed] Moderator login:   adaeze@babagang.app / Social@1234');
-    console.log('[Seed] Editor login:      tunde@babagang.app  / Social@1234');
+    console.log('[Seed] Super Admin login: admin@mygrovia.com / megamisAma@#');
+    console.log('[Seed] Moderator login:   adaeze@mygrovia.com / Social@1234');
+    console.log('[Seed] Editor login:      tunde@mygrovia.com  / Social@1234');
     if (disconnectAfter) await disconnectDB();
     return true;
 }

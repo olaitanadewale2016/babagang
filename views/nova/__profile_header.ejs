@@ -437,7 +437,7 @@
 
               <!-- gifts -->
               <% if (L.system?.["gifts_enabled"] && L.user?._data?.["can_send_gifts"] && (L.profile?.["user_privacy_gifts"] == "public" || (L.profile?.["user_privacy_gifts"] == "friends" && L.profile?.["we_friends"]))) { %>
-                <button type="button" class="js_modal heroui button button--tertiary rounded-[0.625rem] corner-squircle supports-[corner-shape:squircle]:rounded-[1rem] group relative overflow-visible border-0 pe-16 bg-linear-to-r from-fuchsia-500 to-violet-600 text-white hover:brightness-105" data-url="#gifts" data-options='{ "uid": <%- (L.profile?.["user_id"]) ?? '' %> }'>
+                <button type="button" class="js_modal heroui button button--tertiary rounded-[0.625rem] corner-squircle supports-[corner-shape:squircle]:rounded-[1rem] group relative overflow-visible border-0 pe-16 bg-linear-to-r from-fuchsia-500 to-violet-600 text-white hover:brightness-105" data-url="#gifts" data-options='{ "uid": "<%- (L.profile?.["user_id"]) ?? '' %>" }'>
                   <img class="pointer-events-none absolute -top-3 end-1.5 size-12 -rotate-12 drop-shadow-sm transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6 rtl:rotate-12" src="<%- (L.system?.["system_url"]) ?? '' %>/content/themes/<%- (L.system?.["theme"]) ?? '' %>/images/svg/buttons/gift.svg" alt="" aria-hidden="true">
                   <%- (__("Send a Gift")) ?? '' %>
                 </button>

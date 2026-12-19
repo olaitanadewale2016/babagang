@@ -221,6 +221,10 @@ async function handleUsersAjax(req, res) {
                 } else if (edit === 'privacy') {
                     u.isProfileLocked = body.user_privacy_basic === 'me';
                     if (body.hide_birthday !== undefined) u.privacyPrefs.hideBirthday = body.hide_birthday === 'on';
+                } else if (edit === 'profile_lock') {
+                    u.isProfileLocked = body.locked === '1' || body.locked === 1 || body.locked === true;
+                    await u.save();
+                    return res.json({ callback: 'window.location.reload();' });
                 } else if (edit === 'monetization') {
                     u.monetizationEnabled = body.user_monetization_enabled === 'on' || body.user_monetization_enabled === 'true';
                     u.monetizationChatPrice = Number(body.user_monetization_chat_price || 0);
@@ -334,9 +338,24 @@ async function handleUsersAjax(req, res) {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
                 const amount = Number(body.amount || 0);
                 if (amount <= 0) return res.json({ error: true, message: 'Enter a valid withdrawal amount.' });
+                const source = String(body.type || 'wallet');
+                const balFieldMap = {
+                    wallet: 'walletBalance',
+                    affiliates: 'affiliateBalance',
+                    funding: 'fundingBalance',
+                    market: 'marketBalance',
+                    monetization: 'monetizationBalance',
+                };
+                const balField = balFieldMap[source] || 'walletBalance';
+                const u = await User.findById(viewer._id);
+                if (!u || Number(u[balField] || 0) < amount) {
+                    return res.json({ error: true, message: 'Insufficient balance for this withdrawal request.' });
+                }
+                u[balField] = Number(u[balField] || 0) - amount;
+                await u.save();
                 await PayoutRequest.create({
                     userId: viewer._id,
-                    source: body.type || 'wallet',
+                    source,
                     amount,
                     method: body.method || 'bank',
                     methodValue: String(body.method_value || ''),
@@ -469,9 +488,33 @@ async function handleUsersAjax(req, res) {
                 return res.json({ callback: 'window.location.href = "/signin";' });
             }
 
-            case 'mutual_friends':
+            case 'mutual_friends': {
+                const targetUid = String(body.uid || body.id || '');
+                if (!viewer || !isOid(targetUid)) return res.json({ ok: true, users: [] });
+                const [myFollows, theirFollows] = await Promise.all([
+                    Follow.find({ followerId: viewer._id, targetType: 'user' }).select('targetId').lean(),
+                    Follow.find({ followerId: targetUid, targetType: 'user' }).select('targetId').lean(),
+                ]);
+                const mySet = new Set(myFollows.map((f) => String(f.targetId)));
+                const mutualIds = theirFollows.map((f) => String(f.targetId)).filter((id) => mySet.has(id));
+                const users = mutualIds.length ? await User.find({ _id: { $in: mutualIds } }).limit(50).lean() : [];
+                const rels = await getViewerRelations(String(viewer._id));
+                const mapped = users.map((u) => toSngineUser(u, rels));
+                return res.json({ ok: true, users: mapped });
+            }
+
+            case 'shortcuts': {
+                if (viewer) {
+                    await UserSocialMeta.findOneAndUpdate(
+                        { metaType: 'user_shortcuts', userId: viewer._id },
+                        { $set: { data: { main: body.main || '', more: body.more || '', bottom: body.bottom || '' } } },
+                        { upsert: true }
+                    ).catch(() => {});
+                }
+                return res.json({ ok: true, success: true, callback: 'window.location.reload();' });
+            }
+
             case 'orders':
-            case 'shortcuts':
             case 'information':
             case 'photos':
             case 'push_notifications':

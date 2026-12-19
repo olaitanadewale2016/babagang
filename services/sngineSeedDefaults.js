@@ -13,7 +13,12 @@ const {
     Gift,
     StaticPage,
     SpamControl,
+    Game,
+    Movie,
+    DatingProfile,
+    Merit,
 } = require('../models');
+const { SNGINE_LANGUAGES } = require('../config/i18n');
 
 async function seedSngineDefaults(founderUser, demoUsers = []) {
     const authorId = founderUser?._id;
@@ -120,11 +125,27 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
         ]);
     }
 
-    if (await SystemCatalog.countDocuments({ catalogType: 'language' }) === 0) {
-        await SystemCatalog.insertMany([
-            { catalogType: 'language', code: 'en_us', name: 'English', dir: 'LTR', image: '/nova/images/flags/gb.svg', isDefault: true, order: 1 },
-            { catalogType: 'language', code: 'fr_fr', name: 'Français', dir: 'LTR', image: '/nova/images/flags/fr.svg', isDefault: false, order: 2 },
-        ]);
+    const existingLangCount = await SystemCatalog.countDocuments({ catalogType: 'language' });
+    if (existingLangCount < SNGINE_LANGUAGES.length) {
+        for (let idx = 0; idx < SNGINE_LANGUAGES.length; idx += 1) {
+            const lang = SNGINE_LANGUAGES[idx];
+            await SystemCatalog.findOneAndUpdate(
+                { catalogType: 'language', code: lang.code },
+                {
+                    $setOnInsert: {
+                        catalogType: 'language',
+                        code: lang.code,
+                        name: lang.title,
+                        dir: lang.dir,
+                        image: lang.flag,
+                        isDefault: Boolean(lang.default),
+                        enabled: true,
+                        order: idx + 1,
+                    },
+                },
+                { upsert: true }
+            );
+        }
     }
 
     if (await SystemCatalog.countDocuments({ catalogType: 'reaction' }) === 0) {
@@ -339,6 +360,174 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
             { itemType: 'static_page', url: 'privacy', title: 'Privacy Policy', text: '<p>Your privacy and data ownership come first at Grovia. View our full Legal Center at <a href="/privacy-and-terms">/privacy-and-terms</a>.</p>', order: 2 },
             { itemType: 'static_page', url: 'terms', title: 'Terms of Service', text: '<p>By using Grovia you agree to respectful community conduct, authentic profiles, and zero spam. Full details at <a href="/privacy-and-terms">/privacy-and-terms</a>.</p>', order: 3 },
         ]);
+    }
+
+    // 7. Games, Movies, Genres, Dating Profiles & Merits (Full Sngine PHP module parity)
+    if (await SystemCatalog.countDocuments({ catalogType: 'category', domain: 'games' }) === 0) {
+        await SystemCatalog.insertMany([
+            'Arcade', 'Puzzle', 'Strategy', 'Action', 'Board', 'Sports',
+        ].map((name, idx) => ({
+            catalogType: 'category',
+            domain: 'games',
+            code: name.toLowerCase(),
+            name,
+            description: `Top ${name.toLowerCase()} browser games on Grovia.`,
+            order: idx + 1,
+        })));
+    }
+    if (await SystemCatalog.countDocuments({ catalogType: 'category', domain: 'movies' }) === 0) {
+        await SystemCatalog.insertMany([
+            'Drama', 'Documentary', 'Tech & Innovation', 'Comedy', 'Action', 'Short Films',
+        ].map((name, idx) => ({
+            catalogType: 'category',
+            domain: 'movies',
+            code: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+            name,
+            description: `Curated ${name.toLowerCase()} titles on Grovia Cinema.`,
+            order: idx + 1,
+        })));
+    }
+
+    if (await Game.countDocuments() === 0) {
+        await Game.insertMany([
+            {
+                title: '2048 Classic Puzzle',
+                slug: '2048-classic-puzzle',
+                description: 'Slide numbered tiles and merge matching numbers to reach the legendary 2048 tile. Fast, addictive brain workout between study sessions.',
+                source: 'https://play2048.co/',
+                thumbnail: '/images/post/4by3/01.jpg',
+                genres: ['Puzzle', 'Strategy'],
+            },
+            {
+                title: 'Hextris Arcade',
+                slug: 'hextris-arcade',
+                description: 'Fast-paced hexagonal block puzzle game inspired by Tetris. Rotate the hexagon to match 3 or more blocks of the same color.',
+                source: 'https://hextris.io/',
+                thumbnail: '/images/post/4by3/02.jpg',
+                genres: ['Arcade', 'Puzzle'],
+            },
+            {
+                title: 'Lichess Instant Chess',
+                slug: 'lichess-instant-chess',
+                description: 'Sharpen your tactical skills with classic strategy chess right inside Grovia — challenge AI or solve daily chess puzzles.',
+                source: 'https://lichess.org/training/frame?theme=brown&bg=dark',
+                thumbnail: '/images/post/4by3/03.jpg',
+                genres: ['Board', 'Strategy'],
+            },
+            {
+                title: 'Dino Runner Arcade',
+                slug: 'dino-runner-arcade',
+                description: 'Jump over obstacles, dodge hazards, and chase a new campus high score in this classic endless runner.',
+                source: 'https://chromedino.com/',
+                thumbnail: '/images/post/4by3/04.jpg',
+                genres: ['Arcade', 'Action'],
+            },
+            {
+                title: 'Sudoku Logic Master',
+                slug: 'sudoku-logic-master',
+                description: 'Classic 9x9 number placement puzzles from easy warm-ups to grandmaster logic grids.',
+                source: 'https://sudoku.com/',
+                thumbnail: '/images/post/4by3/05.jpg',
+                genres: ['Puzzle', 'Board'],
+            },
+            {
+                title: 'Flappy Cyber Dash',
+                slug: 'flappy-cyber-dash',
+                description: 'Tap with precision timing to navigate neon gates and compete for top leaderboard streaks.',
+                source: 'https://flappybird.io/',
+                thumbnail: '/images/events/01.jpg',
+                genres: ['Arcade', 'Action'],
+            },
+        ]);
+    }
+
+    if (await Movie.countDocuments() === 0) {
+        await Movie.insertMany([
+            {
+                title: 'Building Africa’s Tech Future (Documentary)',
+                slug: 'building-africas-tech-future',
+                description: 'An inside look at student engineers, founders, and designers building resilient digital infrastructure across Lagos, Nairobi, and Accra.',
+                source: 'https://www.youtube.com/embed/aqz-KE-bpKQ',
+                sourceType: 'youtube',
+                poster: '/images/events/02.jpg',
+                genres: ['Documentary', 'Tech & Innovation'],
+                stars: 'Lagos Builders Collective, Nairobi Founders',
+                releaseYear: 2026,
+                duration: 42,
+                views: 318,
+            },
+            {
+                title: 'Big Buck Bunny (Open Cinema HD)',
+                slug: 'big-buck-bunny',
+                description: 'Beloved open-source animated comedy short film from the Blender Foundation, playable natively inside Grovia Cinema.',
+                source: 'https://www.youtube.com/embed/YE7VzlLtp-4',
+                sourceType: 'youtube',
+                poster: '/images/events/03.jpg',
+                genres: ['Comedy', 'Short Films'],
+                stars: 'Blender Studio',
+                releaseYear: 2025,
+                duration: 10,
+                views: 540,
+            },
+            {
+                title: 'Sintel — Fantasy Short Film',
+                slug: 'sintel-fantasy-short',
+                description: 'An acclaimed independent fantasy adventure short exploring loyalty, resilience, and courage.',
+                source: 'https://www.youtube.com/embed/eRsGyueVLvQ',
+                sourceType: 'youtube',
+                poster: '/images/events/04.jpg',
+                genres: ['Drama', 'Action', 'Short Films'],
+                stars: 'Halina Reijn, Thom Hoffman',
+                releaseYear: 2025,
+                duration: 15,
+                views: 412,
+            },
+            {
+                title: 'Tears of Steel — Sci-Fi Showcase',
+                slug: 'tears-of-steel',
+                description: 'Live-action and VFX sci-fi short set in a futuristic metropolis where young engineers race to save humanity.',
+                source: 'https://www.youtube.com/embed/R6MlUcmOul8',
+                sourceType: 'youtube',
+                poster: '/images/post/3by2/02.jpg',
+                genres: ['Tech & Innovation', 'Action'],
+                stars: 'Derek de Lint, Sergio Hasselbaink',
+                releaseYear: 2025,
+                duration: 12,
+                views: 289,
+            },
+        ]);
+    }
+
+    if (authorId && demoUsers.length && await DatingProfile.countDocuments() === 0) {
+        const datingRows = [founderUser, ...demoUsers].filter(Boolean).map((u) => ({
+            userId: u._id,
+            bio: u.bio || u.headline || 'Connecting with inspiring minds on Grovia.',
+            gender: u.gender || 'other',
+            lookingFor: 'all',
+            minAge: 18,
+            maxAge: 45,
+            city: u.location || 'Lagos, Nigeria',
+            photos: [{ url: u.avatarUrl || '/images/avatar/placeholder.jpg', order: 0 }],
+            active: true,
+        }));
+        await DatingProfile.insertMany(datingRows).catch(() => {});
+    }
+
+    if (authorId && altUserId && await Merit.countDocuments() === 0) {
+        await Merit.insertMany([
+            {
+                senderId: altUserId,
+                recipientIds: [authorId],
+                category: 'Community Builder',
+                message: 'Thank you for leading Grovia and empowering students across campuses!',
+            },
+            {
+                senderId: authorId,
+                recipientIds: [altUserId],
+                category: 'Helpful Mentor',
+                message: 'Incredible full-stack engineering support and code reviews this week.',
+            },
+        ]).catch(() => {});
     }
 
     if (await SpamControl.countDocuments({ recordType: 'rule' }) === 0) {

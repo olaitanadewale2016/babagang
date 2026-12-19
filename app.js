@@ -67,11 +67,7 @@ app.use(helmet({
             connectSrc: ["'self'", 'https:', 'wss:'],
             frameSrc: [
                 "'self'",
-                'https://www.youtube.com',
-                'https://player.vimeo.com',
-                'https://maps.google.com',
-                'https://www.google.com',
-                'https://checkout.paystack.com',
+                'https:',
             ],
         },
     },

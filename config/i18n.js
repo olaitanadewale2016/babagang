@@ -803,6 +803,61 @@ const DICTIONARY = {
     },
 };
 
+const fs = require('fs');
+const path = require('path');
+
+const SNGINE_LANGUAGES = [
+    { code: 'en_us', short: 'en', google: 'en', title: 'English', dir: 'LTR', flag: '/nova/images/flags/en_us.png', default: true },
+    { code: 'fr_fr', short: 'fr', google: 'fr', title: 'Français', dir: 'LTR', flag: '/nova/images/flags/fr_fr.png', default: false },
+    { code: 'ar_sa', short: 'ar', google: 'ar', title: 'العربية', dir: 'RTL', flag: '/nova/images/flags/ar_sa.png', default: false },
+    { code: 'es_es', short: 'es', google: 'es', title: 'Español', dir: 'LTR', flag: '/nova/images/flags/es_es.png', default: false },
+    { code: 'pt_br', short: 'pt', google: 'pt', title: 'Português (Brasil)', dir: 'LTR', flag: '/nova/images/flags/pt_br.png', default: false },
+    { code: 'pt_pt', short: 'pt', google: 'pt', title: 'Português (Portugal)', dir: 'LTR', flag: '/nova/images/flags/pt_pt.png', default: false },
+    { code: 'de_de', short: 'de', google: 'de', title: 'Deutsch', dir: 'LTR', flag: '/nova/images/flags/de_de.png', default: false },
+    { code: 'it_it', short: 'it', google: 'it', title: 'Italiano', dir: 'LTR', flag: '/nova/images/flags/it_it.png', default: false },
+    { code: 'nl_nl', short: 'nl', google: 'nl', title: 'Nederlands', dir: 'LTR', flag: '/nova/images/flags/nl_nl.png', default: false },
+    { code: 'tr_tr', short: 'tr', google: 'tr', title: 'Türkçe', dir: 'LTR', flag: '/nova/images/flags/tr_tr.png', default: false },
+    { code: 'ru_ru', short: 'ru', google: 'ru', title: 'Русский', dir: 'LTR', flag: '/nova/images/flags/ru_ru.png', default: false },
+    { code: 'zh_cn', short: 'zh', google: 'zh-CN', title: '中文', dir: 'LTR', flag: '/nova/images/flags/zh_cn.png', default: false },
+    { code: 'hi_in', short: 'hi', google: 'hi', title: 'हिन्दी', dir: 'LTR', flag: '/nova/images/flags/hi_in.png', default: false },
+    { code: 'bn_bd', short: 'bn', google: 'bn', title: 'বাংলা', dir: 'LTR', flag: '/nova/images/flags/bn_bd.png', default: false },
+    { code: 'id_id', short: 'id', google: 'id', title: 'Bahasa Indonesia', dir: 'LTR', flag: '/nova/images/flags/id_id.png', default: false },
+    { code: 'ja_jp', short: 'ja', google: 'ja', title: '日本語', dir: 'LTR', flag: '/nova/images/flags/ja_jp.png', default: false },
+    { code: 'ko_kr', short: 'ko', google: 'ko', title: '한국어', dir: 'LTR', flag: '/nova/images/flags/ko_kr.png', default: false },
+    { code: 'el_gr', short: 'el', google: 'el', title: 'Ελληνικά', dir: 'LTR', flag: '/nova/images/flags/el_gr.png', default: false },
+    { code: 'ro_ro', short: 'ro', google: 'ro', title: 'Română', dir: 'LTR', flag: '/nova/images/flags/ro_ro.png', default: false },
+    { code: 'vi_vn', short: 'vi', google: 'vi', title: 'Tiếng Việt', dir: 'LTR', flag: '/nova/images/flags/vi_vn.png', default: false },
+];
+
+const NOVA_LOCALE_CACHE = new Map();
+
+function resolveLanguageMeta(raw) {
+    const clean = String(raw || '').toLowerCase().trim().replace('-', '_');
+    if (!clean) return SNGINE_LANGUAGES[0];
+    const exact = SNGINE_LANGUAGES.find((l) => l.code === clean);
+    if (exact) return exact;
+    const byShort = SNGINE_LANGUAGES.find((l) => l.short === clean || clean.startsWith(`${l.short}_`));
+    return byShort || SNGINE_LANGUAGES[0];
+}
+
+function getDictionary(langCode = 'en_us') {
+    const meta = resolveLanguageMeta(langCode);
+    if (meta.code === 'en_us') return {};
+    if (NOVA_LOCALE_CACHE.has(meta.code)) return NOVA_LOCALE_CACHE.get(meta.code);
+    try {
+        const filePath = path.join(__dirname, 'locales', `${meta.code}.json`);
+        if (fs.existsSync(filePath)) {
+            const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+            NOVA_LOCALE_CACHE.set(meta.code, parsed);
+            return parsed;
+        }
+    } catch {
+        // Fallback to empty dictionary on read error
+    }
+    NOVA_LOCALE_CACHE.set(meta.code, {});
+    return {};
+}
+
 function normalizeLanguage(lang) {
     return String(lang || '').toLowerCase().startsWith('fr') ? 'fr' : 'en';
 }
@@ -826,6 +881,9 @@ function createTranslator(lang = 'en') {
 
 module.exports = {
     DICTIONARY,
+    SNGINE_LANGUAGES,
+    resolveLanguageMeta,
+    getDictionary,
     normalizeLanguage,
     createTranslator,
 };

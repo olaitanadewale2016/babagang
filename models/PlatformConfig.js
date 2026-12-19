@@ -67,9 +67,9 @@ const platformConfigSchema = new Schema({
         type: Schema.Types.Mixed,
         default: () => ({
             system_title: 'Grovia',
-            movies_enabled: false,
-            games_enabled: false,
-            dating_enabled: false,
+            movies_enabled: true,
+            games_enabled: true,
+            dating_enabled: true,
             payment_vat_enabled: false,
             payment_vat_percentage: 0,
             payment_fees_enabled: false,

@@ -4,7 +4,45 @@ const fs = require('fs');
 const path = require('path');
 const ejs = require('ejs');
 const { hasMinRole } = require('../config/permissions');
-const { getDictionary } = require('../config/i18n');
+const { SNGINE_LANGUAGES, resolveLanguageMeta, getDictionary } = require('../config/i18n');
+const { SystemCatalog, User } = require('../models');
+
+let cachedLanguages = null;
+let cachedLanguagesAt = 0;
+
+function invalidateLanguageCache() {
+    cachedLanguages = null;
+    cachedLanguagesAt = 0;
+}
+
+async function getEnabledLanguages() {
+    if (cachedLanguages && (Date.now() - cachedLanguagesAt) < 60000) {
+        return cachedLanguages;
+    }
+    try {
+        const rows = await SystemCatalog.find({ catalogType: 'language', enabled: { $ne: false } }).sort({ order: 1 }).lean();
+        if (rows && rows.length > 0) {
+            cachedLanguages = rows.map((l) => {
+                const fallback = resolveLanguageMeta(l.code);
+                return {
+                    language_id: String(l._id),
+                    code: l.code || fallback.code,
+                    short: fallback.short,
+                    google: fallback.google,
+                    title: l.name || fallback.title,
+                    dir: (l.dir || fallback.dir || 'LTR').toUpperCase(),
+                    flag: l.image || fallback.flag,
+                    default: Boolean(l.isDefault),
+                };
+            });
+            cachedLanguagesAt = Date.now();
+            return cachedLanguages;
+        }
+    } catch {
+        // DB not ready yet
+    }
+    return SNGINE_LANGUAGES;
+}
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const NOVA_VIEWS_DIR = path.join(PROJECT_ROOT, 'views', 'nova');
@@ -253,8 +291,8 @@ function buildNavigationHelpers(system, user, __) {
         let mainKeys = parse(mainVal);
         let moreKeys = parse(moreVal);
         if (!mainKeys.length && !moreKeys.length) {
-            mainKeys = ['saved', 'scheduled', 'memories', 'stories_archive', 'people', 'pages', 'groups', 'events', 'jobs', 'courses', 'reels', 'watch', 'live'];
-            moreKeys = ['wallet', 'ads', 'boosted', 'blogs', 'market', 'funding', 'offers', 'forums', 'merits', 'birthdays', 'dating', 'movies', 'games', 'developers', 'directory'];
+            mainKeys = ['saved', 'scheduled', 'memories', 'stories_archive', 'people', 'pages', 'groups', 'events', 'jobs', 'courses', 'reels', 'watch', 'live', 'games', 'movies'];
+            moreKeys = ['wallet', 'ads', 'boosted', 'blogs', 'market', 'funding', 'offers', 'forums', 'merits', 'birthdays', 'dating', 'developers', 'directory'];
         }
         const items = { main: {}, more: {} };
         for (const k of mainKeys) if (manage || reg[k].enabled) items.main[k] = reg[k];
@@ -361,9 +399,17 @@ function buildNavigationHelpers(system, user, __) {
     };
 }
 
-function buildSystemObject(req, cfg = {}) {
+function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
     const sng = (cfg && cfg.sngineOptions && typeof cfg.sngineOptions === 'object') ? cfg.sngineOptions : {};
-    const viewerLang = req.viewerLang || (req.cookies && req.cookies.social_lang) || 'en';
+    const langsList = (Array.isArray(enabledLanguages) && enabledLanguages.length > 0) ? enabledLanguages : SNGINE_LANGUAGES;
+    const requestedRaw = req.sngineLangCode
+        || (req.cookies && (req.cookies.s_lang || req.cookies.social_lang))
+        || (req.user && req.user.preferredLanguage)
+        || req.viewerLang
+        || 'en_us';
+    const langMeta = langsList.find((l) => l.code === requestedRaw)
+        || langsList.find((l) => l.short === String(requestedRaw).toLowerCase().slice(0, 2))
+        || resolveLanguageMeta(requestedRaw);
     const isDark = (req.cookies && req.cookies.sngine_night_mode === '1')
         || (req.cookies && req.cookies.grovia_theme === 'dark')
         || Boolean(sng.theme_mode_night);
@@ -441,17 +487,22 @@ function buildSystemObject(req, cfg = {}) {
         data_heartbeat: 30,
         chat_heartbeat: 15,
 
-        // Language
+        // Language (all 20 Sngine PHP languages + AdminCP language manager)
         language: {
-            code: viewerLang === 'fr' ? 'fr_fr' : 'en_us',
-            title: viewerLang === 'fr' ? 'Français' : 'English',
-            dir: 'LTR',
-            flag: viewerLang === 'fr' ? '/nova/images/flags/fr.svg' : '/nova/images/flags/gb.svg',
+            code: langMeta.code,
+            short: langMeta.short,
+            title: langMeta.title,
+            dir: langMeta.dir || 'LTR',
+            flag: langMeta.flag || `/nova/images/flags/${langMeta.code}.png`,
         },
-        languages: [
-            { code: 'en_us', short: 'en', title: 'English', dir: 'LTR', flag: '/nova/images/flags/gb.svg', default: viewerLang !== 'fr' },
-            { code: 'fr_fr', short: 'fr', title: 'Français', dir: 'LTR', flag: '/nova/images/flags/fr.svg', default: viewerLang === 'fr' },
-        ],
+        languages: langsList.map((l) => ({
+            code: l.code,
+            short: l.short,
+            title: l.title,
+            dir: l.dir || 'LTR',
+            flag: l.flag || `/nova/images/flags/${l.code}.png`,
+            default: l.code === langMeta.code,
+        })),
 
         // Currency & Paystack
         system_currency: currencyCode,
@@ -473,6 +524,9 @@ function buildSystemObject(req, cfg = {}) {
         stories_archive_enabled: true,
         stories_highlights_enabled: true,
         stories_music_enabled: true,
+        stories_text_enabled: true,
+        stories_polls_enabled: true,
+        stories_video_max_duration: 30,
         stories_duration: 5,
         reels_enabled: true,
         watch_enabled: true,
@@ -488,7 +542,10 @@ function buildSystemObject(req, cfg = {}) {
         blogs_enabled: true,
         blogs_widget_enabled: true,
         market_enabled: true,
+        market_shopping_cart_enabled: true,
+        market_money_transfer_enabled: true,
         funding_enabled: true,
+        funding_money_transfer_enabled: true,
         offers_enabled: true,
         jobs_enabled: true,
         courses_enabled: true,
@@ -496,20 +553,36 @@ function buildSystemObject(req, cfg = {}) {
         merits_enabled: true,
         merits_widgets_balance: true,
         merits_widgets_winners: true,
-        movies_enabled: Boolean(sng.movies_enabled),
-        games_enabled: Boolean(sng.games_enabled),
-        dating_enabled: Boolean(sng.dating_enabled),
+        movies_enabled: sng.movies_enabled !== undefined ? Boolean(sng.movies_enabled) : true,
+        games_enabled: sng.games_enabled !== undefined ? Boolean(sng.games_enabled) : true,
+        dating_enabled: sng.dating_enabled !== undefined ? Boolean(sng.dating_enabled) : true,
         directory_enabled: true,
         wallet_enabled: true,
+        wallet_transfer_enabled: true,
+        wallet_withdrawal_enabled: true,
         ads_enabled: true,
         packages_enabled: true,
+        packages_ads_free_enabled: true,
+        tips_enabled: true,
+        paid_posts_enabled: true,
         pro_users_widget_enabled: true,
         pro_page_widget_enabled: true,
         pro_groups_widget_enabled: true,
         pro_events_widget_enabled: true,
         affiliates_enabled: true,
+        affiliates_money_transfer_enabled: true,
         points_enabled: true,
+        points_per_currency: 100,
+        points_money_transfer_enabled: true,
         monetization_enabled: true,
+        monetization_money_transfer_enabled: true,
+        profile_lock_enabled: true,
+        chat_translation_enabled: true,
+        system_morning_message: 'Ready to build, learn, and connect across Africa today?',
+        system_afternoon_message: 'Keep the momentum going — check out fresh posts, jobs, and games.',
+        system_evening_message: 'Unwind with the Grovia community, movies, and evening discussions.',
+        system_description_games: 'Play instant HTML5 arcade, puzzle, and strategy games right inside Grovia.',
+        system_description_movies: 'Stream curated independent films, documentaries, and tech showcases.',
         support_center_enabled: true,
         developers_apps_enabled: true,
         developers_share_enabled: true,
@@ -617,8 +690,9 @@ function mapUserToSngine(u) {
             user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
             user_cover: u.coverUrl || '',
             user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
+            user_email_verified: u.emailVerified !== false,
             user_subscribed: u.planTier === 'pro',
-            user_activated: u.emailVerified !== false,
+            user_activated: u.emailVerified !== false && u.status !== 'deactivated',
             user_banned: u.status === 'banned',
             user_approved: u.status !== 'pending',
             user_group: isAdmin ? 1 : (isModerator ? 2 : 3),
@@ -645,7 +719,9 @@ function mapUserToSngine(u) {
             can_add_stories: true,
             can_add_articles: true,
             can_add_products: true,
+            can_sell_products: true,
             can_add_funding: true,
+            can_raise_funding: true,
             can_add_jobs: true,
             can_add_courses: true,
             can_add_offers: true,
@@ -723,10 +799,10 @@ function compileNovaTemplate(relFile) {
 
 function buildSngineContext(req, res, extra = {}) {
     const cfg = req.platformConfig || {};
-    const system = buildSystemObject(req, cfg);
+    const system = buildSystemObject(req, cfg, req.sngineEnabledLanguages);
     const user = mapUserToSngine(req.user);
-    const lang = req.viewerLang || 'en';
-    const dict = typeof getDictionary === 'function' ? getDictionary(lang) : {};
+    const langCode = system.language?.code || 'en_us';
+    const dict = typeof getDictionary === 'function' ? getDictionary(langCode) : {};
 
     const __ = (text) => {
         const s = String(text ?? '');
@@ -809,9 +885,10 @@ function buildSngineContext(req, res, extra = {}) {
         const feeRate = Number(system.payment_fees_percentage || 0);
         return system.payment_fees_enabled ? Number(((base * feeRate) / 100).toFixed(2)) : 0;
     };
-    const get_payment_total_value = (amount) => {
+    const get_payment_total_value = (amount, formatted = false) => {
         const base = Number(amount) || 0;
-        return Number((base + get_payment_vat_value(base) + get_payment_fees_value(base)).toFixed(2));
+        const total = Number((base + get_payment_vat_value(base) + get_payment_fees_value(base)).toFixed(2));
+        return formatted ? print_money(total) : total;
     };
 
     const _each = (iterable) => {
@@ -896,7 +973,8 @@ function buildSngineContext(req, res, extra = {}) {
         page_keywords: system.system_keywords,
         spam_notice: null,
         licence_page: '',
-        static_pages: [],
+        licence_monetization: true,
+        licence_module_installed: true,
         reactions: [
             { reaction: 'like', title: __('Like'), color: '#0f6fec', image: '/nova/images/reactions/like.png' },
             { reaction: 'love', title: __('Love'), color: '#f25268', image: '/nova/images/reactions/love.png' },
@@ -914,7 +992,8 @@ function buildSngineContext(req, res, extra = {}) {
         // Grovia locals pass-through
         currentUser: req.user || null,
         platformConfig: cfg,
-        viewerLang: lang,
+        viewerLang: system.language?.short || 'en',
+        viewerLangCode: langCode,
         viewerCurrency: req.viewerCurrency || 'NGN',
         viewerTimeZone: req.viewerTimeZone || '',
         viewerGeo: req.viewerGeo || null,
@@ -979,6 +1058,14 @@ function buildSngineContext(req, res, extra = {}) {
             if (clean.startsWith('content/themes/nova/templates/')) {
                 const rel = clean.slice('content/themes/nova/templates/'.length).replace(/\.tpl$/i, '.ejs');
                 return fs.existsSync(path.join(NOVA_VIEWS_DIR, rel));
+            }
+            if (clean.startsWith('includes/assets/')) {
+                const rel = clean.slice('includes/assets/'.length);
+                return fs.existsSync(path.join(NOVA_PUBLIC_DIR, 'assets', rel));
+            }
+            if (clean.startsWith('node_modules/')) {
+                const rel = clean.slice('node_modules/'.length);
+                return fs.existsSync(path.join(NOVA_PUBLIC_DIR, 'vendor', rel));
             }
             return fs.existsSync(path.join(PROJECT_ROOT, 'public', clean));
         },
@@ -1074,7 +1161,39 @@ function renderNova(req, res, tplName, extra = {}, statusCode = 200) {
     return res.status(statusCode).type('text/html; charset=utf-8').send(html);
 }
 
-function sngineContextMiddleware(req, res, next) {
+async function sngineContextMiddleware(req, res, next) {
+    try {
+        const langs = await getEnabledLanguages();
+        req.sngineEnabledLanguages = langs;
+        const queryLang = req.query && typeof req.query.lang === 'string' ? req.query.lang.trim() : '';
+        if (queryLang) {
+            const matched = langs.find((l) => l.code === queryLang.toLowerCase())
+                || langs.find((l) => l.short === queryLang.toLowerCase().slice(0, 2))
+                || resolveLanguageMeta(queryLang);
+            if (matched) {
+                req.sngineLangCode = matched.code;
+                req.viewerLang = matched.short;
+                const cookieOpts = { maxAge: 365 * 24 * 60 * 60 * 1000, path: '/', sameSite: 'lax' };
+                res.cookie('s_lang', matched.code, cookieOpts);
+                res.cookie('social_lang', matched.short, cookieOpts);
+                if (req.user && req.user._id) {
+                    User.updateOne({ _id: req.user._id }, { $set: { preferredLanguage: matched.code } }).catch(() => {});
+                }
+            }
+        } else {
+            const raw = (req.cookies && (req.cookies.s_lang || req.cookies.social_lang))
+                || (req.user && req.user.preferredLanguage)
+                || req.viewerLang
+                || 'en_us';
+            const matched = langs.find((l) => l.code === raw)
+                || langs.find((l) => l.short === String(raw).toLowerCase().slice(0, 2))
+                || resolveLanguageMeta(raw);
+            req.sngineLangCode = matched.code;
+            req.viewerLang = matched.short;
+        }
+    } catch {
+        req.sngineEnabledLanguages = SNGINE_LANGUAGES;
+    }
     res.renderNova = (tplName, extra = {}, statusCode = 200) => renderNova(req, res, tplName, extra, statusCode);
     res.renderNovaHtml = (tplName, extra = {}) => renderNovaHtml(req, res, tplName, extra);
     return next();
@@ -1087,4 +1206,5 @@ module.exports = {
     renderNova,
     renderNovaHtml,
     sngineContextMiddleware,
+    invalidateLanguageCache,
 };

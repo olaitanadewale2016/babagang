@@ -72,8 +72,8 @@ vercel.json          # Vercel build, rewrites, and cron config
 
 | Role | Email | Password |
 | :--- | :--- | :--- |
-| Member | `chidinma@babagang.app` | `Social@1234` |
-| Member | `kofi@babagang.app` | `Social@1234` |
+| Member | `chidinma@mygrovia.com` | `Social@1234` |
+| Member | `kofi@mygrovia.com` | `Social@1234` |
 
 *(You can also sign up for a new account at `/sign-up`. Administrative accounts are initialized separately during seeding.)*
 

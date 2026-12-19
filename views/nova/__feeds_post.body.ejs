@@ -727,7 +727,7 @@
                 <!-- actions -->
                 <% if (L.user?._logged_in && L._post?.["author_id"] != L.user?._data?.["user_id"]) { %>
                   <div class="mt-2 flex">
-                    <button type="button" class="js_modal heroui button button--primary min-w-0 flex-1" data-url="#funding-donate" data-options='{ "post_id": <%- (L._post?.["post_id"]) ?? '' %> }'>
+                    <button type="button" class="js_modal heroui button button--primary min-w-0 flex-1" data-url="#funding-donate" data-options='{ "post_id": "<%- (L._post?.["post_id"]) ?? '' %>" }'>
                       <span class="icon-[tabler--heart-handshake] size-4.5 shrink-0" aria-hidden="true"></span>
                       <%- (__("Donate")) ?? '' %>
                     </button>
@@ -1091,7 +1091,7 @@
         <% if ((L._post?.["post_type"] == "file" || L._post?.["post_type"] == "combo") && L._post?.["file"]) { %>
           <% const __capPrev_13 = __append; let __capBuf_13 = ''; __append = (s) => { __capBuf_13 += (s ?? ''); }; %>
             <% if (L._post?.["needs_payment"]) { %>
-              <button type="button" class="js_modal heroui button button--primary button--sm shrink-0 <% if (!L.user?._logged_in) { %>js_login<% } %>" <% if (L.user?._logged_in) { %> data-url="#payment" data-options='{ "handle": "paid_post", "paid_post": "true", "id": <%- (L._post?.["post_id"]) ?? '' %>, "price": <%- (L._post?.["post_price"]) ?? '' %>, "vat": "<%- (get_payment_vat_value(L._post?.["post_price"])) ?? '' %>", "fees": "<%- (get_payment_fees_value(L._post?.["post_price"])) ?? '' %>", "total": "<%- (get_payment_total_value(L._post?.["post_price"])) ?? '' %>", "total_printed": "<%- (get_payment_total_value(L._post?.["post_price"], true)) ?? '' %>" }' <% } %>>
+              <button type="button" class="js_modal heroui button button--primary button--sm shrink-0 <% if (!L.user?._logged_in) { %>js_login<% } %>" <% if (L.user?._logged_in) { %> data-url="#payment" data-options='{ "handle": "paid_post", "paid_post": "true", "id": "<%- (L._post?.["post_id"]) ?? '' %>", "price": <%- (L._post?.["post_price"]) ?? '' %>, "vat": "<%- (get_payment_vat_value(L._post?.["post_price"])) ?? '' %>", "fees": "<%- (get_payment_fees_value(L._post?.["post_price"])) ?? '' %>", "total": "<%- (get_payment_total_value(L._post?.["post_price"])) ?? '' %>", "total_printed": "<%- (get_payment_total_value(L._post?.["post_price"], true)) ?? '' %>" }' <% } %>>
                 <span class="icon-[tabler--lock] size-4" aria-hidden="true"></span><%- (__("PAY TO DOWNLOAD")) ?? '' %> (<%- (print_money(L._post?.["post_price"])) ?? '' %>)
               </button>
             <% } else { %>

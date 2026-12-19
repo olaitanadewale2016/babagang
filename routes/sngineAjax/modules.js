@@ -1,7 +1,7 @@
 'use strict';
 
-const { Page, Group, GroupMember, Event, EventRsvp, Review, UserSocialMeta } = require('../../models');
-const { isOid } = require('../../services/sngineCoreService');
+const { Page, Group, GroupMember, Event, EventRsvp, Review, UserSocialMeta, SystemCatalog } = require('../../models');
+const { isOid, toSngineUser } = require('../../services/sngineCoreService');
 
 function slugify(str) {
     return `${String(str || 'item').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'item'}-${Date.now().toString(36).slice(-4)}`;
@@ -21,7 +21,10 @@ async function handleModulesAjax(req, res) {
             case 'add': {
                 const type = String(body.type || 'page');
                 const tplMap = { page: 'ajax.page.publisher.tpl', group: 'ajax.group.publisher.tpl', event: 'ajax.event.publisher.tpl' };
-                const modal = res.renderNovaHtml(tplMap[type] || 'ajax.page.publisher.tpl', { categories: [] });
+                const domainMap = { page: 'pages', group: 'groups', event: 'events' };
+                const catDocs = await SystemCatalog.find({ catalogType: 'category', domain: domainMap[type] || 'pages' }).sort({ order: 1 }).lean();
+                const categories = catDocs.map((c) => ({ category_id: String(c._id), category_name: c.name }));
+                const modal = res.renderNovaHtml(tplMap[type] || 'ajax.page.publisher.tpl', { categories });
                 return res.json({ modal });
             }
 
@@ -115,9 +118,23 @@ async function handleModulesAjax(req, res) {
                 return res.json({ ok: true });
             }
 
+            case 'who_interested': {
+                const eid = String(body.id || '');
+                if (!isOid(eid)) return res.json({ ok: true, users: [] });
+                const rsvps = await EventRsvp.find({ eventId: eid }).populate('userId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').limit(50).lean();
+                const users = rsvps.filter((r) => r.userId).map((r) => toSngineUser(r.userId));
+                return res.json({ ok: true, users });
+            }
+
+            case 'who_members': {
+                const gid = String(body.id || '');
+                if (!isOid(gid)) return res.json({ ok: true, users: [] });
+                const members = await GroupMember.find({ groupId: gid }).populate('userId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').limit(50).lean();
+                const users = members.filter((m) => m.userId).map((m) => toSngineUser(m.userId));
+                return res.json({ ok: true, users });
+            }
+
             case 'share':
-            case 'who_interested':
-            case 'who_members':
                 return res.json({ ok: true, users: [] });
 
             default:

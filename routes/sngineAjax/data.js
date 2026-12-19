@@ -7,6 +7,8 @@ const {
     User,
     Post,
     Comment,
+    Connection,
+    Conversation,
     Notification,
     Message,
     Report,
@@ -15,6 +17,7 @@ const {
     Event,
     MediaAsset,
 } = require('../../models');
+const { formatConversation } = require('./chat');
 const { uploadBufferToR2 } = require('../../config/r2');
 const { CHAT_IMAGE_MIMES } = require('../../services/mediaService');
 const { translateWithGoogle } = require('../../services/translationService');
@@ -116,14 +119,19 @@ async function handleDataAjax(req, res) {
             case 'live': {
                 if (!viewer) return res.json({ ok: true });
                 await User.updateOne({ _id: viewer._id }, { $set: { lastActiveAt: new Date() } }).catch(() => {});
-                const [unreadNotifs, unreadMsgs] = await Promise.all([
+                const [unreadNotifs, unreadMsgs, pendingReqs] = await Promise.all([
                     Notification.countDocuments({ recipientId: viewer._id, isRead: false }),
                     Message.countDocuments({ senderId: { $ne: viewer._id }, readBy: { $ne: viewer._id } }).catch(() => 0),
+                    Connection.countDocuments({ recipientId: viewer._id, status: 'pending' }).catch(() => 0),
                 ]);
                 return res.json({
                     notifications_count: unreadNotifs,
+                    conversations_count: Math.min(unreadMsgs, 99),
                     messages_count: Math.min(unreadMsgs, 99),
-                    requests_count: 0,
+                    requests_count: pendingReqs,
+                    last_request_id: 0,
+                    last_notification_id: 0,
+                    last_message_id: 0,
                 });
             }
 
@@ -148,9 +156,52 @@ async function handleDataAjax(req, res) {
             }
 
             case 'dropdown': {
-                if (!viewer) return res.json({ data: '' });
+                if (!viewer) return res.json({ html: '', data: [] });
+                const getWhat = String(body.get || 'notifications');
+
+                if (getWhat === 'friend_requests') {
+                    const reqDocs = await Connection.find({ recipientId: viewer._id, status: 'pending' })
+                        .populate('requesterId', 'firstName lastName username avatarUrl isVerifiedBadge')
+                        .sort({ createdAt: -1 })
+                        .limit(15)
+                        .lean();
+                    const friendRequests = reqDocs.filter((r) => r.requesterId).map((r) => ({
+                        id: String(r._id),
+                        user_id: String(r.requesterId._id),
+                        user_name: r.requesterId.username,
+                        user_firstname: r.requesterId.firstName || '',
+                        user_lastname: r.requesterId.lastName || '',
+                        user_fullname: [r.requesterId.firstName, r.requesterId.lastName].filter(Boolean).join(' ') || r.requesterId.username,
+                        user_picture: r.requesterId.avatarUrl || '/images/avatar/placeholder.jpg',
+                        user_verified: Boolean(r.requesterId.isVerifiedBadge),
+                    }));
+                    const html = res.renderNovaHtml('_header.friend_requests.tpl', {
+                        user: {
+                            _logged_in: true,
+                            _data: { ...(req.user || {}), user_id: String(viewer._id), friend_requests: friendRequests, user_live_requests_counter: friendRequests.length },
+                        },
+                    });
+                    return res.json({ html, data: friendRequests });
+                }
+
+                if (getWhat === 'messages') {
+                    const convDocs = await Conversation.find({ 'participants.userId': viewer._id })
+                        .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                        .sort({ lastMessageAt: -1 })
+                        .limit(15)
+                        .lean();
+                    const conversations = convDocs.map((c) => formatConversation(c, viewer._id));
+                    const html = res.renderNovaHtml('_header.messages.tpl', {
+                        user: {
+                            _logged_in: true,
+                            _data: { ...(req.user || {}), user_id: String(viewer._id), conversations, user_live_messages_counter: 0 },
+                        },
+                    });
+                    return res.json({ html, data: conversations });
+                }
+
                 const notifs = await Notification.find({ recipientId: viewer._id })
-                    .populate('latestActorId', 'firstName lastName username avatarUrl')
+                    .populate('latestActorId', 'firstName lastName username avatarUrl isVerifiedBadge')
                     .sort({ createdAt: -1 })
                     .limit(15)
                     .lean();
@@ -159,23 +210,97 @@ async function handleDataAjax(req, res) {
                     seen: Boolean(n.isRead),
                     url: n.actionUrl || '/',
                     message: n.message || 'Activity on your account',
+                    icon: 'icon-[tabler--bell]',
                     time: n.createdAt ? new Date(n.createdAt).toISOString() : '',
                     user_fullname: n.latestActorId ? `${n.latestActorId.firstName} ${n.latestActorId.lastName}`.trim() : 'Grovia',
                     user_picture: n.latestActorId?.avatarUrl || '/images/avatar/placeholder.jpg',
+                    user_verified: Boolean(n.latestActorId?.isVerifiedBadge),
                 }));
-                return res.json({ data: items });
+                const html = res.renderNovaHtml('_header.notifications.tpl', {
+                    user: {
+                        _logged_in: true,
+                        _data: { ...(req.user || {}), user_id: String(viewer._id), notifications: items, user_live_notifications_counter: items.filter((i) => !i.seen).length },
+                    },
+                });
+                return res.json({ html, data: items });
             }
 
             case 'translate': {
-                const pid = String(body.id || '');
-                const targetLang = req.viewerLang === 'fr' ? 'fr' : 'en';
-                let sourceText = String(body.text || '');
-                if (!sourceText && isOid(pid)) {
-                    const post = await Post.findById(pid).select('content').lean();
-                    if (post) sourceText = post.content || '';
+                const nodeType = String(body.node_type || 'post');
+                const nodeId = String(body.node_id || body.id || '');
+                const field = String(body.field || '');
+                const targetLang = req.sngineLangCode || req.viewerLang || 'en_us';
+
+                let textSource = String(body.text || '').trim();
+                let titleSource = '';
+                let descSource = '';
+
+                if (isOid(nodeId)) {
+                    if (nodeType === 'post') {
+                        const doc = await Post.findById(nodeId).select('content title').lean();
+                        if (doc) {
+                            textSource = textSource || doc.content || '';
+                            titleSource = doc.title || '';
+                        }
+                    } else if (nodeType === 'message') {
+                        const doc = await Message.findById(nodeId).select('body text').lean();
+                        if (doc) textSource = textSource || doc.body || doc.text || '';
+                    } else if (nodeType === 'page') {
+                        const doc = await Page.findById(nodeId).select('name pageName about description').lean();
+                        if (doc) {
+                            titleSource = doc.name || doc.pageName || '';
+                            descSource = doc.about || doc.description || '';
+                        }
+                    } else if (nodeType === 'group') {
+                        const doc = await Group.findById(nodeId).select('name description').lean();
+                        if (doc) {
+                            titleSource = doc.name || '';
+                            descSource = doc.description || '';
+                        }
+                    } else if (nodeType === 'event') {
+                        const doc = await Event.findById(nodeId).select('title description').lean();
+                        if (doc) {
+                            titleSource = doc.title || '';
+                            descSource = doc.description || '';
+                        }
+                    } else if (nodeType === 'user') {
+                        const doc = await User.findById(nodeId).select('bio headline').lean();
+                        if (doc) {
+                            descSource = doc.bio || doc.headline || '';
+                        }
+                    }
                 }
-                const translated = sourceText ? await translateWithGoogle(sourceText, targetLang).catch(() => sourceText) : '';
-                return res.json({ translation: translated });
+
+                const translations = {};
+                let anyTranslated = false;
+
+                if (field === 'title' && titleSource) {
+                    const tr = await translateWithGoogle(titleSource, targetLang).catch(() => ({ text: titleSource, translated: false }));
+                    translations.title = tr.text || titleSource;
+                    anyTranslated = Boolean(tr.translated);
+                } else if (field === 'description' && descSource) {
+                    const tr = await translateWithGoogle(descSource, targetLang).catch(() => ({ text: descSource, translated: false }));
+                    translations.description = tr.text || descSource;
+                    anyTranslated = Boolean(tr.translated);
+                } else {
+                    if (textSource) {
+                        const tr = await translateWithGoogle(textSource, targetLang).catch(() => ({ text: textSource, translated: false }));
+                        translations.text = tr.text || textSource;
+                        if (tr.translated) anyTranslated = true;
+                    }
+                    if (titleSource) {
+                        const trTitle = await translateWithGoogle(titleSource, targetLang).catch(() => ({ text: titleSource, translated: false }));
+                        translations.title = trTitle.text || titleSource;
+                        if (trTitle.translated) anyTranslated = true;
+                    }
+                }
+
+                return res.json({
+                    success: true,
+                    same: !anyTranslated && !Object.keys(translations).length,
+                    translations,
+                    translation: translations.text || translations.description || translations.title || textSource,
+                });
             }
 
             case 'report': {

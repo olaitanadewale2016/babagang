@@ -44,6 +44,23 @@ async function handleAdsAjax(req, res) {
             return res.json({ callback: 'window.location.reload();' });
         }
 
+        if (doAct === 'edit' && isOid(id)) {
+            await AdCampaign.updateOne(
+                { _id: id, advertiserId: viewer._id },
+                {
+                    $set: {
+                        title: String(body.campaign_title || body.ads_title || 'Grovia Sponsored Campaign').trim(),
+                        sponsorName: String(body.ads_title || viewer.fullName || 'Grovia Sponsor').trim(),
+                        content: String(body.ads_description || body.content || ''),
+                        imageUrl: String(body.ads_image || ''),
+                        ctaUrl: String(body.ads_url || '/'),
+                        budgetAmount: Math.max(100, Number(body.campaign_budget || body.budgetAmount || 500)),
+                    },
+                }
+            );
+            return res.json({ success: true, message: 'Campaign updated successfully!', callback: 'window.location.href = "/ads";' });
+        }
+
         if (doAct === 'potential_reach') {
             const total = await User.countDocuments({ status: 'active' });
             return res.json({ reach: Math.max(total, 50) });

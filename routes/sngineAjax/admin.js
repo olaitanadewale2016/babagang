@@ -3,6 +3,7 @@
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { hasMinRole } = require('../../config/permissions');
+const { invalidateLanguageCache } = require('../../middleware/sngineContext');
 const {
     User,
     Role,
@@ -19,6 +20,7 @@ const {
     WalletTransaction,
     PayoutRequest,
     ProPackage,
+    MonetizationPlan,
     MarketProduct,
     JobListing,
     CourseListing,
@@ -67,6 +69,31 @@ const ADMIN_SEARCH_INDEX = [
     { title: 'Pages, Groups & Events', section: 'Modules', url: '/admincp/pages', keywords: 'communities groups events' },
     { title: 'PWA Settings', section: 'System', url: '/admincp/pwa', keywords: 'pwa service worker manifest install' },
     { title: 'Design & Theme', section: 'System', url: '/admincp/design', keywords: 'theme nova dark mode colors css' },
+];
+
+const MODS_PERMISSION_KEYS = [
+    'mods_users_permission', 'mods_posts_permission', 'mods_pages_permission', 'mods_groups_permission',
+    'mods_events_permission', 'mods_blogs_permission', 'mods_offers_permission', 'mods_jobs_permission',
+    'mods_courses_permission', 'mods_forums_permission', 'mods_movies_permission', 'mods_games_permission',
+    'mods_ads_permission', 'mods_wallet_permission', 'mods_pro_permission', 'mods_affiliates_permission',
+    'mods_points_permission', 'mods_marketplace_permission', 'mods_funding_permission', 'mods_monetization_permission',
+    'mods_dating_permission', 'mods_stories_permission', 'mods_tips_permission', 'mods_payments_permission',
+    'mods_reports_permission', 'mods_spam_permission', 'mods_blacklist_permission', 'mods_verifications_permission',
+    'mods_developers_permission', 'mods_customization_permission', 'mods_reach_permission',
+];
+
+const GROUP_PERMISSION_KEYS = [
+    'invitation_permission', 'pages_permission', 'groups_permission', 'events_permission',
+    'reels_permission', 'watch_permission', 'blogs_permission', 'blogs_permission_read',
+    'market_permission', 'offers_permission', 'offers_permission_read', 'jobs_permission',
+    'courses_permission', 'forums_permission', 'movies_permission', 'games_permission',
+    'posts_permission', 'comments_permission', 'schedule_posts_permission', 'anonymous_posts_permission',
+    'collaborative_posts_permission', 'rich_text_posts_permission', 'colored_posts_permission', 'activity_posts_permission',
+    'polls_posts_permission', 'geolocation_posts_permission', 'gif_posts_permission', 'stories_permission',
+    'gifts_permission', 'ai_posts_permission', 'ai_blogs_permission', 'ai_images_permission',
+    'audio_call_permission', 'video_call_permission', 'live_permission', 'videos_upload_permission',
+    'audios_upload_permission', 'files_upload_permission', 'ads_permission', 'funding_permission',
+    'monetization_permission', 'dating_permission', 'tips_permission',
 ];
 
 function isOid(v) {
@@ -138,6 +165,7 @@ async function handleDeleteNode(req) {
         campaign: () => AdCampaign.deleteOne({ _id: id }),
         ads_system: () => AdCampaign.deleteOne({ _id: id }),
         package: () => ProPackage.deleteOne({ _id: id }),
+        monetization_plan: () => MonetizationPlan.deleteOne({ _id: id }),
         product: () => MarketProduct.deleteOne({ _id: id }),
         job: () => JobListing.deleteOne({ _id: id }),
         course: () => CourseListing.deleteOne({ _id: id }),
@@ -145,7 +173,9 @@ async function handleDeleteNode(req) {
         offer: () => OfferListing.deleteOne({ _id: id }),
         forum: () => Forum.deleteOne({ _id: id }),
         movie: () => Movie.deleteOne({ _id: id }),
+        movies_genre: () => SystemCatalog.deleteOne({ _id: id }),
         game: () => Game.deleteOne({ _id: id }),
+        games_genre: () => SystemCatalog.deleteOne({ _id: id }),
         gift: () => Gift.deleteOne({ _id: id }),
         sticker: () => MediaCatalog.deleteOne({ _id: id }),
         colored_pattern: () => MediaCatalog.deleteOne({ _id: id }),
@@ -182,6 +212,7 @@ async function handleDeleteNode(req) {
 
     if (isOid(id) && deleteMap[handle]) {
         await deleteMap[handle]();
+        if (handle === 'language') invalidateLanguageCache();
     }
     return { callback: 'window.location.reload();' };
 }
@@ -235,7 +266,47 @@ async function handleAdminAjax(req, res) {
             case 'license':
             case 'updates':
             case 'social_links':
+            case 'wallet':
+            case 'monetization':
+            case 'tips':
+            case 'paid_modules':
+            case 'coinpayments':
+            case 'affiliates':
+            case 'points':
                 return res.json(await saveAdminSettings(req));
+
+            case 'pro':
+            case 'packages': {
+                if (doAction === 'settings') return res.json(await saveAdminSettings(req));
+                const name = String(req.body.name || '').trim();
+                if (!name && (doAction === 'add' || doAction === 'edit')) {
+                    return res.json({ error: true, message: 'Package name is required.' });
+                }
+                if (doAction === 'add' || doAction === 'edit') {
+                    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `pkg-${Date.now()}`;
+                    const boostPosts = Math.max(0, Number(req.body.boost_posts || 0));
+                    const payload = {
+                        name,
+                        price: Math.max(0, Number(req.body.price || 0)),
+                        periodNum: Math.max(1, Number(req.body.period_num || 1)),
+                        period: ['day', 'week', 'month', 'year', 'life'].includes(String(req.body.period)) ? String(req.body.period) : 'month',
+                        color: String(req.body.color || '#0f6fec').trim(),
+                        order: Number(req.body.order || 1),
+                        boostPostsEnabled: boostPosts > 0,
+                        boostPostsLimit: boostPosts,
+                        pointsBonus: Math.max(0, Number(req.body.free_points || 0)),
+                        verificationBadgeEnabled: parseBool(req.body.verification_badge_enabled),
+                        customDescription: String(req.body.custom_description || '').trim(),
+                    };
+                    if (doAction === 'edit' && isOid(id)) {
+                        await ProPackage.updateOne({ _id: id }, { $set: payload });
+                        return res.json({ success: true, message: 'Pro package updated successfully.' });
+                    }
+                    await ProPackage.create({ ...payload, slug: `${slug}-${Date.now().toString(36).slice(-4)}` });
+                    return res.json({ callback: 'window.location.href = "/admincp/pro/packages";' });
+                }
+                return res.json(await saveAdminSettings(req));
+            }
 
             case 'settings_search_index':
                 return res.json({ items: ADMIN_SEARCH_INDEX });
@@ -269,8 +340,11 @@ async function handleAdminAjax(req, res) {
                         lastName: String(req.body.user_lastname || '').trim(),
                         username,
                         email,
+                        emailVerified: true,
+                        emailVerifiedAt: new Date(),
                         passwordHash: hash,
                         role: Number(req.body.user_group) === 1 ? 'admin' : (Number(req.body.user_group) === 2 ? 'moderator' : 'user'),
+                        customUserGroupId: isOid(req.body.user_group_custom) ? req.body.user_group_custom : null,
                         isVerifiedBadge: parseBool(req.body.user_verified),
                     });
                     return res.json({ callback: 'window.location.href = "/admincp/users";' });
@@ -280,13 +354,21 @@ async function handleAdminAjax(req, res) {
                     if (!target) return res.json({ error: true, message: 'User not found.' });
                     if (doAction === 'edit_account') {
                         if (!target.isFounder) {
-                            if (req.body.user_banned !== undefined) target.status = parseBool(req.body.user_banned) ? 'banned' : 'active';
+                            target.status = parseBool(req.body.user_banned) ? 'banned' : (req.body.user_activated !== undefined && !parseBool(req.body.user_activated) ? 'deactivated' : 'active');
                             if (req.body.user_group !== undefined) {
                                 const grp = Number(req.body.user_group);
                                 target.role = grp === 1 ? 'admin' : (grp === 2 ? 'moderator' : 'user');
                             }
+                            if (req.body.user_group_custom !== undefined) {
+                                target.customUserGroupId = isOid(req.body.user_group_custom) ? req.body.user_group_custom : null;
+                            }
                         }
-                        if (req.body.user_verified !== undefined) target.isVerifiedBadge = parseBool(req.body.user_verified);
+                        target.isVerifiedBadge = parseBool(req.body.user_verified);
+                        if (req.body.user_email_verified !== undefined || req.body.user_activated !== undefined) {
+                            const verified = parseBool(req.body.user_email_verified ?? req.body.user_activated);
+                            target.emailVerified = verified;
+                            if (verified && !target.emailVerifiedAt) target.emailVerifiedAt = new Date();
+                        }
                         if (req.body.user_banned_message !== undefined) target.statusReason = String(req.body.user_banned_message);
                         if (req.body.user_name) target.username = String(req.body.user_name).toLowerCase().trim();
                         if (req.body.user_email) target.email = String(req.body.user_email).toLowerCase().trim();
@@ -303,7 +385,16 @@ async function handleAdminAjax(req, res) {
                         target.pointsBalance = Number(req.body.user_points || 0);
                     } else if (doAction === 'edit_membership') {
                         target.planTier = parseBool(req.body.user_subscribed) ? 'pro' : 'free';
-                        if (isOid(req.body.package)) target.packageId = req.body.package;
+                        if (isOid(req.body.package)) {
+                            target.packageId = req.body.package;
+                            target.packageSubscribedAt = new Date();
+                        }
+                    } else if (doAction === 'edit_privacy') {
+                        target.privacy = {
+                            ...(target.privacy || {}),
+                            chatEnabled: parseBool(req.body.user_chat_enabled),
+                            newsletterEnabled: parseBool(req.body.user_newsletter_enabled),
+                        };
                     }
                     await target.save();
                     return res.json({ success: true, message: 'User account updated successfully.' });
@@ -333,13 +424,46 @@ async function handleAdminAjax(req, res) {
                 return res.json({ callback: 'window.location.reload();' });
             }
 
+            case 'bank': {
+                const handle = String(req.body.handle || doAction || 'approve');
+                if (isOid(id)) {
+                    const tx = await WalletTransaction.findById(id);
+                    if (tx && tx.status === 'pending') {
+                        if (handle === 'decline' || handle === 'decline_bank') {
+                            tx.status = 'declined';
+                        } else {
+                            tx.status = 'approved';
+                            if (tx.userId) await User.updateOne({ _id: tx.userId }, { $inc: { walletBalance: tx.amount } });
+                        }
+                        await tx.save();
+                    }
+                }
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
             case 'withdraw': {
                 const handle = String(req.body.handle || 'approve');
                 if (isOid(id)) {
-                    await PayoutRequest.updateOne(
-                        { _id: id },
-                        { $set: { status: handle === 'decline' ? 'declined' : 'paid', processedBy: req.user._id, processedAt: new Date() } }
-                    );
+                    const pr = await PayoutRequest.findById(id);
+                    if (pr && pr.status === 'pending') {
+                        if (handle === 'decline') {
+                            pr.status = 'declined';
+                            const balFieldMap = {
+                                wallet: 'walletBalance',
+                                affiliates: 'affiliateBalance',
+                                funding: 'fundingBalance',
+                                market: 'marketBalance',
+                                monetization: 'monetizationBalance',
+                            };
+                            const field = balFieldMap[pr.source] || 'walletBalance';
+                            await User.updateOne({ _id: pr.userId }, { $inc: { [field]: Number(pr.amount || 0) } });
+                        } else {
+                            pr.status = 'paid';
+                        }
+                        pr.processedBy = req.user._id;
+                        pr.processedAt = new Date();
+                        await pr.save();
+                    }
                 }
                 return res.json({ callback: 'window.location.reload();' });
             }
@@ -469,17 +593,33 @@ async function handleAdminAjax(req, res) {
             case 'languages':
             case 'reactions': {
                 const mapType = { countries: 'country', currencies: 'currency', genders: 'gender', languages: 'language', reactions: 'reaction' };
+                const catType = mapType[action];
+                const isDef = parseBool(req.body.default);
                 const payload = {
-                    catalogType: mapType[action],
+                    catalogType: catType,
                     name: String(req.body.name || req.body.title || req.body.country_name || req.body.gender_name || 'Item').trim(),
                     code: String(req.body.code || req.body.country_code || '').trim(),
                     symbol: String(req.body.symbol || '').trim(),
                     color: String(req.body.color || '').trim(),
-                    order: Number(req.body.order || req.body.country_order || req.body.gender_order || 1),
+                    order: Number(req.body.language_order || req.body.order || req.body.country_order || req.body.gender_order || 1),
                     enabled: req.body.enabled !== undefined ? parseBool(req.body.enabled) : true,
                 };
+                if (catType === 'language') {
+                    payload.dir = String(req.body.dir || 'LTR').toUpperCase() === 'RTL' ? 'RTL' : 'LTR';
+                    payload.isDefault = isDef;
+                    if (req.body.flag) payload.image = String(req.body.flag).trim();
+                    if (isDef) await SystemCatalog.updateMany({ catalogType: 'language' }, { $set: { isDefault: false } });
+                } else if (catType === 'country') {
+                    if (req.body.phone_code !== undefined) payload.phoneCode = String(req.body.phone_code).trim();
+                    if (req.body.country_vat !== undefined) payload.vatPercent = Number(req.body.country_vat || 0);
+                    payload.isDefault = isDef;
+                } else if (catType === 'currency') {
+                    if (req.body.dir) payload.dir = String(req.body.dir);
+                    payload.isDefault = isDef;
+                }
                 if (isOid(id)) await SystemCatalog.updateOne({ _id: id }, { $set: payload });
                 else await SystemCatalog.create(payload);
+                if (catType === 'language') invalidateLanguageCache();
                 return res.json({ callback: 'window.location.reload();' });
             }
 
@@ -512,17 +652,92 @@ async function handleAdminAjax(req, res) {
             }
 
             case 'movies': {
-                const payload = { title: String(req.body.title || 'Movie').trim(), description: String(req.body.description || ''), source: String(req.body.source || ''), poster: String(req.body.poster || ''), price: Number(req.body.price || 0) };
+                if (doAction === 'add_genre' || doAction === 'edit_genre') {
+                    const name = String(req.body.genre_name || '').trim();
+                    if (!name) return res.json({ error: true, message: 'Genre name is required.' });
+                    const gPayload = {
+                        catalogType: 'category',
+                        domain: 'movies',
+                        code: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+                        name,
+                        description: String(req.body.genre_description || '').trim(),
+                        order: Number(req.body.genre_order || 1),
+                    };
+                    if (doAction === 'edit_genre' && isOid(id)) await SystemCatalog.updateOne({ _id: id }, { $set: gPayload });
+                    else await SystemCatalog.create(gPayload);
+                    return res.json({ callback: 'window.location.href = "/admincp/movies/genres";' });
+                }
+                const title = String(req.body.title || 'Movie').trim();
+                const rawGenres = req.body.movie_genres || req.body['movie_genres[]'] || [];
+                const genreArr = (Array.isArray(rawGenres) ? rawGenres : [rawGenres]).map((v) => String(v || '').trim()).filter(Boolean);
+                const resolvedGenres = [];
+                for (const gVal of genreArr) {
+                    if (isOid(gVal)) {
+                        const gDoc = await SystemCatalog.findById(gVal).lean().catch(() => null);
+                        if (gDoc?.name) resolvedGenres.push(gDoc.name);
+                    } else {
+                        resolvedGenres.push(gVal);
+                    }
+                }
+                const srcUrl = String(req.body.source_url || req.body.source || '').trim();
+                const payload = {
+                    title,
+                    slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `movie-${Date.now()}`,
+                    description: String(req.body.description || ''),
+                    source: srcUrl,
+                    sourceType: /youtube|youtu\.be/i.test(srcUrl) ? 'youtube' : (/vimeo/i.test(srcUrl) ? 'vimeo' : 'iframe'),
+                    poster: String(req.body.poster || '/images/events/02.jpg'),
+                    stars: String(req.body.stars || ''),
+                    releaseYear: Number(req.body.release_year || new Date().getFullYear()),
+                    duration: Number(req.body.duration || 0),
+                    genres: resolvedGenres,
+                    isPaid: parseBool(req.body.is_paid),
+                    price: Math.max(0, Number(req.body.price || 0)),
+                };
                 if (isOid(id)) await Movie.updateOne({ _id: id }, { $set: payload });
                 else await Movie.create(payload);
-                return res.json({ callback: 'window.location.reload();' });
+                return res.json({ callback: 'window.location.href = "/admincp/movies";' });
             }
 
             case 'games': {
-                const payload = { title: String(req.body.title || 'Game').trim(), description: String(req.body.description || ''), source: String(req.body.source || ''), thumbnail: String(req.body.thumbnail || '') };
+                if (doAction === 'add_genre' || doAction === 'edit_genre') {
+                    const name = String(req.body.genre_name || '').trim();
+                    if (!name) return res.json({ error: true, message: 'Genre name is required.' });
+                    const gPayload = {
+                        catalogType: 'category',
+                        domain: 'games',
+                        code: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+                        name,
+                        description: String(req.body.genre_description || '').trim(),
+                        order: Number(req.body.genre_order || 1),
+                    };
+                    if (doAction === 'edit_genre' && isOid(id)) await SystemCatalog.updateOne({ _id: id }, { $set: gPayload });
+                    else await SystemCatalog.create(gPayload);
+                    return res.json({ callback: 'window.location.href = "/admincp/games/genres";' });
+                }
+                const title = String(req.body.title || 'Game').trim();
+                const rawGenres = req.body.game_genres || req.body['game_genres[]'] || [];
+                const genreArr = (Array.isArray(rawGenres) ? rawGenres : [rawGenres]).map((v) => String(v || '').trim()).filter(Boolean);
+                const resolvedGenres = [];
+                for (const gVal of genreArr) {
+                    if (isOid(gVal)) {
+                        const gDoc = await SystemCatalog.findById(gVal).lean().catch(() => null);
+                        if (gDoc?.name) resolvedGenres.push(gDoc.name);
+                    } else {
+                        resolvedGenres.push(gVal);
+                    }
+                }
+                const payload = {
+                    title,
+                    slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `game-${Date.now()}`,
+                    description: String(req.body.description || ''),
+                    source: String(req.body.source || req.body.source_url || '').trim(),
+                    thumbnail: String(req.body.thumbnail || '/images/post/4by3/01.jpg'),
+                    genres: resolvedGenres,
+                };
                 if (isOid(id)) await Game.updateOne({ _id: id }, { $set: payload });
                 else await Game.create(payload);
-                return res.json({ callback: 'window.location.reload();' });
+                return res.json({ callback: 'window.location.href = "/admincp/games";' });
             }
 
             case 'dating': {
@@ -531,12 +746,57 @@ async function handleAdminAjax(req, res) {
                 return res.json({ success: true, message: 'Dating settings updated.' });
             }
 
-            case 'permissions_groups':
+            case 'permissions_groups': {
+                const cfg = await PlatformConfig.findOneAndUpdate(
+                    { key: 'global' },
+                    { $setOnInsert: { key: 'global' } },
+                    { upsert: true, new: true }
+                );
+                const merged = { ...(cfg.sngineOptions || {}) };
+                if (doAction === 'edit_mods') {
+                    for (const k of MODS_PERMISSION_KEYS) {
+                        merged[k] = parseBool(req.body[k]);
+                    }
+                    cfg.sngineOptions = merged;
+                    cfg.markModified('sngineOptions');
+                    await cfg.save();
+                    return res.json({ success: true, message: 'Moderators permissions updated successfully.' });
+                }
+                const title = String(req.body.title || req.body.permissions_group_title || 'Custom Permissions').trim();
+                const permMap = {};
+                const enabledList = [];
+                for (const k of GROUP_PERMISSION_KEYS) {
+                    const val = parseBool(req.body[k]);
+                    permMap[k] = val;
+                    if (val) enabledList.push(k);
+                }
+                const permGroups = { ...(merged.permissions_groups || {}) };
+                let groupKey = String(id || '');
+                if (doAction === 'add' || (!groupKey && !['users', 'verified'].includes(groupKey))) {
+                    const roleDoc = await Role.create({
+                        name: `${title.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now().toString(36).slice(-4)}`,
+                        description: title,
+                        permissions: enabledList,
+                    });
+                    groupKey = String(roleDoc._id);
+                } else if (isOid(groupKey)) {
+                    await Role.updateOne({ _id: groupKey }, { $set: { description: title, permissions: enabledList } });
+                }
+                permGroups[groupKey] = { title, ...permMap };
+                merged.permissions_groups = permGroups;
+                cfg.sngineOptions = merged;
+                cfg.markModified('sngineOptions');
+                await cfg.save();
+                return res.json(doAction === 'add'
+                    ? { callback: 'window.location.href = "/admincp/permissions_groups";' }
+                    : { success: true, message: 'Permissions group updated successfully.' });
+            }
+
             case 'users_groups': {
-                const title = String(req.body.title || req.body.permissions_group_title || req.body.user_group_title || 'Custom Group').trim();
-                if (isOid(id)) await Role.updateOne({ _id: id }, { $set: { name: title } });
-                else await Role.create({ name: title.toLowerCase().replace(/[^a-z0-9]+/g, '_'), description: title });
-                return res.json({ callback: 'window.location.reload();' });
+                const title = String(req.body.title || req.body.user_group_title || 'Custom Group').trim();
+                if (isOid(id)) await Role.updateOne({ _id: id }, { $set: { description: title } });
+                else await Role.create({ name: `${title.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now().toString(36).slice(-4)}`, description: title });
+                return res.json({ callback: 'window.location.href = "/admincp/users_groups";' });
             }
 
             case 'profile_photos': {
