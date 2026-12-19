@@ -148,7 +148,7 @@ async function main() {
         assert(authedHome.text.includes('</main>'), 'Nova home missing closing </main> (site_shell scope broken)');
         assert(authedHome.text.includes('js_site-bottom-bar'), 'Nova home missing mobile bottom bar');
         assert(authedHome.text.includes('lg:sticky lg:top-22'), 'Nova home missing sticky left sidebar');
-        assert(authedHome.text.includes('xl:sticky xl:bottom-4'), 'Nova home missing sticky right sidebar');
+        assert(authedHome.text.includes('xl:sticky xl:top-22'), 'Nova home missing sticky right sidebar');
         assert(authedHome.text.includes('class="post-actions'), 'Nova home missing post-actions (can_get_details)');
         assert(!authedHome.text.includes('missing nova partial'), 'Nova home has missing partial(s)');
         assert(authedHome.text.includes('<meta name="mobile-web-app-capable" content="yes">'), 'Missing mobile-web-app-capable meta tag');
@@ -820,6 +820,22 @@ async function main() {
         assert(auroraPreview.status === 200 && !auroraPreview.text.includes('nova partial error') && auroraPreview.text.includes('Grovia'), 'Aurora landing template preview failed');
         const auroraSign = await request(baseUrl, '/signin');
         assert(auroraSign.status === 200 && !auroraSign.text.includes('nova partial error'), 'Aurora sign-in template failed');
+
+        // (11) Publisher modal, posting, sharing, calls, profile ring/gift
+        const pubModal = JSON.parse((await request(baseUrl, '/includes/ajax/posts/publisher.php?handle=me', { cookie })).text || '{}');
+        assert(typeof pubModal.publisher === 'string' && pubModal.publisher.includes('js_publisher') && String(pubModal.callback).includes('quill_publisher'), `posts/publisher.php failed: ${JSON.stringify(pubModal).slice(0, 200)}`);
+        const modalPost = JSON.parse((await request(baseUrl, '/includes/ajax/posts/post.php', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { handle: 'me', message: '<p>Modal post works :STK-1:</p>', privacy: 'public' } })).text || '{}');
+        assert(Boolean(modalPost.post_id && modalPost.post), `Publisher post failed: ${JSON.stringify(modalPost).slice(0, 200)}`);
+        const shareModal = JSON.parse((await request(baseUrl, `/includes/ajax/posts/share.php?post_id=${modalPost.post_id}`, { cookie })).text || '{}');
+        assert(typeof shareModal.modal === 'string' && shareModal.modal.includes('/posts/' + modalPost.post_id), 'share modal missing share link');
+        const sharePub = JSON.parse((await request(baseUrl, '/includes/ajax/posts/share.php?do=publish', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { post_id: modalPost.post_id, share_to: 'timeline', message: 'Sharing!' } })).text || '{}');
+        assert(sharePub.success === true && String(sharePub.callback).includes('modal-success'), `share publish failed: ${JSON.stringify(sharePub)}`);
+        const callCreate = JSON.parse((await request(baseUrl, '/includes/ajax/chat/call.php', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { do: 'create_call', type: 'video', id: String(otherUser._id) } })).text || '{}');
+        assert(callCreate.call && callCreate.call.call_id, `create_call failed: ${JSON.stringify(callCreate)}`);
+        const callEnd = JSON.parse((await request(baseUrl, '/includes/ajax/chat/call.php', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { do: 'end_call', id: callCreate.call.call_id } })).text || '{}');
+        assert(callEnd.ended === true, 'end_call failed');
+        const otherProfile = await request(baseUrl, `/${otherUser.username}`, { cookie });
+        assert(otherProfile.status === 200 && !otherProfile.text.includes('sent you a gift</h6>') || !otherProfile.text.includes('modal(\'#gift\')'), 'Profile wrongly auto-opens gift modal');
 
         console.log('[E2E] All 15 user-reported fixes & regressions verified (100% PASS).');
 

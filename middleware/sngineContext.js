@@ -1273,14 +1273,13 @@ function buildSngineContext(req, res, extra = {}) {
             const fn = compileNovaTemplate(norm);
             if (!fn) return `<!-- missing nova partial: ${escapeHtml(norm)} -->`;
             const localKeys = new Set(Object.keys(props || {}));
-            const protectedPageVars = new Set([
-                'static_page', 'conversation', 'conversations', 'post', 'posts',
-                'profile', 'group', 'spage', 'event', 'movie', 'game', 'campaign',
-                'user', 'system', 'results', 'data', 'rows',
+            // Only explicit layout shell flags set by _header.tpl / admin header should propagate to sibling partials.
+            // Never propagate child foreach loop variables (e.g. L.gift in _js_templates.tpl, L.static_page in _header.explore.tpl)
+            // back to baseData, matching Smarty's scoped {include} semantics.
+            const sharedLayoutFlags = new Set([
+                '_site_header', '_site_shell', '_site_search', '_activation_alert', '_admin_shell',
             ]);
             const childRaw = Object.assign(Object.create(parentScope), props || {});
-            // Match Smarty `{include}` semantics: layout/helper vars (e.g. $_site_shell in _header.tpl)
-            // propagate to sibling partials, while child foreach loops never clobber page controller objects.
             const childL = new Proxy(childRaw, {
                 get(target, prop) {
                     if (prop in target) return target[prop];
@@ -1288,12 +1287,7 @@ function buildSngineContext(req, res, extra = {}) {
                 },
                 set(target, prop, value) {
                     target[prop] = value;
-                    if (
-                        !localKeys.has(prop)
-                        && typeof prop === 'string'
-                        && !prop.startsWith('__loop_')
-                        && !(protectedPageVars.has(prop) && baseData[prop] !== undefined && baseData[prop] !== null)
-                    ) {
+                    if (!localKeys.has(prop) && typeof prop === 'string' && sharedLayoutFlags.has(prop)) {
                         baseData[prop] = value;
                     }
                     return true;

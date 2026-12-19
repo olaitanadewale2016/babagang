@@ -2352,6 +2352,7 @@ async function renderProfileView(req, res, next, usernameParam, viewParam = '') 
             page: 'profile',
             view: viewParam,
             profile,
+            gift: null,
             posts: posts.length ? posts : null,
             pinned_post: posts.find((p) => p.is_pinned) || null,
             page_title: `${profile.name} (@${profile.user_name}) — Grovia`,

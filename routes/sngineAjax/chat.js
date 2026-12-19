@@ -381,12 +381,36 @@ async function handleChatAjax(req, res) {
                 ]);
                 const sidebar_friends = contacts.map((u) => toSngineUser(u));
                 const sidebarHtml = res.renderNovaHtml('ajax.chat.master.sidebar.tpl', { sidebar_friends });
+                // Check for incoming ringing calls in the last 45 seconds
+                let incomingCall = null;
+                const ringingSince = new Date(Date.now() - 45000);
+                const ringingDoc = await UserSocialMeta.findOne({
+                    metaType: 'call_log',
+                    targetUserId: viewer._id,
+                    status: 'ringing',
+                    createdAt: { $gte: ringingSince },
+                }).sort({ createdAt: -1 }).lean().catch(() => null);
+                if (ringingDoc) {
+                    const callerDoc = await User.findById(ringingDoc.userId).select('firstName lastName username avatarUrl').lean().catch(() => null);
+                    incomingCall = {
+                        call_id: String(ringingDoc._id),
+                        room: ringingDoc.code || '',
+                        type: ringingDoc.title === 'audio' ? 'audio' : 'video',
+                        is_video_call: ringingDoc.title === 'audio' ? '0' : '1',
+                        is_audio_call: ringingDoc.title === 'audio' ? '1' : '0',
+                        from_user_id: String(ringingDoc.userId),
+                        to_user_id: String(viewer._id),
+                        caller_name: callerDoc ? ([callerDoc.firstName, callerDoc.lastName].filter(Boolean).join(' ') || callerDoc.username) : 'Grovia Member',
+                        caller_picture: callerDoc?.avatarUrl || '/images/avatar/placeholder.jpg',
+                    };
+                }
                 return res.json({
                     master: {
                         chat_enabled: '1',
                         sidebar: sidebarHtml,
                     },
                     conversations: convs.map((c) => formatConversation(c, viewer._id)),
+                    call: incomingCall,
                 });
             }
 
@@ -432,34 +456,141 @@ async function handleChatAjax(req, res) {
 
             case 'call': {
                 const doAct = String(body.do || '');
-                const callType = String(body.type || 'video');
+                const callType = String(body.type || 'video') === 'audio' ? 'audio' : 'video';
                 const targetId = String(body.id || body.user_id || body.conversation_id || '');
-                const roomId = `grovia-call-${Date.now().toString(36)}`;
-                if (doAct === 'create_call' && targetId) {
-                    await UserSocialMeta.create({
+                const callerName = `${viewer.firstName || ''} ${viewer.lastName || ''}`.trim() || viewer.username || 'Grovia Member';
+                const callerAvatar = viewer.avatarUrl || '/images/avatar/placeholder.jpg';
+
+                const serializeCall = (doc) => ({
+                    call_id: String(doc._id),
+                    room: doc.code || `grovia-call-${String(doc._id)}`,
+                    type: doc.title === 'audio' ? 'audio' : 'video',
+                    is_video_call: doc.title === 'audio' ? '0' : '1',
+                    is_audio_call: doc.title === 'audio' ? '1' : '0',
+                    from_user_id: String(doc.userId),
+                    to_user_id: doc.targetUserId ? String(doc.targetUserId) : '',
+                    from_user_token: doc.code || String(doc._id),
+                    to_user_token: doc.code || String(doc._id),
+                    status: doc.status || 'ringing',
+                });
+
+                if (doAct === 'create_call' && isOid(targetId)) {
+                    const roomId = `grovia-call-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+                    const doc = await UserSocialMeta.create({
                         metaType: 'call_log',
                         userId: viewer._id,
-                        targetUserId: isOid(targetId) ? targetId : null,
+                        targetUserId: targetId,
                         title: callType,
                         code: roomId,
                         status: 'ringing',
-                    }).catch(() => {});
-                    if (typeof triggerEvent === 'function' && isOid(targetId)) {
+                        meta: { signals: [], updatedAt: new Date().toISOString() },
+                    });
+                    const payload = serializeCall(doc);
+                    if (typeof triggerEvent === 'function') {
                         await triggerEvent(CHANNELS.user(targetId), 'call:incoming', {
+                            ...payload,
                             roomId,
                             callType,
                             callerId: String(viewer._id),
-                            callerName: `${viewer.firstName || ''} ${viewer.lastName || ''}`.trim() || viewer.username,
-                            callerAvatar: viewer.avatarUrl || '/images/avatar/placeholder.jpg',
+                            callerName,
+                            callerAvatar,
                         }).catch(() => {});
                     }
-                    return res.json({ ok: true, call_id: roomId, room: roomId, type: callType });
+                    return res.json({ ok: true, call: payload, call_id: payload.call_id, room: roomId, type: callType });
                 }
-                if (doAct === 'decline_call' || doAct === 'end_call') {
-                    if (typeof triggerEvent === 'function' && isOid(targetId)) {
-                        await triggerEvent(CHANNELS.user(targetId), 'call:ended', {
+
+                if (doAct === 'check_calling_response' && isOid(targetId)) {
+                    const doc = await UserSocialMeta.findById(targetId).lean();
+                    if (!doc) return res.json({ call: 'declined' });
+                    if (doc.status === 'answered') {
+                        return res.json({ call: serializeCall(doc) });
+                    }
+                    if (['declined', 'canceled', 'ended'].includes(doc.status)) {
+                        return res.json({ call: 'declined' });
+                    }
+                    return res.json({ call: 'no_answer' });
+                }
+
+                if (doAct === 'answer_call' && isOid(targetId)) {
+                    const doc = await UserSocialMeta.findByIdAndUpdate(
+                        targetId,
+                        { $set: { status: 'answered', 'meta.answeredAt': new Date().toISOString() } },
+                        { new: true }
+                    ).lean();
+                    if (!doc) return res.json({ error: true, message: 'Call not found.' });
+                    const payload = serializeCall(doc);
+                    if (typeof triggerEvent === 'function' && doc.userId) {
+                        await triggerEvent(CHANNELS.user(String(doc.userId)), 'call:answered', payload).catch(() => {});
+                    }
+                    return res.json({ ok: true, call: payload });
+                }
+
+                if (doAct === 'update_call' && isOid(targetId)) {
+                    const doc = await UserSocialMeta.findById(targetId).lean();
+                    if (!doc || ['declined', 'canceled', 'ended'].includes(doc.status)) {
+                        return res.json({ ok: true, ended: true });
+                    }
+                    await UserSocialMeta.updateOne({ _id: targetId }, { $set: { 'meta.updatedAt': new Date().toISOString() } }).catch(() => {});
+                    return res.json({ ok: true, status: doc.status });
+                }
+
+                if (doAct === 'signal' && isOid(targetId)) {
+                    const doc = await UserSocialMeta.findById(targetId).lean();
+                    if (!doc) return res.json({ ok: false });
+                    const peerId = String(doc.userId) === String(viewer._id)
+                        ? String(doc.targetUserId || '')
+                        : String(doc.userId || '');
+                    const signalEntry = {
+                        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                        from: String(viewer._id),
+                        kind: String(body.kind || 'ice'),
+                        data: body.data || '',
+                        at: Date.now(),
+                    };
+                    await UserSocialMeta.updateOne(
+                        { _id: targetId },
+                        { $push: { 'meta.signals': { $each: [signalEntry], $slice: -60 } } }
+                    ).catch(() => {});
+                    if (typeof triggerEvent === 'function' && isOid(peerId)) {
+                        await triggerEvent(CHANNELS.user(peerId), 'call:signal', {
+                            call_id: String(doc._id),
+                            ...signalEntry,
+                        }).catch(() => {});
+                    }
+                    return res.json({ ok: true });
+                }
+
+                if (doAct === 'poll_signals' && isOid(targetId)) {
+                    const doc = await UserSocialMeta.findById(targetId).lean();
+                    if (!doc) return res.json({ ok: true, ended: true, signals: [] });
+                    const since = Number(body.since || 0);
+                    const allSignals = Array.isArray(doc.meta?.signals) ? doc.meta.signals : [];
+                    const signals = allSignals.filter((s) => String(s.from) !== String(viewer._id) && Number(s.at || 0) > since);
+                    return res.json({
+                        ok: true,
+                        ended: ['declined', 'canceled', 'ended'].includes(doc.status),
+                        signals,
+                    });
+                }
+
+                if (['cancel_call', 'decline_call', 'end_call'].includes(doAct)) {
+                    const nextStatus = doAct === 'decline_call' ? 'declined' : (doAct === 'cancel_call' ? 'canceled' : 'ended');
+                    let doc = null;
+                    if (isOid(targetId)) {
+                        doc = await UserSocialMeta.findByIdAndUpdate(
+                            targetId,
+                            { $set: { status: nextStatus, 'meta.endedAt': new Date().toISOString() } },
+                            { new: true }
+                        ).lean().catch(() => null);
+                    }
+                    const peerId = doc
+                        ? (String(doc.userId) === String(viewer._id) ? String(doc.targetUserId || '') : String(doc.userId || ''))
+                        : (isOid(targetId) ? targetId : '');
+                    if (typeof triggerEvent === 'function' && isOid(peerId)) {
+                        await triggerEvent(CHANNELS.user(peerId), 'call:ended', {
                             by: String(viewer._id),
-                            roomId: body.call_id || '',
+                            call_id: doc ? String(doc._id) : targetId,
+                            status: nextStatus,
                         }).catch(() => {});
                     }
                     return res.json({ ok: true, ended: true });

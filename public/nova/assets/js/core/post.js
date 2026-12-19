@@ -1749,7 +1749,7 @@ $(function () {
     var publisher = _this.parents('.publisher');
     if (attachment_upload_busy(publisher) || publisher.data('edit-saving') || publisher.find('.x-image-loader:not(.hidden):visible, .js_voice-processing-message:visible, .js_voice-stop:visible').length) return;
     /* get handle */
-    var handle = publisher.data('handle');
+    var handle = publisher.data('handle') || 'me';
     /* get (user|page|group|event) id */
     var id = publisher.data('id');
     /* get text */
@@ -1758,6 +1758,19 @@ $(function () {
     var editor = publisher.find('.js_publisher-hidden-editor');
     /* get quill */
     var quill = publisher.find('.js_quill').first().data('quill');
+    /* ensure Quill content is always synced before empty check and submission */
+    if (quill && quill.root) {
+      var quillPlain = (quill.getText() || '').replace(/\u200B/g, '').trim();
+      var quillHtml = quill.root.innerHTML || '';
+      if (quillPlain.length > 0 || /<img\b/i.test(quillHtml)) {
+        editor.val(quillHtml);
+        if (!textarea.val()) textarea.val(quillPlain);
+      } else {
+        editor.val('');
+      }
+    } else if (!editor.val() && textarea.val()) {
+      editor.val(textarea.val());
+    }
     /* get link */
     var link = publisher.data('scraping');
     /* get photos */
@@ -1902,9 +1915,20 @@ $(function () {
       return;
     }
     $.post(api['posts/post'], payload, function (response) {
+      if (response.error) {
+        button_status(_this, "reset");
+        posts_stream.removeData('loading');
+        if (error.length) {
+          error.html(response.message || __['Something went wrong']).removeClass('hidden').slideDown();
+        } else {
+          modal('#modal-error', { title: __['Error'] || 'Error', message: response.message || __['Something went wrong'] });
+        }
+        return;
+      }
       if (response.callback) {
         /* button reset */
         button_status(_this, "reset");
+        posts_stream.removeData('loading');
         eval(response.callback);
       } else {
         /* check if publisher modal mode -> prepend to the matching posts stream or redirect to post page */

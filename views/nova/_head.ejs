@@ -133,10 +133,22 @@
         width: 3.5rem;
         height: 3.5rem;
       }
-      /* Mobile UI & PWA responsiveness polish */
-      html, body {
+      /* Profile avatar story ring (sits flush around white inner border, turns grey once all stories viewed) */
+      .profile-story-ring {
+        background: linear-gradient(135deg, #0f6fec 0%, #3b82f6 50%, #6366f1 100%) !important;
+      }
+      .profile-story-ring[data-seen="true"] {
+        background: rgba(120, 125, 135, 0.45) !important;
+      }
+      /* Preserve native position:sticky across all desktop/tablet sidebars (never set overflow on body) */
+      html {
         overflow-x: clip;
-        max-width: 100%;
+      }
+      body {
+        overflow-x: visible !important;
+      }
+      .emoji-menu {
+        z-index: 100060 !important;
       }
       select option {
         background-color: var(--color-base-100, #ffffff);

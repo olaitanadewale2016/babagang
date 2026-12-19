@@ -305,6 +305,23 @@ async function share_screen() {
 
 // unshare screen
 async function unshare_screen() {
+  if (is_native_webrtc_live()) {
+    try {
+      if (localTracks.videoTrack && typeof localTracks.videoTrack.stop === 'function') {
+        localTracks.videoTrack.stop();
+      }
+      var camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      localTracks.videoTrack = camStream.getVideoTracks()[0] || null;
+      if (webrtc_local_stream) {
+        webrtc_local_stream.getVideoTracks().forEach(function (t) { webrtc_local_stream.removeTrack(t); });
+        if (localTracks.videoTrack) webrtc_local_stream.addTrack(localTracks.videoTrack);
+      } else {
+        webrtc_local_stream = camStream;
+      }
+      attach_webrtc_preview(webrtc_local_stream);
+    } catch (e) {}
+    return;
+  }
   if (!localTracks.videoTrack) return;
   if (live_provider == "livekit") {
     /* replace screen video track with camera video track */
@@ -329,6 +346,26 @@ async function unshare_screen() {
 
 // switch camera
 async function switch_camera(deviceId) {
+  if (is_native_webrtc_live()) {
+    try {
+      var constraints = deviceId ? { video: { deviceId: { exact: deviceId } }, audio: false } : { video: true, audio: false };
+      var camStream = await navigator.mediaDevices.getUserMedia(constraints);
+      var newTrack = camStream.getVideoTracks()[0] || null;
+      if (!newTrack) return;
+      if (localTracks.videoTrack && typeof localTracks.videoTrack.stop === 'function') {
+        localTracks.videoTrack.stop();
+      }
+      localTracks.videoTrack = newTrack;
+      if (webrtc_local_stream) {
+        webrtc_local_stream.getVideoTracks().forEach(function (t) { webrtc_local_stream.removeTrack(t); });
+        webrtc_local_stream.addTrack(newTrack);
+      } else {
+        webrtc_local_stream = camStream;
+      }
+      attach_webrtc_preview(webrtc_local_stream);
+    } catch (e) {}
+    return;
+  }
   if (!localTracks.videoTrack) return;
   if (live_provider == "livekit") {
     await localTracks.videoTrack.restartTrack({ deviceId: deviceId });
@@ -351,10 +388,14 @@ async function switch_camera(deviceId) {
 
 // get cameras
 async function getCameras() {
+  if (is_native_webrtc_live()) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return devices.filter(device => device.kind === 'videoinput');
+  }
   if (live_provider == "livekit") {
     return await LivekitClient.Room.getLocalDevices('videoinput');
   }
-  // const devices = await navigator.mediaDevices.enumerateDevices();
   const devices = await AgoraRTC.getDevices();
   return devices.filter(device => device.kind === 'videoinput');
 }
@@ -362,10 +403,14 @@ async function getCameras() {
 
 // stop camera preview
 function stop_camera_preview() {
+  if (webrtc_local_stream) {
+    webrtc_local_stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+    webrtc_local_stream = null;
+  }
   for (trackName in localTracks) {
     var track = localTracks[trackName];
     if (track) {
-      track.stop();
+      if (typeof track.stop === "function") track.stop();
       if (typeof track.close === "function") track.close();
       localTracks[trackName] = undefined;
     }
@@ -376,6 +421,9 @@ function stop_camera_preview() {
 
 // leave the live channel (keep the camera preview)
 async function leave_channel() {
+  if (is_native_webrtc_live()) {
+    return;
+  }
   if (live_provider == "livekit") {
     if (live_room) {
       await live_room.disconnect(false);
@@ -383,7 +431,9 @@ async function leave_channel() {
     }
     return;
   }
-  await agora_client.leave();
+  if (typeof agora_client !== 'undefined' && agora_client) {
+    await agora_client.leave();
+  }
 }
 
 
@@ -839,13 +889,18 @@ $(function () {
 
 
   // share screen
-  $('body').on('click', '#screen-btn', function () {
-    var sharing = $(this).attr('aria-pressed') !== 'true';
-    $(this).attr('aria-pressed', sharing);
-    if (sharing) {
-      share_screen();
-    } else {
-      unshare_screen();
+  $('body').on('click', '#screen-btn', async function () {
+    var $btn = $(this);
+    var sharing = $btn.attr('aria-pressed') !== 'true';
+    $btn.attr('aria-pressed', sharing ? 'true' : 'false');
+    try {
+      if (sharing) {
+        await share_screen();
+      } else {
+        await unshare_screen();
+      }
+    } catch (err) {
+      $btn.attr('aria-pressed', 'false');
     }
   });
 

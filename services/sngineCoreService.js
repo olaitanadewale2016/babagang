@@ -192,7 +192,7 @@ function toSngineUser(u, opts = {}) {
         mutual_friends: [],
         has_story: hasStory,
         has_unviewed_story: hasUnviewedStory,
-        stories: hasStory ? (hasUnviewedStory ? 'unseen' : 'seen') : '',
+        stories: hasStory ? { active: true, seen: !hasUnviewedStory, highlights: null } : null,
     };
 }
 
@@ -201,6 +201,7 @@ function buildAuthorBase(author, docId, createdAt, extra = {}) {
     const authName = auth ? ([auth.firstName, auth.lastName].filter(Boolean).join(' ') || auth.username) : 'Grovia Member';
     return {
         post_id: String(docId),
+        share_link: `/posts/${String(docId)}`,
         can_get_details: true,
         needs_payment: false,
         needs_subscription: false,
@@ -511,6 +512,7 @@ function toSnginePost(p, ctx = {}) {
 
     const out = {
         post_id: pid,
+        share_link: `/posts/${pid}`,
         post_type: postType,
         can_get_details: true,
         needs_pro_package: false,

@@ -19,6 +19,17 @@ function invalidateStickersCache() {
     cachedStickersAt = 0;
 }
 
+function normalizeStickerImage(raw, idx = 0) {
+    const fallback = `/nova/images/stickers/${(idx % 20) + 1}.png`;
+    const s = String(raw || '').trim();
+    if (!s) return fallback;
+    if (/^https?:\/\//i.test(s) || s.startsWith('/nova/')) return s;
+    const m = s.match(/(?:^|\/)stickers\/(\d+)\.(png|jpg|jpeg|webp|gif)$/i);
+    if (m) return `/nova/images/stickers/${m[1]}.${m[2].toLowerCase()}`;
+    if (s.startsWith('/')) return s;
+    return fallback;
+}
+
 async function getStickers() {
     if (cachedStickers && (Date.now() - cachedStickersAt) < 60000) {
         return cachedStickers;
@@ -29,9 +40,7 @@ async function getStickers() {
             cachedStickers = docs.map((s, idx) => ({
                 sticker_id: String(s._id),
                 order: Number(s.order || idx + 1),
-                image: s.image && String(s.image).trim()
-                    ? String(s.image).trim()
-                    : `/nova/images/stickers/${(idx % 20) + 1}.png`,
+                image: normalizeStickerImage(s.image, idx),
             }));
             cachedStickersAt = Date.now();
             return cachedStickers;

@@ -28,6 +28,7 @@ const {
     formatCountry,
 } = require('../../services/sngineCoreService');
 const { translateBiDirectional } = require('../../services/translationService');
+const { decodeStickersInHtml } = require('../../services/stickerService');
 
 function extractHashtags(text) {
     const matches = String(text || '').match(/#([a-zA-Z0-9_]{2,40})/g) || [];
@@ -170,6 +171,54 @@ async function getCurrenciesList() {
         { currency_id: 'ZAR', name: 'South African Rand', code: 'ZAR', symbol: 'R' },
     ];
 }
+
+const PUBLISHER_FEELINGS = [
+    { icon: 'happy', action: 'Feeling', text: 'Feeling', placeholder: 'How are you feeling?' },
+    { icon: 'listening', action: 'Listening To', text: 'Listening To', placeholder: 'What are you listening to?' },
+    { icon: 'watching', action: 'Watching', text: 'Watching', placeholder: 'What are you watching?' },
+    { icon: 'playing', action: 'Playing', text: 'Playing', placeholder: 'What are you playing?' },
+    { icon: 'eating', action: 'Eating', text: 'Eating', placeholder: 'What are you eating?' },
+    { icon: 'drinking', action: 'Drinking', text: 'Drinking', placeholder: 'What are you drinking?' },
+    { icon: 'traveling', action: 'Traveling To', text: 'Traveling To', placeholder: 'Where are you traveling?' },
+    { icon: 'reading', action: 'Reading', text: 'Reading', placeholder: 'What are you reading?' },
+    { icon: 'attending', action: 'Attending', text: 'Attending', placeholder: 'What are you attending?' },
+    { icon: 'celebrating', action: 'Celebrating', text: 'Celebrating', placeholder: 'What are you celebrating?' },
+    { icon: 'looking', action: 'Looking For', text: 'Looking For', placeholder: 'What are you looking for?' },
+];
+
+const PUBLISHER_FEELING_TYPES = [
+    { icon: 'happy', action: 'Happy', text: 'Happy' },
+    { icon: 'loved', action: 'Loved', text: 'Loved' },
+    { icon: 'satisfied', action: 'Satisfied', text: 'Satisfied' },
+    { icon: 'strong', action: 'Strong', text: 'Strong' },
+    { icon: 'sad', action: 'Sad', text: 'Sad' },
+    { icon: 'crazy', action: 'Crazy', text: 'Crazy' },
+    { icon: 'tired', action: 'Tired', text: 'Tired' },
+    { icon: 'sleepy', action: 'Sleepy', text: 'Sleepy' },
+    { icon: 'confused', action: 'Confused', text: 'Confused' },
+    { icon: 'worried', action: 'Worried', text: 'Worried' },
+    { icon: 'angry', action: 'Angry', text: 'Angry' },
+    { icon: 'annoyed', action: 'Annoyed', text: 'Annoyed' },
+    { icon: 'shocked', action: 'Shocked', text: 'Shocked' },
+    { icon: 'down', action: 'Down', text: 'Down' },
+    { icon: 'confounded', action: 'Confounded', text: 'Confounded' },
+    { icon: 'amused', action: 'Amused', text: 'Amused' },
+    { icon: 'relaxed', action: 'Relaxed', text: 'Relaxed' },
+    { icon: 'determined', action: 'Determined', text: 'Determined' },
+    { icon: 'blessed', action: 'Blessed', text: 'Blessed' },
+    { icon: 'excited', action: 'Excited', text: 'Excited' },
+    { icon: 'grateful', action: 'Grateful', text: 'Grateful' },
+    { icon: 'proud', action: 'Proud', text: 'Proud' },
+];
+
+const DEFAULT_COLORED_PATTERNS = [
+    { pattern_id: '1', type: 'color', background_color_1: '#1d4ed8', background_color_2: '#7c3aed', text_color: '#ffffff' },
+    { pattern_id: '2', type: 'color', background_color_1: '#ec4899', background_color_2: '#f97316', text_color: '#ffffff' },
+    { pattern_id: '3', type: 'color', background_color_1: '#059669', background_color_2: '#0d9488', text_color: '#ffffff' },
+    { pattern_id: '4', type: 'color', background_color_1: '#0f172a', background_color_2: '#334155', text_color: '#ffffff' },
+    { pattern_id: '5', type: 'color', background_color_1: '#dc2626', background_color_2: '#9333ea', text_color: '#ffffff' },
+    { pattern_id: '6', type: 'color', background_color_1: '#f59e0b', background_color_2: '#ef4444', text_color: '#ffffff' },
+];
 
 function getShareTarget(body) {
     if (body.page || body.handle === 'page') return { share_to: 'page', share_to_id: String(body.page || body.id || '') };
@@ -497,11 +546,13 @@ async function handlePostsAjax(req, res) {
                 const ownerFilter = isStaff ? { _id: pid } : { _id: pid, authorId: viewer._id };
                 if (body.do === 'edit_post' && isOid(pid)) {
                     await Post.updateOne(ownerFilter, { $set: { content: text, hashtags: extractHashtags(text) } });
-                    return res.json({ post: text });
+                    const decoded = decodeStickersInHtml(text, { stickers: req.sngineStickers || null, linkifyHashtags: true });
+                    return res.json({ post: decoded, text_plain: text });
                 }
                 if (body.do === 'edit_comment' && isOid(pid)) {
                     await Comment.updateOne(ownerFilter, { $set: { content: text } });
-                    return res.json({ comment: text });
+                    const decoded = decodeStickersInHtml(text, { stickers: req.sngineStickers || null });
+                    return res.json({ comment: decoded, text_plain: text });
                 }
                 if (body.do === 'edit_privacy' && isOid(pid)) {
                     await Post.updateOne(ownerFilter, { $set: { audience: body.privacy || 'public' } });
@@ -511,31 +562,57 @@ async function handlePostsAjax(req, res) {
             }
 
             case 'share': {
-                if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
+                if (!viewer) return res.status(401).json({ error: true, message: 'Please sign in to share posts.' });
                 const pid = String(body.post_id || body.id || '');
+                const baseOrigin = `${req.protocol}://${req.get('host')}`;
                 if (body.do === 'publish' && isOid(pid)) {
-                    const caption = String(body.message || '').trim();
+                    const caption = normalizePublisherText(body.message || '');
+                    const shareTo = String(body.share_to || 'timeline');
+                    let pageId = null;
+                    let groupId = null;
+                    let eventId = null;
+                    if (shareTo === 'page' && isOid(body.page)) pageId = body.page;
+                    else if (shareTo === 'group' && isOid(body.group)) groupId = body.group;
+                    else if (shareTo === 'event' && isOid(body.event)) eventId = body.event;
+
                     const created = await Post.create({
                         authorId: viewer._id,
+                        pageId,
+                        groupId,
+                        eventId,
                         type: 'shared',
                         content: caption,
                         repostOfId: pid,
                         audience: 'public',
                     });
                     await Post.updateOne({ _id: pid }, { $inc: { sharesCount: 1 } });
-                    return res.json({ success: true, message: 'Shared to your timeline!', post_id: String(created._id) });
+                    await User.updateOne({ _id: viewer._id }, { $inc: { postsCount: 1 } });
+                    return res.json({
+                        success: true,
+                        post_id: String(created._id),
+                        callback: `modal('#modal-success', { title: __['Success'] || 'Success', message: __['Your post has been shared!'] || 'Your post has been shared!' });`,
+                    });
                 }
                 const [post, myPages, myGroups, myEvents] = await Promise.all([
-                    isOid(pid) ? Post.findById(pid).populate('authorId', 'firstName lastName username avatarUrl').lean() : null,
+                    isOid(pid) ? Post.findById(pid).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean() : null,
                     Page.find({ ownerId: viewer._id }).limit(20).lean(),
-                    Group.find({ creatorId: viewer._id }).limit(20).lean(),
-                    Event.find({ creatorId: viewer._id }).limit(20).lean(),
+                    Group.find({ $or: [{ creatorId: viewer._id }, { members: viewer._id }] }).limit(20).lean(),
+                    Event.find({ $or: [{ creatorId: viewer._id }, { attendees: viewer._id }] }).limit(20).lean(),
                 ]);
+                const sngPost = post
+                    ? {
+                        ...toSnginePost(post, { viewerId: String(viewer._id), viewerLang: req.viewerLang || 'en', stickers: req.sngineStickers || null }),
+                        share_link: `${baseOrigin}/posts/${String(post._id)}`,
+                    }
+                    : { post_id: pid, share_link: `${baseOrigin}/posts/${pid}` };
+                const pagesList = myPages.map((p) => ({ page_id: String(p._id), page_title: p.displayName || p.pageName || p.name }));
+                const groupsList = myGroups.map((g) => ({ group_id: String(g._id), group_title: g.name }));
+                const eventsList = myEvents.map((e) => ({ event_id: String(e._id), event_title: e.title }));
                 const modalHtml = res.renderNovaHtml('ajax.share.publisher.tpl', {
-                    post: post ? toSnginePost(post, { viewerId: String(viewer._id) }) : { post_id: pid },
-                    pages: myPages.map((p) => ({ page_id: String(p._id), page_title: p.displayName || p.pageName || p.name })),
-                    groups: myGroups.map((g) => ({ group_id: String(g._id), group_title: g.name })),
-                    events: myEvents.map((e) => ({ event_id: String(e._id), event_title: e.title })),
+                    post: sngPost,
+                    pages: pagesList.length ? pagesList : null,
+                    groups: groupsList.length ? groupsList : null,
+                    events: eventsList.length ? eventsList : null,
                 });
                 return res.json({ modal: modalHtml });
             }
@@ -611,8 +688,99 @@ async function handlePostsAjax(req, res) {
             }
 
             case 'publisher': {
-                const html = res.renderNovaHtml('ajax.publisher.tpl', { _handle: body.handle || 'me', _id: body.id || '' });
-                return res.json({ modal: html });
+                if (!viewer) {
+                    return res.json({ callback: "modal('#modal-login');" });
+                }
+                const viewerFullName = [viewer.firstName, viewer.lastName].filter(Boolean).join(' ') || viewer.username || 'Member';
+                const viewerAvatar = viewer.avatarUrl || '/images/avatar/placeholder.jpg';
+                const handle = ['me', 'user', 'page', 'group', 'event'].includes(String(body.handle || 'me'))
+                    ? String(body.handle || 'me')
+                    : 'me';
+                const targetId = isOid(body.id) ? String(body.id) : '';
+                const mode = String(body.mode || '');
+
+                let node = {
+                    handle,
+                    id: targetId,
+                    name: viewerFullName,
+                    avatar: viewerAvatar,
+                    target: '',
+                    privacy: handle === 'me',
+                    post_as_page: false,
+                    page_id: '',
+                    can_monetize_content: true,
+                    monetization_enabled: false,
+                    monetization_plans: [],
+                };
+
+                if (handle === 'user' && targetId) {
+                    const targetUser = await User.findById(targetId).select('firstName lastName username').lean();
+                    if (targetUser) {
+                        node.target = [targetUser.firstName, targetUser.lastName].filter(Boolean).join(' ') || targetUser.username;
+                    }
+                } else if (handle === 'page' && targetId) {
+                    const targetPage = await Page.findById(targetId).select('displayName pageName name avatarUrl').lean();
+                    if (targetPage) {
+                        node.name = targetPage.displayName || targetPage.pageName || targetPage.name || viewerFullName;
+                        node.avatar = targetPage.avatarUrl || viewerAvatar;
+                        node.post_as_page = true;
+                        node.page_id = targetId;
+                    }
+                } else if (handle === 'group' && targetId) {
+                    const targetGroup = await Group.findById(targetId).select('name').lean();
+                    if (targetGroup) node.target = targetGroup.name || '';
+                } else if (handle === 'event' && targetId) {
+                    const targetEvent = await Event.findById(targetId).select('title').lean();
+                    if (targetEvent) node.target = targetEvent.title || '';
+                }
+
+                const [videoCats, patternDocs] = await Promise.all([
+                    getDomainCategories('videos').catch(() => []),
+                    SystemCatalog.find({ catalogType: 'colored_pattern' }).sort({ order: 1 }).lean().catch(() => []),
+                ]);
+                const coloredPatterns = patternDocs.length
+                    ? patternDocs.map((p) => ({
+                        pattern_id: String(p._id),
+                        type: p.meta?.type || 'color',
+                        background_image: p.meta?.background_image || '',
+                        background_color_1: p.meta?.background_color_1 || '#1d4ed8',
+                        background_color_2: p.meta?.background_color_2 || '#7c3aed',
+                        text_color: p.meta?.text_color || '#ffffff',
+                    }))
+                    : DEFAULT_COLORED_PATTERNS;
+
+                const isEdit = body.do === 'edit' && isOid(body.id);
+                let editPost = null;
+                if (isEdit) {
+                    editPost = await fetchPopulatedSnginePost(req, String(body.id), viewer);
+                }
+
+                const html = res.renderNovaHtml('ajax.posts.publisher.tpl', {
+                    publisher_edit: Boolean(isEdit),
+                    publisher_node: node,
+                    publisher_mode: mode,
+                    url: body.url || '',
+                    feelings: PUBLISHER_FEELINGS,
+                    feelings_types: PUBLISHER_FEELING_TYPES,
+                    colored_patterns: coloredPatterns,
+                    videos_categories: videoCats,
+                });
+
+                let callback = "modal_content(response.publisher, true); quill_publisher(); if ($('#publisher-wapper').length > 0) { $('#publisher-wapper').data('publisher-detached', $('#publisher-wapper').contents().detach()); } $('.publisher textarea').trigger('click');";
+                if (isEdit && editPost) {
+                    callback = "modal_content(response.publisher, true); quill_publisher(); if ($('#publisher-wapper').length > 0) { $('#publisher-wapper').data('publisher-detached', $('#publisher-wapper').contents().detach()); } if (typeof publisher_edit_hydrate === 'function') { publisher_edit_hydrate(response.post); }";
+                    return res.json({ publisher: html, post: editPost, callback });
+                }
+                if (mode === 'feelings') {
+                    callback += " $('.publisher .js_publisher-feelings').trigger('click');";
+                } else if (mode === 'location') {
+                    callback += " $('.publisher .js_publisher-tab[data-tab=\"location\"]').trigger('click');";
+                } else if (mode === 'poll') {
+                    callback += " $('.publisher .js_publisher-tab[data-tab=\"poll\"]').trigger('click');";
+                } else if (mode === 'colored') {
+                    callback += " $('.publisher .js_publisher-tab[data-tab=\"colored\"]').trigger('click');";
+                }
+                return res.json({ publisher: html, modal: html, callback });
             }
 
             case 'product': {

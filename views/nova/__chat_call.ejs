@@ -114,6 +114,9 @@
           <span class="icon-[tabler--video] size-6 group-aria-pressed/btn:hidden" aria-hidden="true"></span>
           <span class="icon-[tabler--video-off] hidden size-6 group-aria-pressed/btn:block" aria-hidden="true"></span>
         </button>
+        <button type="button" class="js_call-switch-camera heroui button button--tertiary button--lg button--icon-only size-12 rounded-full border-0 bg-white/15 text-white shadow-none hover:bg-white/25" title="<%- (__("Switch Camera")) ?? '' %>" aria-label="<%- (__("Switch Camera")) ?? '' %>">
+          <span class="icon-[tabler--camera-rotate] size-6" aria-hidden="true"></span>
+        </button>
         {{/is_video}}
         <button type="button" class="js_call-fullscreen group/btn heroui button button--tertiary button--lg button--icon-only size-12 rounded-full border-0 bg-white/15 text-white shadow-none hover:bg-white/25" aria-pressed="false" title="<%- (__("Full Screen")) ?? '' %>" aria-label="<%- (__("Full Screen")) ?? '' %>">
           <span class="icon-[tabler--maximize] size-6 group-aria-pressed/btn:hidden" aria-hidden="true"></span>

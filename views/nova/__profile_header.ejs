@@ -74,16 +74,15 @@
 
   <div class="grid min-w-0 gap-6 px-4 sm:px-6 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-x-8 xl:grid-cols-[13rem_minmax(0,1fr)]">
     <!-- profile-avatar -->
-    <div class="profile-avatar-wrapper group/avatar relative z-10 -mt-12 size-32 shrink-0 rounded-3xl corner-squircle supports-[corner-shape:squircle]:rounded-[3rem] bg-base-200 ring-8 ring-base-100 sm:-mt-16 sm:size-40 xl:-mt-20 xl:size-52 [&>img]:size-full [&>img]:rounded-[inherit] [&>img]:corner-squircle [&>img]:object-cover">
+    <div class="profile-avatar-wrapper group/avatar relative z-10 -mt-12 size-32 shrink-0 rounded-3xl corner-squircle supports-[corner-shape:squircle]:rounded-[3rem] bg-base-100 <% if (L.profile?.["stories"]?.["active"]) { %>p-[3.5px] ring-4 ring-base-100 js_story-ring profile-story-ring<% } else { %>ring-8 ring-base-100 bg-base-200<% } %> sm:-mt-16 sm:size-40 xl:-mt-20 xl:size-52 [&>img]:size-full [&>img]:rounded-[inherit] [&>img]:corner-squircle [&>img]:object-cover" <% if (L.profile?.["stories"]?.["active"]) { %>data-user-id="<%- (L.profile?.["user_id"]) ?? '' %>" data-seen="<%- L.profile?.["stories"]?.["seen"] ? 'true' : 'false' %>"<% } %>>
       <% if (L.profile?.["stories"]?.["active"]) { %>
-        <span class="absolute -inset-1.5 -z-10 rounded-[inherit] corner-squircle bg-linear-to-tr <% if (L.profile?.["stories"]?.["seen"]) { %>from-base-content/25 to-base-content/25<% } else { %>from-amber-400 via-rose-500 to-fuchsia-600<% } %>" aria-hidden="true"></span>
-        <div class="dropdown absolute inset-0 rounded-[inherit] corner-squircle [--placement:bottom-start] [--strategy:fixed]">
-          <button type="button" class="dropdown-toggle block size-full cursor-pointer rounded-[inherit] corner-squircle focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary" aria-haspopup="menu" aria-expanded="false" aria-label="<%- (L.profile?.["name"]) ?? '' %>" id="profile-story-menu">
+        <div class="dropdown relative size-full rounded-[calc(1.5rem-3px)] corner-squircle supports-[corner-shape:squircle]:rounded-[calc(3rem-3px)] bg-base-100 p-[3px] [--placement:bottom-start] [--strategy:fixed]">
+          <button type="button" class="dropdown-toggle block size-full cursor-pointer overflow-hidden rounded-[calc(1.5rem-6px)] corner-squircle supports-[corner-shape:squircle]:rounded-[calc(3rem-6px)] bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" aria-haspopup="menu" aria-expanded="false" aria-label="<%- (L.profile?.["name"]) ?? '' %>" id="profile-story-menu">
             <img class="size-full rounded-[inherit] corner-squircle object-cover" src="<%- (L.profile?.["user_picture"]) ?? '' %>" alt="<%- (L.profile?.["name"]) ?? '' %>">
           </button>
           <div class="dropdown-menu dropdown-open:opacity-100 z-50 hidden w-60 max-w-[calc(100vw-2rem)] rounded-2xl border border-base-300 bg-base-100 p-2 shadow-lg" role="menu" aria-orientation="vertical" aria-labelledby="profile-story-menu">
             <button type="button" class="js_story-open dropdown-close dropdown-item flex h-11 w-full items-center gap-3 rounded-xl px-3 text-start text-sm font-medium" role="menuitem" data-user-id="<%- (L.profile?.["user_id"]) ?? '' %>">
-              <span class="icon-[tabler--history-toggle] size-5 shrink-0 text-base-content/60" aria-hidden="true"></span>
+              <span class="icon-[tabler--history-toggle] size-5 shrink-0 text-primary" aria-hidden="true"></span>
               <span><%- (__("View story")) ?? '' %></span>
             </button>
             <% if (L.profile?.["user_picture_id"] && L.user?._logged_in && L.profile?.["user_picture_lightbox"]) { %>
@@ -91,7 +90,7 @@
                 <span class="icon-[tabler--user-square] size-5 shrink-0 text-base-content/60" aria-hidden="true"></span>
                 <span><%- (__("See profile picture")) ?? '' %></span>
               </button>
-            <% } else if (!L.profile?.["user_picture_id"] && !L.profile?.["user_picture_default"]) { %>
+            <% } else if (!L.profile?.["user_picture_default"]) { %>
               <button type="button" class="js_lightbox-nodata dropdown-close dropdown-item flex h-11 w-full items-center gap-3 rounded-xl px-3 text-start text-sm font-medium" role="menuitem" data-image="<%- (L.profile?.["user_picture"]) ?? '' %>">
                 <span class="icon-[tabler--user-square] size-5 shrink-0 text-base-content/60" aria-hidden="true"></span>
                 <span><%- (__("See profile picture")) ?? '' %></span>

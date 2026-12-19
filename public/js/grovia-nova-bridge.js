@@ -87,6 +87,12 @@
             userChannel.bind('call:incoming', function (data) {
                 document.dispatchEvent(new CustomEvent('grovia:call:incoming', { detail: data }));
             });
+            userChannel.bind('call:answered', function (data) {
+                document.dispatchEvent(new CustomEvent('grovia:call:answered', { detail: data }));
+            });
+            userChannel.bind('call:signal', function (data) {
+                document.dispatchEvent(new CustomEvent('grovia:call:signal', { detail: data }));
+            });
             userChannel.bind('call:ended', function (data) {
                 document.dispatchEvent(new CustomEvent('grovia:call:ended', { detail: data }));
             });
@@ -131,6 +137,56 @@
         }, { passive: true });
     }
 
+    // 8b. Emoji & sticker picker reliability inside modals, chat & comments
+    function bindEmojiStickerEnhancements() {
+        // Keep emoji-menu above FlyonUI modals & prevent tab switches from collapsing dropdown
+        document.addEventListener('click', function (ev) {
+            var menu = ev.target && ev.target.closest ? ev.target.closest('.emoji-menu') : null;
+            if (!menu) return;
+            var tabRadio = ev.target.closest('label') && ev.target.closest('label').querySelector('input[type="radio"][name^="emoji-tab-"]');
+            if (tabRadio) {
+                ev.stopPropagation();
+                setTimeout(function () {
+                    var root = menu.querySelector('.group\\/emoji');
+                    if (!root) return;
+                    var checked = root.querySelector('input[name^="emoji-tab-"]:checked');
+                    var mode = checked ? checked.value : 'emojis';
+                    var panels = root.children;
+                    // Toggle panels explicitly as fallback alongside CSS :has()
+                    for (var i = 0; i < panels.length; i++) {
+                        var p = panels[i];
+                        if (p.querySelector('[data-emoji-grid]')) {
+                            p.style.display = (mode === 'emojis') ? 'block' : 'none';
+                        } else if (p.querySelector('[data-sticker]')) {
+                            p.style.display = (mode === 'stickers') ? 'block' : 'none';
+                        } else if (p.querySelector('[data-gif-grid]')) {
+                            p.style.display = (mode === 'gifs') ? 'block' : 'none';
+                        }
+                    }
+                }, 0);
+            }
+            // After inserting emoji/sticker into Quill, sync hidden editor immediately
+            var pickBtn = ev.target.closest('[data-emoji-value], [data-sticker]');
+            if (pickBtn) {
+                setTimeout(function () {
+                    var form = menu.closest('.x-form');
+                    if (!form) return;
+                    var qEl = form.querySelector('.js_quill');
+                    var q = qEl && window.jQuery && window.jQuery(qEl).data('quill');
+                    if (q && q.root) {
+                        var hidden = form.querySelector('.js_publisher-hidden-editor');
+                        if (hidden) hidden.value = q.root.innerHTML;
+                        var ta = form.querySelector('textarea.js_publisher-scraper');
+                        if (ta) {
+                            ta.value = q.getText();
+                            ta.dispatchEvent(new Event('input', { bubbles: true }));
+                        }
+                    }
+                }, 20);
+            }
+        }, true);
+    }
+
     document.addEventListener('DOMContentLoaded', function () {
         syncStatusBarTheme();
         enforceVideoDataSaver();
@@ -139,6 +195,7 @@
         registerServiceWorker();
         syncGeoSilently();
         bindStorySwipeClose();
+        bindEmojiStickerEnhancements();
         ensureCarouselsVisible();
 
         new MutationObserver(syncStatusBarTheme).observe(document.documentElement, {

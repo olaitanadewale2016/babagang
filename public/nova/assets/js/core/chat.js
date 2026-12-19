@@ -331,7 +331,7 @@ function init_chat_socket() {
     /* update chat calling process */
     chat_calling_process = false;
     /* stop calling sound */
-    $("#chat-calling-sound")[0].stop();
+    call_sound_stop("#chat-calling-sound");
     /* end the active call */
     call_ended(__['Call ended']);
   });
@@ -1250,7 +1250,7 @@ function handle_create_call_response(call) {
       /* update chat calling process */
       chat_calling_process = true;
       /* play calling sound */
-      $("#chat-calling-sound")[0].play();
+      call_sound_play("#chat-calling-sound");
       /* check calling response (after 2 seconds) */
       if (!socket_connected) {
         calling_response = setTimeout(function () {
@@ -1261,7 +1261,7 @@ function handle_create_call_response(call) {
       chat_ending_call_timeout = setTimeout(function () {
         chat_calling_process = false;
         call_ui_failed(__['No Answer']);
-        $("#chat-calling-sound")[0].stop();
+        call_sound_stop("#chat-calling-sound");
         /* end call */
         if (socket_connected) {
           socket_client.emit('event_client_cancel_call', { id: call.call_id });
@@ -1335,11 +1335,33 @@ function handle_declined_call() {
 }
 
 
+// safe call sound helpers
+function call_sound_play(selector) {
+  try {
+    var el = $(selector)[0];
+    if (el && typeof el.play === 'function') {
+      var p = el.play();
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    }
+  } catch (e) {}
+}
+function call_sound_stop(selector) {
+  try {
+    var el = $(selector)[0];
+    if (!el) return;
+    if (typeof el.stop === 'function') el.stop();
+    else if (typeof el.pause === 'function') {
+      el.pause();
+      el.currentTime = 0;
+    }
+  } catch (e) {}
+}
+
 // handle answered call
 function handle_answered_call(call, is_caller = true) {
-  var type = (call.is_video_call == '1') ? "video" : "audio";
+  var type = (call.is_video_call == '1' || call.type === 'video') ? "video" : "audio";
   chat_incall_process = true;
-  chat_call = { call_id: call['call_id'], is_video: (type == "video"), ended: false, mic: null, camera: null, leave: null };
+  chat_call = { call_id: call['call_id'], is_video: (type == "video"), ended: false, mic: null, camera: null, leave: null, handleSignal: null };
   chat_incall_heartbeat(call['call_id']);
   if (is_caller) {
     var token = call['from_user_token'];
@@ -1368,21 +1390,24 @@ function handle_answered_call(call, is_caller = true) {
   }, 1000);
   /* stop calling sound */
   if (is_caller) {
-    $("#chat-calling-sound")[0].stop();
+    call_sound_stop("#chat-calling-sound");
   } else {
-    $("#chat-ringing-sound")[0].stop();
+    call_sound_stop("#chat-ringing-sound");
   }
   /* remove the ending call callback timeout */
   clearTimeout(chat_ending_call_timeout);
-  if (audio_video_provider == "twilio") {
+  if (audio_video_provider == "twilio" && typeof Twilio !== "undefined") {
     /* init Twilio */
     init_Twilio(type, token, call['room']);
-  } else if (audio_video_provider == "livekit") {
+  } else if (audio_video_provider == "livekit" && typeof LivekitClient !== "undefined" && typeof livekit_ws_url !== "undefined" && livekit_ws_url) {
     /* init LiveKit */
     init_LiveKit(type, token, call['room']);
-  } else if (audio_video_provider == "agora") {
+  } else if (audio_video_provider == "agora" && typeof agora_call_app_id !== "undefined" && agora_call_app_id) {
     /* init Agora */
     init_Agora(type, token, call['room']);
+  } else {
+    /* native browser WebRTC fallback (always works with mic/camera/end controls) */
+    init_WebRTC(type, call, is_caller);
   }
 }
 
@@ -1474,8 +1499,224 @@ function call_ended(message, delay = 2000) {
   $('.js_call-ended').prop('hidden', false);
   if (delay !== false) {
     setTimeout(function () {
-      window.location.reload();
+      if (typeof modal_close === 'function') modal_close();
+      else window.location.reload();
     }, delay);
+  }
+}
+
+// init native WebRTC call (audio & video)
+async function init_WebRTC(type, call, is_caller) {
+  var is_video = (type === "video");
+  var call_id = call && call.call_id ? call.call_id : '';
+  var local_stream = null;
+  var facing_mode = 'user';
+  var pc = null;
+  var poll_timer = null;
+  var last_signal_at = 0;
+  var seen_signals = {};
+  var pending_ice = [];
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    call_disconnected(__['Sorry, WebRTC is not available in your browser'] || 'WebRTC is not available in your browser');
+    return;
+  }
+
+  try {
+    local_stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: is_video ? { facingMode: facing_mode, width: { ideal: 1280 }, height: { ideal: 720 } } : false
+    });
+  } catch (err) {
+    if (is_video) {
+      try {
+        local_stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      } catch (audioErr) {
+        call_disconnected(__['Camera/Microphone permission denied'] || 'Please allow microphone/camera access to make calls.');
+        return;
+      }
+    } else {
+      call_disconnected(__['Microphone permission denied'] || 'Please allow microphone access to make calls.');
+      return;
+    }
+  }
+
+  if (!chat_call || chat_call.ended) {
+    local_stream.getTracks().forEach(function (t) { t.stop(); });
+    return;
+  }
+
+  function attach_local_preview(stream) {
+    var hasVideo = stream && stream.getVideoTracks && stream.getVideoTracks().length > 0;
+    if (!hasVideo) {
+      call_ui_local_video(false);
+      return;
+    }
+    var localEl = document.createElement('video');
+    localEl.srcObject = stream;
+    localEl.autoplay = true;
+    localEl.muted = true;
+    localEl.playsInline = true;
+    localEl.setAttribute('playsinline', '');
+    localEl.setAttribute('webkit-playsinline', '');
+    $('.video-call-stream-local').empty().append(localEl);
+    call_ui_local_video(true);
+    var p = localEl.play();
+    if (p && typeof p.catch === 'function') p.catch(function () {});
+  }
+
+  attach_local_preview(local_stream);
+
+  chat_call.mic = function (enabled) {
+    if (!local_stream) return;
+    local_stream.getAudioTracks().forEach(function (t) { t.enabled = !!enabled; });
+  };
+
+  chat_call.camera = function (enabled) {
+    if (!local_stream) return;
+    local_stream.getVideoTracks().forEach(function (t) { t.enabled = !!enabled; });
+    call_ui_local_video(!!enabled);
+  };
+
+  chat_call.switchCamera = async function () {
+    if (!is_video || !local_stream) return;
+    facing_mode = (facing_mode === 'user') ? 'environment' : 'user';
+    try {
+      var camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing_mode }, audio: false });
+      var newTrack = camStream.getVideoTracks()[0];
+      if (!newTrack) return;
+      local_stream.getVideoTracks().forEach(function (oldT) {
+        oldT.stop();
+        local_stream.removeTrack(oldT);
+      });
+      local_stream.addTrack(newTrack);
+      attach_local_preview(local_stream);
+      if (pc) {
+        var sender = pc.getSenders().find(function (s) { return s.track && s.track.kind === 'video'; });
+        if (sender) await sender.replaceTrack(newTrack);
+      }
+    } catch (e) {}
+  };
+
+  chat_call.leave = function () {
+    if (poll_timer) clearInterval(poll_timer);
+    poll_timer = null;
+    if (pc) {
+      try { pc.close(); } catch (e) {}
+      pc = null;
+    }
+    if (local_stream) {
+      local_stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+      local_stream = null;
+    }
+    $('.video-call-stream, .video-call-stream-local, .js_call-audio').empty();
+  };
+
+  function send_signal(kind, data) {
+    if (!call_id) return;
+    $.post(api['chat/call'], { 'do': 'signal', 'id': call_id, 'kind': kind, 'data': JSON.stringify(data) }, 'json');
+  }
+
+  try {
+    pc = new RTCPeerConnection({
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ]
+    });
+
+    local_stream.getTracks().forEach(function (track) {
+      pc.addTrack(track, local_stream);
+    });
+
+    pc.onicecandidate = function (ev) {
+      if (ev.candidate) send_signal('ice', ev.candidate);
+    };
+
+    pc.ontrack = function (ev) {
+      var remoteStream = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+      if (ev.track.kind === 'video') {
+        var vid = document.createElement('video');
+        vid.srcObject = remoteStream;
+        vid.autoplay = true;
+        vid.playsInline = true;
+        vid.setAttribute('playsinline', '');
+        vid.setAttribute('webkit-playsinline', '');
+        $('.video-call-stream').empty().append(vid);
+        call_ui_remote_video(true);
+        var vp = vid.play();
+        if (vp && typeof vp.catch === 'function') vp.catch(function () {});
+      } else {
+        var aud = document.createElement('audio');
+        aud.srcObject = remoteStream;
+        aud.autoplay = true;
+        $('.js_call-audio').empty().append(aud);
+        var ap = aud.play();
+        if (ap && typeof ap.catch === 'function') ap.catch(function () {});
+      }
+    };
+
+    pc.onconnectionstatechange = function () {
+      if (pc && (pc.connectionState === 'failed' || pc.connectionState === 'closed')) {
+        call_ended(__['Call ended'] || 'Call ended', 1200);
+      }
+    };
+
+    chat_call.handleSignal = async function (sig) {
+      if (!pc || !sig || (sig.id && seen_signals[sig.id])) return;
+      if (sig.id) seen_signals[sig.id] = true;
+      if (sig.at && sig.at > last_signal_at) last_signal_at = sig.at;
+      var payload;
+      try { payload = typeof sig.data === 'string' ? JSON.parse(sig.data) : sig.data; } catch (e) { return; }
+      try {
+        if (sig.kind === 'offer') {
+          await pc.setRemoteDescription(new RTCSessionDescription(payload));
+          while (pending_ice.length) await pc.addIceCandidate(new RTCIceCandidate(pending_ice.shift()));
+          var answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          send_signal('answer', answer);
+        } else if (sig.kind === 'answer') {
+          if (!pc.currentRemoteDescription) {
+            await pc.setRemoteDescription(new RTCSessionDescription(payload));
+            while (pending_ice.length) await pc.addIceCandidate(new RTCIceCandidate(pending_ice.shift()));
+          }
+        } else if (sig.kind === 'ice' && payload) {
+          if (pc.remoteDescription && pc.remoteDescription.type) {
+            await pc.addIceCandidate(new RTCIceCandidate(payload));
+          } else {
+            pending_ice.push(payload);
+          }
+        }
+      } catch (e) {}
+    };
+
+    if (is_caller) {
+      var offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      send_signal('offer', offer);
+    }
+
+    /* poll fallback for WebRTC signals when Pusher isn't active */
+    poll_timer = setInterval(function () {
+      if (!chat_call || chat_call.ended || !call_id) {
+        clearInterval(poll_timer);
+        return;
+      }
+      $.post(api['chat/call'], { 'do': 'poll_signals', 'id': call_id, 'since': last_signal_at }, function (resp) {
+        if (!resp) return;
+        if (resp.ended) {
+          call_ended(__['Call ended'] || 'Call ended', 1000);
+          return;
+        }
+        if (Array.isArray(resp.signals)) {
+          resp.signals.forEach(function (s) {
+            if (chat_call && chat_call.handleSignal) chat_call.handleSignal(s);
+          });
+        }
+      }, 'json');
+    }, 2000);
+  } catch (err) {
+    /* keep local mic/camera preview alive even if peer signaling is unavailable */
   }
 }
 
@@ -2772,7 +3013,7 @@ $(function () {
     /* update chat calling process */
     chat_calling_process = false;
     /* stop calling sound */
-    $("#chat-calling-sound")[0].stop();
+    call_sound_stop("#chat-calling-sound");
     /* remove the ending call callback timeout */
     clearTimeout(chat_ending_call_timeout);
     if (socket_connected) {
@@ -2797,7 +3038,7 @@ $(function () {
     /* update chat ringing process */
     chat_ringing_process = false;
     /* stop ringing sound */
-    $("#chat-ringing-sound")[0].stop();
+    call_sound_stop("#chat-ringing-sound");
     if (socket_connected) {
       /* using socket */
       socket_client.emit('event_client_decline_call', { id: id });
@@ -2822,34 +3063,70 @@ $(function () {
       socket_client.emit('event_client_end_call', { id: id });
       call_ended(__['Call ended'], 600);
     } else {
-      call_ended(__['Call ended'], false);
+      call_ended(__['Call ended'], 800);
       $.post(api['chat/call'], { 'do': 'end_call', 'id': id }, function (response) {
         /* check if there is a callback */
         if (response.callback) {
           eval(response.callback);
           return;
         }
-        window.location.reload();
-      }, 'json')
-        .fail(function () {
-          show_error_modal();
-        });
+      }, 'json');
     }
   });
   /* mute/unmute mic */
   $('body').on('click', '.js_call-mic', function () {
-    if (!chat_call || !chat_call.mic) return;
     var muted = $(this).attr('aria-pressed') !== 'true';
-    $(this).attr('aria-pressed', muted);
-    chat_call.mic(!muted);
+    $(this).attr('aria-pressed', muted ? 'true' : 'false');
+    if (chat_call && chat_call.mic) chat_call.mic(!muted);
   });
   /* turn camera on/off */
   $('body').on('click', '.js_call-camera', function () {
-    if (!chat_call || !chat_call.camera) return;
     var off = $(this).attr('aria-pressed') !== 'true';
-    $(this).attr('aria-pressed', off);
-    chat_call.camera(!off);
+    $(this).attr('aria-pressed', off ? 'true' : 'false');
+    if (chat_call && chat_call.camera) chat_call.camera(!off);
     call_ui_local_video(!off);
+  });
+  /* switch camera */
+  $('body').on('click', '.js_call-switch-camera', function () {
+    if (chat_call && chat_call.switchCamera) chat_call.switchCamera();
+  });
+  /* realtime Pusher call bridge */
+  document.addEventListener('grovia:call:incoming', function (ev) {
+    var d = ev.detail || {};
+    if (chat_incall_process || chat_ringing_process || !d.call_id) return;
+    chat_ringing_process = true;
+    var isVideo = (d.type === 'video' || d.is_video_call == '1');
+    modal('#chat-ringing', {
+      id: d.call_id,
+      type: isVideo ? 'video' : 'audio',
+      is_video: isVideo,
+      is_audio: !isVideo,
+      name: d.callerName || d.caller_name || 'Incoming Call',
+      picture: d.callerAvatar || d.caller_picture || '/images/avatar/placeholder.jpg'
+    }, isVideo ? 'call' : 'call-audio');
+    call_sound_play('#chat-ringing-sound');
+  });
+  document.addEventListener('grovia:call:answered', function (ev) {
+    var d = ev.detail || {};
+    if (chat_calling_process && d.call_id) {
+      handle_answered_call(d, true);
+    }
+  });
+  document.addEventListener('grovia:call:ended', function () {
+    if (chat_calling_process) {
+      handle_declined_call();
+    } else if (chat_ringing_process) {
+      chat_ringing_process = false;
+      call_sound_stop('#chat-ringing-sound');
+      if (typeof modal_close === 'function') modal_close();
+    } else if (chat_incall_process) {
+      call_ended(__['Call ended'] || 'Call ended', 1000);
+    }
+  });
+  document.addEventListener('grovia:call:signal', function (ev) {
+    if (chat_call && chat_call.handleSignal && ev.detail) {
+      chat_call.handleSignal(ev.detail);
+    }
   });
   /* call full screen */
   $('body').on('click', '.js_call-fullscreen', function () {
