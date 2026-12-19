@@ -1,25 +1,27 @@
 (function () {
     'use strict';
 
-    // 1. Automatic CSRF token header for jQuery AJAX & fetch
+    // 1. CSRF helper (global XHR patch in _head.ejs injects X-CSRF-Token once; avoid duplicate header concatenation)
     function getCsrfToken() {
         var meta = document.querySelector('meta[name="csrf-token"]');
         return (meta && meta.getAttribute('content')) || window.__GROVIA_CSRF__ || '';
     }
 
-    function bindJqueryCsrf() {
-        if (window.jQuery && !window.__groviaJqCsrfBound) {
-            window.__groviaJqCsrfBound = true;
-            window.jQuery.ajaxSetup({
-                beforeSend: function (xhr, settings) {
-                    var method = (settings.type || 'GET').toUpperCase();
-                    if (!/^(GET|HEAD|OPTIONS)$/i.test(method)) {
-                        var token = getCsrfToken();
-                        if (token) xhr.setRequestHeader('X-CSRF-Token', token);
-                    }
-                },
+    // 1b. Safety net for FlyonUI carousels (right sidebar & promoted strips) so skeletons never stay stuck
+    function ensureCarouselsVisible() {
+        try {
+            if (window.HSStaticMethods && typeof window.HSStaticMethods.autoInit === 'function') {
+                window.HSStaticMethods.autoInit(['carousel']);
+            }
+        } catch (e) {}
+        setTimeout(function () {
+            document.querySelectorAll('[data-carousel] .carousel-body.opacity-0').forEach(function (body) {
+                var slides = body.querySelectorAll('.carousel-slide');
+                if (slides.length > 0) {
+                    body.classList.remove('opacity-0');
+                }
             });
-        }
+        }, 1100);
     }
 
     // 2. Sync PWA solid opaque status bar & theme-color meta with Nova light/dark mode
@@ -126,10 +128,7 @@
         }, { passive: true });
     }
 
-    bindJqueryCsrf();
-
     document.addEventListener('DOMContentLoaded', function () {
-        bindJqueryCsrf();
         syncStatusBarTheme();
         enforceVideoDataSaver();
         bindHorizontalWheelScroll();
@@ -137,10 +136,13 @@
         registerServiceWorker();
         syncGeoSilently();
         bindStorySwipeClose();
+        ensureCarouselsVisible();
 
         new MutationObserver(syncStatusBarTheme).observe(document.documentElement, {
             attributes: true,
             attributeFilter: ['class', 'data-theme'],
         });
     });
+
+    window.addEventListener('load', ensureCarouselsVisible);
 })();

@@ -19,7 +19,11 @@ function verifyCsrf(req, res, next) {
         return next();
     }
     const expected = ensureCsrfToken(req);
-    const provided = req.get('x-csrf-token')
+    const rawHeader = req.get('x-csrf-token') || '';
+    const headerToken = rawHeader.includes(',')
+        ? rawHeader.split(',').map((s) => s.trim()).find(Boolean) || ''
+        : rawHeader.trim();
+    const provided = headerToken
         || (req.body && (req.body._csrf || req.body.secret))
         || (req.query && (req.query._csrf || req.query.secret))
         || '';

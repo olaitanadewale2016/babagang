@@ -110,6 +110,7 @@ router.get('/started', requireAuth, (req, res) => {
 });
 router.get('/signout', (req, res) => {
     req.session.destroy(() => {
+        res.clearCookie('social.sid');
         res.clearCookie('grovia.sid');
         return res.redirect('/signin');
     });

@@ -240,6 +240,8 @@
                     <button type="button" class="js_story-open relative block aspect-[9/14] w-full overflow-hidden rounded-2xl text-start transition active:scale-[0.98] <% if (L.stories?.["mine"]?.["preview"]) { %>bg-base-300<% } else if (L._story_backgrounds?.[L.stories?.["mine"]?.["background"]]) { %><%- (L._story_backgrounds?.[L.stories?.["mine"]?.["background"]]) ?? '' %><% } else { %>bg-linear-to-br from-primary to-accent<% } %>" data-user-id="<%- (L.user?._data?.["user_id"]) ?? '' %>" aria-label='<%- (__("Your story")) ?? '' %>'>
                       <% if (L.stories?.["mine"]?.["preview"]) { %>
                         <img class="absolute inset-0 size-full object-cover" src="<%- (L.stories?.["mine"]?.["preview"]) ?? '' %>" alt="" loading="lazy">
+                      <% } else if (L.stories?.["mine"]?.["video_preview"]) { %>
+                        <video class="pointer-events-none absolute inset-0 size-full object-cover" src="<%- (L.stories?.["mine"]?.["video_preview"]) ?? '' %>#t=0.1" muted playsinline preload="metadata" data-grovia-preload-ok="1"></video>
                       <% } %>
                       <% if (L.stories?.["mine"]?.["thumb_layers"]) { %>
                         <span class="js_story-thumb pointer-events-none absolute inset-x-0 top-1/2 block aspect-[9/16] -translate-y-1/2 @container [&_*]:pointer-events-none!" data-layers="<%- (_mod(L.stories?.["mine"]?.["thumb_layers"], "escape", "html")) ?? '' %>" data-fonts="<%- (L.system?.["system_theme_fonts"]) ?? '' %>" aria-hidden="true">
@@ -261,6 +263,8 @@
                     <button type="button" class="js_story-open group/card relative block aspect-[9/14] w-full overflow-hidden rounded-2xl text-start transition active:scale-[0.98] <% if (L._story?.["preview"]) { %>bg-base-300<% } else if (L._story_backgrounds?.[L._story?.["background"]]) { %><%- (L._story_backgrounds?.[L._story?.["background"]]) ?? '' %><% } else { %>bg-linear-to-br from-primary to-accent<% } %>" data-user-id="<%- (L._story?.["user_id"]) ?? '' %>" data-seen="<% if (L._story?.["seen"]) { %>true<% } else { %>false<% } %>" aria-label="<%- (L._story?.["user_fullname"]) ?? '' %>">
                       <% if (L._story?.["preview"]) { %>
                         <img class="absolute inset-0 size-full object-cover transition duration-300 group-hover/card:scale-105 group-data-[seen=true]/card:opacity-75" src="<%- (L._story?.["preview"]) ?? '' %>" alt="" loading="lazy">
+                      <% } else if (L._story?.["video_preview"]) { %>
+                        <video class="pointer-events-none absolute inset-0 size-full object-cover transition duration-300 group-hover/card:scale-105 group-data-[seen=true]/card:opacity-75" src="<%- (L._story?.["video_preview"]) ?? '' %>#t=0.1" muted playsinline preload="metadata" data-grovia-preload-ok="1"></video>
                       <% } %>
                       <% if (L._story?.["thumb_layers"]) { %>
                         <span class="js_story-thumb pointer-events-none absolute inset-x-0 top-1/2 block aspect-[9/16] -translate-y-1/2 @container [&_*]:pointer-events-none!" data-layers="<%- (_mod(L._story?.["thumb_layers"], "escape", "html")) ?? '' %>" data-fonts="<%- (L.system?.["system_theme_fonts"]) ?? '' %>" aria-hidden="true">

@@ -547,8 +547,6 @@ window.__GROVIA_CSRF__ = <%- JSON.stringify(L.csrfToken || "") %>;
 window.__PUSHER_CONFIG__ = <%- JSON.stringify(L.pusherPublicConfig || { enabled: false }) %>;
 window.__GROVIA_LANG__ = <%- JSON.stringify(L.viewerLang || "en") %>;
 window.__GROVIA_CURRENCY__ = <%- JSON.stringify(L.viewerCurrency || "NGN") %>;
-if (window.jQuery) { jQuery.ajaxSetup({ headers: { "X-CSRF-Token": window.__GROVIA_CSRF__ } }); }
-document.addEventListener("DOMContentLoaded", function(){ if (window.jQuery) { jQuery.ajaxSetup({ headers: { "X-CSRF-Token": window.__GROVIA_CSRF__ } }); } });
 </script>
 <% if (L.pusherPublicConfig && L.pusherPublicConfig.enabled) { %><script src="https://js.pusher.com/8.2.0/pusher.min.js" defer></script><% } %>
 <script src="/js/grovia-nova-bridge.js" defer></script>

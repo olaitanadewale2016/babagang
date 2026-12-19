@@ -720,21 +720,22 @@ $(function () {
     }
     var users = [];
     $('.js_stories .js_story-open[data-user-id]').each(function () {
-      var id = parseInt($(this).attr('data-user-id'));
-      if ($.inArray(id, users) == -1) {
+      var id = String($(this).attr('data-user-id') || '').trim();
+      if (id && $.inArray(id, users) == -1) {
         users.push(id);
       }
     });
-    var user_id = parseInt($(this).attr('data-user-id'));
+    var user_id = String($(this).attr('data-user-id') || '').trim();
+    if (!user_id) return;
     stories_open(($.inArray(user_id, users) == -1) ? [user_id] : users, user_id);
   });
   /* open the story from the url */
   var story_param = new URLSearchParams(window.location.search).get('story');
-  if (story_param && /^\d+$/.test(story_param)) {
+  if (story_param && /^[a-f0-9]{24}$|^\d+$/i.test(story_param)) {
     var url = new URL(window.location.href);
     url.searchParams.delete('story');
     history.replaceState(history.state, '', url.pathname + url.search + url.hash);
-    stories_open([], null, parseInt(story_param));
+    stories_open([], null, story_param);
   }
 
 
@@ -899,7 +900,7 @@ $(function () {
     var delta_x = e.clientX - gesture.x;
     var delta_y = e.clientY - gesture.y;
     var forward = (stories_rtl()) ? -1 : 1;
-    if (delta_y > 80 && Math.abs(delta_y) > Math.abs(delta_x)) {
+    if (Math.abs(delta_y) > 80 && Math.abs(delta_y) > Math.abs(delta_x)) {
       stories_close();
     } else if (Math.abs(delta_x) > 60 && Math.abs(delta_x) > Math.abs(delta_y)) {
       stories_step_user((delta_x < 0) ? forward : -forward);

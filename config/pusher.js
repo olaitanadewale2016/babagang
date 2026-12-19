@@ -14,7 +14,9 @@ if (env.flags.hasPusher) {
 
 const CHANNELS = {
     userPrivate: (userId) => `private-user-${userId}`,
+    user: (userId) => `private-user-${userId}`,
     conversationPrivate: (convId) => `private-conversation-${convId}`,
+    conversation: (convId) => `private-conversation-${convId}`,
     presenceNetwork: () => 'presence-network',
     adminOps: () => 'private-admin-ops',
 };

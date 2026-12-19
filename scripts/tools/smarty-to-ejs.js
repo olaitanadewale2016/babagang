@@ -1034,19 +1034,31 @@ function convertTemplateSource(src, relPath) {
     );
 
     // Post-process Grovia enhancements into head/header/js shells
+    const XHR_CSRF_SNIPPET = '<script>(function(){var t=<%- JSON.stringify(L.csrfToken || "") %>;window.__GROVIA_CSRF__=t;if(!t)return;var oOpen=XMLHttpRequest.prototype.open,oSet=XMLHttpRequest.prototype.setRequestHeader,oSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__gm=m;this.__gu=u;this.__ghCsrf=false;return oOpen.apply(this,arguments);};XMLHttpRequest.prototype.setRequestHeader=function(k,v){if(String(k||"").toLowerCase()==="x-csrf-token"){if(this.__ghCsrf)return;this.__ghCsrf=true;}return oSet.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){try{if(!this.__ghCsrf&&this.__gm&&!/^(GET|HEAD|OPTIONS)$/i.test(this.__gm)&&(!this.__gu||this.__gu.indexOf("http")!==0||this.__gu.indexOf(location.origin)===0)){this.setRequestHeader("X-CSRF-Token",t);}}catch(e){}return oSend.apply(this,arguments);};})();</script>';
     if (relPath === '_head.tpl') {
         out = out
             .replace('<link rel="manifest" href="<%- (L.system?.["system_url"]) ?? \'\' %>/manifest.php">', '')
             .replace(
                 '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
-                '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">\n    <meta name="current-user-id" content="<%- L.user?._data?.user_id || \'\' %>">\n    <meta name="theme-color" id="pwaThemeColorMeta" content="<%- L.system?.theme_mode_night ? \'#0f0f10\' : \'#ffffff\' %>">\n    <meta name="apple-mobile-web-app-capable" content="yes">\n    <meta name="apple-mobile-web-app-title" content="Grovia">\n    <link rel="manifest" href="/manifest.webmanifest">\n    <link rel="apple-touch-icon" href="/images/pwa/apple-touch-icon.png">\n    <script>(function(){var t=<%- JSON.stringify(L.csrfToken || "") %>;window.__GROVIA_CSRF__=t;if(!t)return;var oOpen=XMLHttpRequest.prototype.open,oSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__gm=m;this.__gu=u;return oOpen.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){try{if(this.__gm&&!/^(GET|HEAD|OPTIONS)$/i.test(this.__gm)&&(!this.__gu||this.__gu.indexOf("http")!==0||this.__gu.indexOf(location.origin)===0)){this.setRequestHeader("X-CSRF-Token",t);}}catch(e){}return oSend.apply(this,arguments);};})();</script>'
+                '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">\n    <meta name="current-user-id" content="<%- L.user?._data?.user_id || \'\' %>">\n    <meta name="theme-color" id="pwaThemeColorMeta" content="<%- L.system?.theme_mode_night ? \'#0f0f10\' : \'#ffffff\' %>">\n    <meta name="mobile-web-app-capable" content="yes">\n    <meta name="apple-mobile-web-app-capable" content="yes">\n    <meta name="apple-mobile-web-app-title" content="Grovia">\n    <link rel="manifest" href="/manifest.webmanifest">\n    <link rel="apple-touch-icon" href="/images/pwa/apple-touch-icon.png">\n    ' + XHR_CSRF_SNIPPET
             );
     }
     if (relPath === '_admin_head.tpl') {
         out = out.replace(
             '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
-            '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">\n    <script>(function(){var t=<%- JSON.stringify(L.csrfToken || "") %>;window.__GROVIA_CSRF__=t;if(!t)return;var oOpen=XMLHttpRequest.prototype.open,oSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__gm=m;this.__gu=u;return oOpen.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){try{if(this.__gm&&!/^(GET|HEAD|OPTIONS)$/i.test(this.__gm)&&(!this.__gu||this.__gu.indexOf("http")!==0||this.__gu.indexOf(location.origin)===0)){this.setRequestHeader("X-CSRF-Token",t);}}catch(e){}return oSend.apply(this,arguments);};})();</script>'
+            '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">\n    ' + XHR_CSRF_SNIPPET
         );
+    }
+    if (relPath === 'index.newsfeed.tpl') {
+        out = out
+            .replace(
+                '<% if (L.stories?.["mine"]?.["preview"]) { %>\n                        <img class="absolute inset-0 size-full object-cover" src="<%- (L.stories?.["mine"]?.["preview"]) ?? \'\' %>" alt="" loading="lazy">\n                      <% } %>',
+                '<% if (L.stories?.["mine"]?.["preview"]) { %>\n                        <img class="absolute inset-0 size-full object-cover" src="<%- (L.stories?.["mine"]?.["preview"]) ?? \'\' %>" alt="" loading="lazy">\n                      <% } else if (L.stories?.["mine"]?.["video_preview"]) { %>\n                        <video class="pointer-events-none absolute inset-0 size-full object-cover" src="<%- (L.stories?.["mine"]?.["video_preview"]) ?? \'\' %>#t=0.1" muted playsinline preload="metadata" data-grovia-preload-ok="1"></video>\n                      <% } %>'
+            )
+            .replace(
+                '<% if (L._story?.["preview"]) { %>\n                        <img class="absolute inset-0 size-full object-cover transition duration-300 group-hover/card:scale-105 group-data-[seen=true]/card:opacity-75" src="<%- (L._story?.["preview"]) ?? \'\' %>" alt="" loading="lazy">\n                      <% } %>',
+                '<% if (L._story?.["preview"]) { %>\n                        <img class="absolute inset-0 size-full object-cover transition duration-300 group-hover/card:scale-105 group-data-[seen=true]/card:opacity-75" src="<%- (L._story?.["preview"]) ?? \'\' %>" alt="" loading="lazy">\n                      <% } else if (L._story?.["video_preview"]) { %>\n                        <video class="pointer-events-none absolute inset-0 size-full object-cover transition duration-300 group-hover/card:scale-105 group-data-[seen=true]/card:opacity-75" src="<%- (L._story?.["video_preview"]) ?? \'\' %>#t=0.1" muted playsinline preload="metadata" data-grovia-preload-ok="1"></video>\n                      <% } %>'
+            );
     }
     if (relPath === '_header.topbar.tpl') {
         out = '<div class="pwa-status-bar-shield" style="position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:var(--color-base-100,#ffffff);z-index:2150;pointer-events:none;" aria-hidden="true"></div>\n' + out;
@@ -1058,8 +1070,6 @@ function convertTemplateSource(src, relPath) {
             + 'window.__PUSHER_CONFIG__ = <%- JSON.stringify(L.pusherPublicConfig || { enabled: false }) %>;\n'
             + 'window.__GROVIA_LANG__ = <%- JSON.stringify(L.viewerLang || "en") %>;\n'
             + 'window.__GROVIA_CURRENCY__ = <%- JSON.stringify(L.viewerCurrency || "NGN") %>;\n'
-            + 'if (window.jQuery) { jQuery.ajaxSetup({ headers: { "X-CSRF-Token": window.__GROVIA_CSRF__ } }); }\n'
-            + 'document.addEventListener("DOMContentLoaded", function(){ if (window.jQuery) { jQuery.ajaxSetup({ headers: { "X-CSRF-Token": window.__GROVIA_CSRF__ } }); } });\n'
             + '</script>\n'
             + '<% if (L.pusherPublicConfig && L.pusherPublicConfig.enabled) { %><script src="https://js.pusher.com/8.2.0/pusher.min.js" defer></script><% } %>\n'
             + '<script src="/js/grovia-nova-bridge.js" defer></script>\n';

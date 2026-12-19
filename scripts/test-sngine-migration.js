@@ -84,6 +84,11 @@ async function main() {
             '/images/logo.svg',
             '/images/logo-dark.svg',
             '/images/favicon.svg',
+            '/images/pwa/icon-192.png',
+            '/pwa/icon-192x192.png',
+            '/node_modules/flyonui/flyonui.js',
+            '/includes/assets/js/core/stories.js',
+            '/includes/assets/js/core/stories-composer.js',
             '/content/themes/nova/dist/assets/app-QhYeJuic.css',
             '/content/themes/nova/dist/assets/admin-KjyQ82_d.css',
             '/content/themes/nova/dist/assets/heroui-D-310QVN.css',
@@ -146,8 +151,53 @@ async function main() {
         assert(authedHome.text.includes('xl:sticky xl:bottom-4'), 'Nova home missing sticky right sidebar');
         assert(authedHome.text.includes('class="post-actions'), 'Nova home missing post-actions (can_get_details)');
         assert(!authedHome.text.includes('missing nova partial'), 'Nova home has missing partial(s)');
+        assert(authedHome.text.includes('<meta name="mobile-web-app-capable" content="yes">'), 'Missing mobile-web-app-capable meta tag');
+        assert(!authedHome.text.includes('pwa/icon-192x192.png'), 'PWA banner still referencing non-standard pwa/icon-192x192.png');
+        assert(!authedHome.text.includes('undefined and -1 others'), 'Empty birthdays widget rendered broken undefined/-1 text');
+        assert(authedHome.text.includes('Suggested Pages') && authedHome.text.includes('Suggested Groups') && authedHome.text.includes('Suggested Events'), 'Right sidebar missing Suggested Pages/Groups/Events');
+        assert(authedHome.text.includes('Latest Blogs') && authedHome.text.includes('/images/post/16by9/big/03.jpg'), 'Latest Blogs carousel missing nested blog fields/cover');
 
-        // Test infinite scroll load_more (data/load.php)
+        // Crawl every rendered local asset URL (<script>, <link stylesheet>, <img>) on authed home to ensure ZERO 404s
+        const assetRefs = new Set();
+        for (const m of authedHome.text.matchAll(/(?:src|href)=["'](\/[^"'#?]+)/gi)) {
+            const p = m[1];
+            if (/\.(js|css|svg|png|jpe?g|webp|gif|woff2?|mp3|webmanifest)$/i.test(p)) assetRefs.add(p);
+        }
+        let brokenAssets = 0;
+        for (const p of assetRefs) {
+            const r = await request(baseUrl, p);
+            if (r.status !== 200) {
+                brokenAssets += 1;
+                assert(false, `Rendered asset 404/error on /: ${p} -> HTTP ${r.status}`);
+            }
+        }
+        console.log(`[E2E] Crawled ${assetRefs.size} rendered local assets on /: ${brokenAssets} broken.`);
+
+        // Test live heartbeats, infinite scroll load_more (data/load.php), duplicate-header CSRF resilience & invalid CSRF rejection
+        const liveDataRes = await request(baseUrl, '/includes/ajax/data/live.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: {},
+        });
+        assert(liveDataRes.status === 200 && typeof JSON.parse(liveDataRes.text || '{}').notifications_count === 'number', `data/live.php failed: ${liveDataRes.status} ${liveDataRes.text.slice(0, 140)}`);
+
+        const liveChatRes = await request(baseUrl, '/includes/ajax/chat/live.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': `${csrf}, ${csrf}` },
+            body: {},
+        });
+        assert(liveChatRes.status === 200 && Array.isArray(JSON.parse(liveChatRes.text || '{}').conversations), `chat/live.php failed: ${liveChatRes.status} ${liveChatRes.text.slice(0, 140)}`);
+
+        const badCsrfRes = await request(baseUrl, '/includes/ajax/data/live.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': 'forged-invalid-token' },
+            body: {},
+        });
+        assert(badCsrfRes.status === 403, `Expected 403 for forged CSRF token, got ${badCsrfRes.status}`);
+
         const loadMoreRes = await request(baseUrl, '/includes/ajax/data/load.php', {
             method: 'POST',
             cookie,
@@ -156,7 +206,41 @@ async function main() {
         });
         const loadMoreJson = JSON.parse(loadMoreRes.text || '{}');
         assert(loadMoreRes.status === 200 && loadMoreJson.append === true && typeof loadMoreJson.data === 'string', `Infinite scroll data/load.php failed: ${loadMoreRes.text.slice(0, 180)}`);
-        console.log('[E2E] Admin AJAX login, authenticated Nova home parity, sticky shell, and infinite scroll verified.');
+
+        // Test Stories full contract (composer open, publish, load by user ObjectId, viewers, view/delete action)
+        const storyCreateRes = await request(baseUrl, '/includes/ajax/stories/publish.php?do=create', { cookie });
+        assert(storyCreateRes.status === 200 && /stories_composer_open/.test(storyCreateRes.text), `stories/publish?do=create failed: ${storyCreateRes.text.slice(0, 160)}`);
+
+        const storyPubRes = await request(baseUrl, '/includes/ajax/stories/publish.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'publish', story: JSON.stringify({ type: 'photo', source: '/images/post/4by3/01.jpg', privacy: 'public', layers: [] }) },
+        });
+        const storyPubJson = JSON.parse(storyPubRes.text || '{}');
+        assert(storyPubRes.status === 200 && Boolean(storyPubJson.story_id), `stories/publish POST failed: ${storyPubRes.text.slice(0, 180)}`);
+
+        const uidMatch = authedHome.text.match(/<meta\s+name="current-user-id"\s+content="([^"]+)"/i);
+        const founderUid = uidMatch ? uidMatch[1] : '';
+        const storyLoadRes = await request(baseUrl, `/includes/ajax/stories/load.php?do=user&id=${encodeURIComponent(founderUid)}`, { cookie });
+        const storyLoadJson = JSON.parse(storyLoadRes.text || '{}');
+        assert(
+            storyLoadRes.status === 200 && storyLoadJson.user && Array.isArray(storyLoadJson.items) && storyLoadJson.items.length > 0 && storyLoadJson.items[0].poll && typeof storyLoadJson.items[0].poll.voted === 'number',
+            `stories/load.php?do=user failed: ${storyLoadRes.text.slice(0, 220)}`
+        );
+        const storyViewersRes = await request(baseUrl, `/includes/ajax/stories/load.php?do=viewers&id=${encodeURIComponent(storyPubJson.story_id)}&offset=0`, { cookie });
+        const storyViewersJson = JSON.parse(storyViewersRes.text || '{}');
+        assert(storyViewersRes.status === 200 && typeof storyViewersJson.views_count === 'number', `stories/load.php?do=viewers failed: ${storyViewersRes.text.slice(0, 160)}`);
+
+        const storyDelRes = await request(baseUrl, '/includes/ajax/stories/action.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'delete', id: storyPubJson.story_id },
+        });
+        assert(storyDelRes.status === 200 && JSON.parse(storyDelRes.text || '{}').ok === true, `stories/action.php delete failed: ${storyDelRes.text}`);
+
+        console.log('[E2E] Admin AJAX login, authenticated Nova home parity, sticky shell, right sidebar, stories & infinite scroll verified.');
 
         // 4. Authenticated user & settings routes
         const userPages = [

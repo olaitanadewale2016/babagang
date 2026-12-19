@@ -1,5 +1,5 @@
 /* Grovia Service Worker — Offline Shell, Prefetch Warm Cache & Cache-First Static Assets */
-const CACHE_NAME = 'grovia-nova-v6';
+const CACHE_NAME = 'grovia-nova-v7';
 const PREFETCH_CACHE = 'babagang-prefetch-v1';
 const PREFETCH_TTL_MS = 15000;
 const OFFLINE_URL = '/offline';
@@ -46,13 +46,19 @@ self.addEventListener('message', (event) => {
 function isBypassPath(pathname) {
   return (
     pathname.startsWith('/api/')
+    || pathname.startsWith('/includes/ajax/')
     || pathname.startsWith('/auth/')
     || pathname.startsWith('/admin')
+    || pathname.startsWith('/admincp')
+    || pathname.startsWith('/modcp')
     || pathname.startsWith('/pusher/')
     || pathname.startsWith('/upload')
     || pathname.startsWith('/media/')
     || pathname.startsWith('/sign-in')
     || pathname.startsWith('/sign-up')
+    || pathname.startsWith('/signin')
+    || pathname.startsWith('/signup')
+    || pathname.startsWith('/signout')
   );
 }
 

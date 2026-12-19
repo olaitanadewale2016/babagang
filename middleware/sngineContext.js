@@ -80,6 +80,8 @@ function formatDatePhp(val, fmt = '%Y-%m-%d') {
     const pad = (x) => String(x).padStart(2, '0');
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const fullDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const s = String(fmt || '%Y-%m-%d');
     return s
         .replace(/%Y/g, String(d.getFullYear()))
@@ -87,6 +89,8 @@ function formatDatePhp(val, fmt = '%Y-%m-%d') {
         .replace(/%m/g, pad(d.getMonth() + 1))
         .replace(/%b/g, months[d.getMonth()])
         .replace(/%B/g, fullMonths[d.getMonth()])
+        .replace(/%a/g, days[d.getDay()])
+        .replace(/%A/g, fullDays[d.getDay()])
         .replace(/%d|%e/g, pad(d.getDate()))
         .replace(/%H/g, pad(d.getHours()))
         .replace(/%I/g, pad(d.getHours() % 12 || 12))
@@ -334,8 +338,17 @@ function buildNavigationHelpers(system, user, __) {
     }
 
     function userCardDetails(target) {
-        if (!target) return '';
-        return target.user_work_title || target.headline || target.user_current_city || target.location || '';
+        if (!target || typeof target !== 'object') return {};
+        const workTitle = target.user_work_title || target.headline || '';
+        const workPlace = target.user_work_place || '';
+        const location = target.user_current_city || target.location || '';
+        const school = target.user_edu_school || '';
+        const major = target.user_edu_major || '';
+        return {
+            work: workTitle ? { title: workTitle, place: workPlace } : null,
+            location: location || '',
+            education: school ? { school, major } : null,
+        };
     }
 
     return {
@@ -511,6 +524,10 @@ function buildSystemObject(req, cfg = {}) {
         socket_enabled: false,
         pusher_enabled: Boolean(resLocalsPusherEnabled(req)),
         pwa_enabled: true,
+        pwa_banner_enabled: true,
+        pwa_192_icon: 'images/pwa/icon-192.png',
+        pwa_512_icon: 'images/pwa/icon-512.png',
+        contact_enabled: true,
         cookie_consent_enabled: false,
         age_restriction: false,
         adblock_detector_enabled: false,
@@ -650,6 +667,14 @@ function mapUserToSngine(u) {
             can_add_rich_text_posts: true,
             can_add_geolocation_posts: true,
             can_add_gif_posts: true,
+            can_create_ads: true,
+            can_invite_users: true,
+            merits_balance: {
+                max: 5,
+                remining: 5,
+                sent: 0,
+                received: 0,
+            },
             ...u,
         },
     };
@@ -847,6 +872,12 @@ function buildSngineContext(req, res, extra = {}) {
         control_panel: { url: user._is_admin ? 'admincp' : 'modcp' },
         secret: res.locals.csrfToken || '',
         csrfToken: res.locals.csrfToken || '',
+        static_pages: [
+            { page_url: 'about', url: '/static/about', page_title: 'About', page_in_footer: true },
+            { page_url: 'terms', url: '/static/terms', page_title: 'Terms', page_in_footer: true },
+            { page_url: 'privacy', url: '/static/privacy', page_title: 'Privacy', page_in_footer: true },
+            { page_url: 'cookies', url: '/static/cookies', page_title: 'Cookies', page_in_footer: true },
+        ],
         page: 'index',
         view: '',
         sub_view: '',

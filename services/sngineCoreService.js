@@ -349,9 +349,12 @@ async function getViewerRelations(viewerId) {
  * - Video items carry previewUrl thumbnail
  * - Per-viewer blue vs grey seen ring state
  */
+const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v)(\?|$)/i;
+
 async function getActiveStories(viewerId) {
-    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const docs = await Story.find({ updatedAt: { $gte: cutoff } })
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const docs = await Story.find({ $or: [{ updatedAt: { $gte: cutoff } }, { expiresAt: { $gte: now } }] })
         .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier')
         .sort({ updatedAt: -1 })
         .limit(40)
@@ -365,7 +368,12 @@ async function getActiveStories(viewerId) {
     for (const doc of docs) {
         if (!doc.authorId) continue;
         const activeItems = (doc.items || [])
-            .filter((it) => !it.isArchived && (!it.createdAt || new Date(it.createdAt) >= cutoff))
+            .filter((it) => {
+                if (it.isArchived) return false;
+                if (it.expiresAt && new Date(it.expiresAt) < now) return false;
+                if (it.createdAt && new Date(it.createdAt) < cutoff) return false;
+                return true;
+            })
             .sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0)); // oldest -> recent last!
         if (!activeItems.length) continue;
 
@@ -378,7 +386,11 @@ async function getActiveStories(viewerId) {
 
         const latest = activeItems[activeItems.length - 1];
         const fullName = [doc.authorId.firstName, doc.authorId.lastName].filter(Boolean).join(' ') || doc.authorId.username;
-        const previewSrc = latest.previewUrl || latest.url || '';
+        const rawPreview = String(latest.previewUrl || latest.url || '').trim();
+        const isVideo = latest.type === 'video' || VIDEO_EXT_RE.test(String(latest.url || ''));
+        const isPreviewVideo = VIDEO_EXT_RE.test(rawPreview);
+        const imagePreview = !isPreviewVideo ? rawPreview : '';
+        const videoPreview = isVideo ? String(latest.url || rawPreview) : '';
 
         const entry = {
             story_id: String(doc._id),
@@ -388,10 +400,14 @@ async function getActiveStories(viewerId) {
             user_firstname: doc.authorId.firstName || fullName,
             user_picture: doc.authorId.avatarUrl || '/images/avatar/placeholder.jpg',
             user_verified: Boolean(doc.authorId.isVerifiedBadge || doc.authorId.planTier === 'pro'),
-            photo: previewSrc,
-            preview: previewSrc,
+            photo: imagePreview,
+            preview: imagePreview,
+            video_preview: videoPreview,
+            background: latest.background || (isVideo ? 'midnight' : 'aurora'),
+            thumb_layers: latest.type === 'text' && Array.isArray(latest.layers) && latest.layers.length ? JSON.stringify(latest.layers) : '',
+            thumb_drawing: latest.drawing || '',
             type: latest.type || 'photo',
-            is_video: latest.type === 'video',
+            is_video: isVideo,
             seen: allSeen,
             unviewed: !allSeen,
             items_count: activeItems.length,
@@ -399,13 +415,13 @@ async function getActiveStories(viewerId) {
                 item_id: String(it._id),
                 type: it.type || 'photo',
                 src: it.url,
-                preview: it.previewUrl || it.url,
+                preview: !VIDEO_EXT_RE.test(String(it.previewUrl || it.url || '')) ? (it.previewUrl || it.url) : '',
                 length: it.durationSec || 5,
                 link: it.link || '',
                 linkText: it.linkText || '',
                 caption: it.caption || '',
                 time: it.createdAt ? Math.floor(new Date(it.createdAt).getTime() / 1000) : Math.floor(Date.now() / 1000),
-                views_count: (it.views || []).length || (it.seenByUserIds || []).length,
+                views_count: Math.max((it.views || []).length, (it.seenByUserIds || []).length),
             })),
         };
         if (viewerId && uid === String(viewerId)) mine = entry;
@@ -548,30 +564,134 @@ async function getNewsfeedSidebarContext(req) {
         coloredPatterns,
         videoCats,
         hashtagPosts,
+        birthdayCandidates,
     ] = await Promise.all([
         User.find(viewerId ? { _id: { $ne: viewerId }, status: 'active' } : { status: 'active' }).sort({ followersCount: -1, createdAt: -1 }).limit(12).lean(),
         User.find({ planTier: 'pro', status: 'active' }).limit(8).lean(),
         Page.find().sort({ followersCount: -1 }).limit(6).lean(),
         Group.find().sort({ membersCount: -1 }).limit(6).lean(),
         Event.find().sort({ startAt: 1 }).limit(6).lean(),
-        BlogPost.find().populate('authorId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(4).lean(),
+        BlogPost.find().populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').sort({ createdAt: -1 }).limit(6).lean(),
         AdCampaign.find({ status: 'approved' }).sort({ createdAt: -1 }).limit(4).lean(),
         MediaCatalog.find({ catalogType: 'colored_pattern', active: true }).sort({ order: 1 }).lean(),
         SystemCatalog.find({ catalogType: 'category', domain: 'videos' }).sort({ order: 1 }).lean(),
         Post.find({ hashtags: { $exists: true, $ne: [] } }).select('hashtags').sort({ createdAt: -1 }).limit(100).lean(),
+        User.find({ status: 'active', birthday: { $ne: null }, 'privacyPrefs.hideBirthday': { $ne: true } }).select('firstName lastName username avatarUrl birthday').limit(50).lean(),
     ]);
+
+    const fmtNum = (n) => {
+        const v = Number(n) || 0;
+        if (v >= 1e6) return `${(v / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+        if (v >= 1e3) return `${(v / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
+        return String(v);
+    };
+    const nonEmptyOrNull = (arr) => (Array.isArray(arr) && arr.length > 0 ? arr : null);
 
     // Trending hashtags aggregation
     const tagCounts = {};
     for (const p of hashtagPosts) {
-        for (const h of p.hashtags || []) tagCounts[h] = (tagCounts[h] || 0) + 1;
+        for (const h of p.hashtags || []) {
+            const clean = String(h || '').replace(/^#/, '').trim();
+            if (clean) tagCounts[clean] = (tagCounts[clean] || 0) + 1;
+        }
     }
-    const trending_hashtags = Object.entries(tagCounts)
+    const trendingHashtagsList = Object.entries(tagCounts)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 8)
         .map(([tag, count]) => ({ hashtag: tag, frequency: count }));
 
+    // Real birthdays today
+    const nowDate = new Date();
+    const todayM = nowDate.getMonth();
+    const todayD = nowDate.getDate();
     const relOpts = { ...rels, storyUserSet, unviewedStorySet };
+    const birthdaysTodayList = birthdayCandidates
+        .filter((u) => {
+            const b = new Date(u.birthday);
+            return !Number.isNaN(b.getTime()) && b.getMonth() === todayM && b.getDate() === todayD && String(u._id) !== viewerId;
+        })
+        .map((u) => toSngineUser(u, relOpts));
+
+    const formattedPages = pagesDocs.map((p) => ({
+        page_id: String(p._id),
+        page_name: p.slug,
+        page_title: p.name,
+        page_picture: p.avatarUrl || '/images/logo/08.svg',
+        page_cover: p.coverUrl || '',
+        page_description: p.description || p.about || '',
+        page_likes: p.followersCount || 0,
+        page_verified: Boolean(p.isVerified),
+        i_like: false,
+    }));
+
+    const formattedGroups = groupsDocs.map((g) => ({
+        group_id: String(g._id),
+        group_name: g.slug,
+        group_title: g.name,
+        group_picture: g.avatarUrl || '/images/logo/08.svg',
+        group_cover: g.coverUrl || '',
+        group_description: g.description || g.about || '',
+        group_members: g.membersCount || 0,
+        group_privacy: g.privacy || 'public',
+        group_admin: g.creatorId ? String(g.creatorId) : '',
+        i_joined: false,
+    }));
+
+    const formattedEvents = eventsDocs.map((e) => ({
+        event_id: String(e._id),
+        event_title: e.title,
+        event_picture: e.coverUrl || '/images/events/01.jpg',
+        event_cover: e.coverUrl || '/images/events/01.jpg',
+        event_start_date: e.startAt ? new Date(e.startAt).toISOString() : (e.startDate || new Date().toISOString()),
+        event_is_online: Boolean(e.isOnline || /online/i.test(String(e.location || ''))),
+        event_location: e.location || 'Lagos, Nigeria',
+        event_description: e.description || '',
+        event_interested: e.interestedCount || 0,
+        event_going: e.goingCount || 0,
+        i_joined: { is_interested: false },
+    }));
+
+    const formattedBlogs = blogsDocs.map((b) => {
+        const auth = b.authorId && typeof b.authorId === 'object' ? b.authorId : null;
+        const authName = auth ? ([auth.firstName, auth.lastName].filter(Boolean).join(' ') || auth.username) : 'Grovia Editorial';
+        const cat = String(b.category || 'General');
+        const catSlug = encodeURIComponent(cat.toLowerCase().replace(/\s+/g, '-'));
+        const snippet = b.excerpt || String(b.content || '').replace(/<[^>]*>/g, '').trim().slice(0, 140);
+        return {
+            post_id: String(b._id),
+            time: b.createdAt ? new Date(b.createdAt).toISOString() : new Date().toISOString(),
+            views_formatted: fmtNum(b.viewsCount || 0),
+            user_type: 'user',
+            user_id: auth ? String(auth._id) : '',
+            post_author_url: auth ? `/${auth.username}` : '/',
+            post_author_picture: auth?.avatarUrl || '/images/avatar/placeholder.jpg',
+            post_author_name: authName,
+            post_author_verified: Boolean(auth?.isVerifiedBadge || auth?.planTier === 'pro'),
+            blog: {
+                title: b.title || 'Article',
+                title_url: b.slug || String(b._id),
+                parsed_cover: b.coverUrl || '/images/post/3by2/01.jpg',
+                category_id: catSlug,
+                category_url: catSlug,
+                category_name: cat,
+                text_snippet: snippet,
+            },
+        };
+    });
+
+    const formattedAds = adsDocs.map((a) => ({
+        campaign_id: String(a._id),
+        campaign_user_id: a.advertiserId ? String(a.advertiserId) : '',
+        campaign_bidding: a.biddingType || 'click',
+        ads_type: 'sidebar',
+        ads_title: a.title,
+        ads_description: a.content || a.footerNote || '',
+        ads_url: a.ctaUrl || '/ads',
+        ads_image: a.imageUrl || '/images/post/3by2/02.jpg',
+    }));
+
+    const newPeopleList = peopleDocs.map((u) => toSngineUser(u, relOpts));
+    const proMembersList = proDocs.map((u) => toSngineUser(u, relOpts));
 
     return {
         stories,
@@ -586,56 +706,24 @@ async function getNewsfeedSidebarContext(req) {
             text_color: c.textColor,
         })),
         videos_categories: videoCats.map((c) => ({ category_id: String(c._id), category_name: c.name })),
-        new_people: peopleDocs.map((u) => toSngineUser(u, relOpts)),
-        pro_members: proDocs.map((u) => toSngineUser(u, relOpts)),
-        promoted_pages: pagesDocs.map((p) => ({
-            page_id: String(p._id),
-            page_name: p.slug,
-            page_title: p.name,
-            page_picture: p.avatarUrl || '/images/logo/08.svg',
-            page_likes: p.followersCount || 0,
-            page_verified: Boolean(p.isVerified),
-            i_like: false,
-        })),
-        promoted_groups: groupsDocs.map((g) => ({
-            group_id: String(g._id),
-            group_name: g.slug,
-            group_title: g.name,
-            group_picture: g.avatarUrl || '/images/logo/08.svg',
-            group_members: g.membersCount || 0,
-            group_privacy: g.privacy || 'public',
-        })),
-        promoted_events: eventsDocs.map((e) => ({
-            event_id: String(e._id),
-            event_title: e.title,
-            event_cover: e.coverUrl || '/images/events/01.jpg',
-            event_start_date: e.startDate || '',
-            event_interested: e.interestedCount || 0,
-            event_going: e.goingCount || 0,
-        })),
-        latest_blogs: blogsDocs.map((b) => ({
-            post_id: String(b._id),
-            title: b.title,
-            title_url: b.slug || String(b._id),
-            cover: b.coverUrl || '/images/post/3by2/01.jpg',
-            time: b.createdAt ? new Date(b.createdAt).toISOString() : '',
-            category_name: b.category || 'General',
-        })),
-        ads_campaigns: adsDocs.map((a) => ({
-            campaign_id: String(a._id),
-            ads_title: a.title,
-            ads_description: a.content || a.footerNote || '',
-            ads_url: a.ctaUrl || '/ads',
-            ads_image: a.imageUrl || '/images/post/3by2/02.jpg',
-        })),
-        trending_hashtags,
-        birthdays_today: [],
-        boosted_posts: [],
-        boosted_pages: [],
-        boosted_groups: [],
-        boosted_events: [],
-        newsfeed_widgets: [],
-        top_merits_users: [],
+        new_people: nonEmptyOrNull(newPeopleList),
+        pro_members: nonEmptyOrNull(proMembersList),
+        promoted_pages: nonEmptyOrNull(formattedPages),
+        new_pages: nonEmptyOrNull(formattedPages),
+        promoted_groups: nonEmptyOrNull(formattedGroups),
+        new_groups: nonEmptyOrNull(formattedGroups),
+        promoted_events: nonEmptyOrNull(formattedEvents),
+        new_events: nonEmptyOrNull(formattedEvents),
+        latest_blogs: nonEmptyOrNull(formattedBlogs),
+        ads_campaigns: nonEmptyOrNull(formattedAds),
+        trending_hashtags: nonEmptyOrNull(trendingHashtagsList),
+        birthdays_today: nonEmptyOrNull(birthdaysTodayList),
+        boosted_posts: null,
+        boosted_pages: null,
+        boosted_groups: null,
+        boosted_events: null,
+        newsfeed_widgets: null,
+        top_merits_users: null,
     };
 }
 
