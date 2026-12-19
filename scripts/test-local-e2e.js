@@ -875,7 +875,7 @@ function extractCookie(res, prevCookie = '') {
         assert.strictEqual(manifestJson.theme_color, '#ffffff');
         const swRes = await request(port, 'GET', '/sw.js');
         assert.strictEqual(swRes.status, 200);
-        assert.ok(swRes.body.includes('grovia-shell-v1') && swRes.body.includes('babagang-prefetch-v1'), 'Service worker must serve v5 cache-first shell & prefetch cache cleanly at /sw.js');
+        assert.ok(swRes.body.includes('grovia-shell-v2') && swRes.body.includes('babagang-prefetch-v1'), 'Service worker must serve Grovia v2 cache-first shell & prefetch cache cleanly at /sw.js');
         const offlineRes = await request(port, 'GET', '/offline');
         assert.strictEqual(offlineRes.status, 200);
         assert.ok(offlineRes.body.includes('No internet connection') && !offlineRes.body.includes('under maintenance'), 'Offline fallback must show network connection prompt instead of maintenance message');
