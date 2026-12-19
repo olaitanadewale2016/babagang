@@ -1,6 +1,6 @@
-# Babagang
+# Grovia
 
-**Babagang** is a full-stack community, social feed, messaging, events, and creator platform built with **Express 5**, **EJS**, **Bootstrap 5**, **MongoDB (Mongoose)**, **Cloudflare R2**, and **Pusher Channels** — installable as a **Progressive Web App (PWA)** and ready for **Vercel** deployment.
+**Grovia** is a full-stack community, social feed, messaging, events, and creator platform built with **Express 5**, **EJS**, **Bootstrap 5**, **MongoDB (Mongoose)**, **Cloudflare R2**, and **Pusher Channels** — installable as a **Progressive Web App (PWA)** and ready for **Vercel** deployment.
 
 ## Features
 
@@ -31,7 +31,7 @@ controllers/         # SSR & API controllers
 jobs/                # Orphaned media & 24h expired story cleanup jobs
 middleware/          # Auth, RBAC, CSRF, rate limiting, validation, maintenance mode
 models/              # Mongoose schemas & indexes
-public/              # Static assets, CSS (style.css, color.css), JS, PWA manifest & sw.js, Babagang logos
+public/              # Static assets, CSS (style.css, color.css), JS, PWA manifest & sw.js, Grovia logos
 routes/              # /, /auth, /api, /admin, /pusher
 scripts/             # seed.js, dev-local.js, verify-app.js, test-local-e2e.js
 services/            # Feed ranker, recommendations, R2 media, notifications, messaging, translation, Paystack, admin

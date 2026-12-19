@@ -1,5 +1,5 @@
 {
-  "name": "babagang",
+  "name": "grovia",
   "version": "1.0.0",
   "main": "app.js",
   "engines": {
@@ -10,7 +10,7 @@
     "preview": "nodemon app.js",
     "seed": "node scripts/seed.js",
     "dev:local": "node scripts/dev-local.js",
-    "vercel-build": "node -e \"console.log('Babagang Vercel build ready')\""
+    "vercel-build": "node -e \"console.log('Grovia Vercel build ready')\""
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1192.0",

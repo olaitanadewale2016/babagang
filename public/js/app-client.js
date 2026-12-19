@@ -4935,13 +4935,13 @@
       card.className = 'card shadow-lg border p-3 pwa-install-popup';
       card.innerHTML = `
         <div class="d-flex align-items-start gap-2">
-          <img src="/images/pwa/icon-192.png" alt="Babagang" class="rounded-2 flex-shrink-0" style="width:40px;height:40px;object-fit:cover;"/>
+          <img src="/images/pwa/icon-192.png" alt="Grovia" class="rounded-2 flex-shrink-0" style="width:40px;height:40px;object-fit:cover;"/>
           <div class="flex-grow-1 overflow-hidden">
             <div class="d-flex align-items-center justify-content-between gap-2">
-              <h6 class="mb-0 fs-6 fw-semibold">Install Babagang App</h6>
+              <h6 class="mb-0 fs-6 fw-semibold">Install Grovia App</h6>
               <button type="button" class="btn-close btn-close-sm" id="pwaInstallCloseBtn" aria-label="Close" style="font-size:0.65rem;"></button>
             </div>
-            <p class="small text-secondary mb-2 mt-1">${deferredEvent ? 'Add Babagang to your home screen for faster access and instant alerts.' : 'Tap Share <i class="bi bi-box-arrow-up"></i> then "Add to Home Screen" to install.'}</p>
+            <p class="small text-secondary mb-2 mt-1">${deferredEvent ? 'Add Grovia to your home screen for faster access and instant alerts.' : 'Tap Share <i class="bi bi-box-arrow-up"></i> then "Add to Home Screen" to install.'}</p>
             ${deferredEvent ? '<div class="d-flex gap-2"><button type="button" class="btn btn-sm btn-primary" id="pwaInstallActionBtn">Install App</button><button type="button" class="btn btn-sm btn-light" id="pwaInstallLaterBtn">Not now</button></div>' : ''}
           </div>
         </div>
@@ -5506,6 +5506,10 @@
       } catch (err) {
         finishNavProgress(bar);
         if (err && err.name === 'AbortError') return;
+        if (!navigator.onLine) {
+          showToast('No internet connection. Check your network and try again.', 'warning');
+          return;
+        }
         window.location.href = targetHref;
       }
     }

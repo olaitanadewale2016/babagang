@@ -2,7 +2,7 @@
   const _u = typeof currentUser !== 'undefined' && currentUser ? currentUser : {
     firstName: 'Guest', lastName: 'User', fullName: 'Guest User', username: 'guest',
     avatarUrl: '/images/avatar/placeholder.jpg', coverUrl: '/images/bg/01.jpg',
-    headline: 'Join Babagang Community', bio: 'Sign in to connect, share posts, and join events.',
+    headline: 'Join Grovia Community', bio: 'Sign in to connect, share posts, and join events.',
     postsCount: 0, followersCount: 0, followingCount: 0
   };
 %>
@@ -107,7 +107,7 @@
                     <li class="nav-item"><a class="nav-link" href="/help"><%= t('help') %></a></li>
                     <li class="nav-item"><a class="nav-link" href="/privacy-and-terms"><%= t('privacyTerms') %></a></li>
                 </ul>
-                <p class="small text-center mt-1">©<%= typeof currentYear !== 'undefined' ? currentYear : new Date().getFullYear() %> <a class="text-reset" href="/">Babagang</a></p>
+                <p class="small text-center mt-1">©<%= typeof currentYear !== 'undefined' ? currentYear : new Date().getFullYear() %> <a class="text-reset" href="/">Grovia</a></p>
             </div>
         </div>
     </nav>

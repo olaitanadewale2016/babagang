@@ -17,7 +17,8 @@ function maintenanceGuard(req, res, next) {
         return res.status(503).json({ ok: false, error: cfg.maintenanceMessage || 'Under maintenance.' });
     }
     return res.status(503).render('offline', {
-        maintenanceMessage: cfg.maintenanceMessage,
+        isMaintenance: true,
+        maintenanceMessage: cfg.maintenanceMessage || 'Hang on! We are under maintenance!',
     });
 }
 

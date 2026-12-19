@@ -1208,7 +1208,7 @@ router.get('/profile/export', requireAuth, async (req, res) => {
         Album.find({ ownerId: req.user._id }).lean(),
         Message.find({ senderId: req.user._id }).limit(500).lean(),
     ]);
-    res.setHeader('Content-Disposition', `attachment; filename="babagang-data-${req.user.username}.json"`);
+    res.setHeader('Content-Disposition', `attachment; filename="grovia-data-${req.user.username}.json"`);
     res.setHeader('Content-Type', 'application/json');
     return res.send(JSON.stringify({ exportedAt: new Date().toISOString(), user, posts, albums, messages }, null, 2));
 });
@@ -1378,7 +1378,7 @@ router.post('/users/:id/follow', requireAuth, async (req, res) => {
         if (isProtectedAdmin && !allowUnfollowAdmin && !viewerIsAdmin) {
             return res.status(403).json({
                 ok: false,
-                error: 'You cannot unfollow Babagang admin accounts unless permitted by an administrator.',
+                error: 'You cannot unfollow Grovia admin accounts unless permitted by an administrator.',
             });
         }
         await Follow.deleteOne({ _id: existing._id });

@@ -59,7 +59,7 @@ async function seed({ disconnectAfter = true } = {}) {
         {
             firstName: 'Olaitan Emmanuel', lastName: 'Adewale', username: 'olaitanemmanuel', email: 'admin@babagang.app',
             passwordHash: adminPasswordHash, role: 'super_admin', isFounder: true, isVerifiedBadge: true, planTier: 'pro',
-            headline: 'Founder at Babagang', designation: 'Founder', location: 'Lagos, Nigeria',
+            headline: 'Founder at Grovia', designation: 'Founder', location: 'Lagos, Nigeria',
             bio: "Building a smarter, faster, and more connected community across Africa and the diaspora.",
             avatarUrl: '/images/avatar/placeholder.jpg', coverUrl: '/images/bg/05.jpg',
             birthday: new Date(1994, 7, 29), relationshipStatus: 'Single',
@@ -72,7 +72,7 @@ async function seed({ disconnectAfter = true } = {}) {
                 autoplayVideos: true,
             },
             workplaces: [
-                { company: 'Babagang', title: 'Founder', startDate: 'Jan 2024', endDate: 'Present', isCurrent: true },
+                { company: 'Grovia', title: 'Founder', startDate: 'Jan 2024', endDate: 'Present', isCurrent: true },
                 { company: 'Lagos Digital Labs', title: 'Lead Software Architect', startDate: 'May 2018', endDate: 'Dec 2023', isCurrent: false },
             ],
             educations: [
@@ -83,13 +83,13 @@ async function seed({ disconnectAfter = true } = {}) {
         {
             firstName: 'Adaeze', lastName: 'Nwosu', username: 'adaezenwosu', email: 'adaeze@babagang.app',
             passwordHash, role: 'moderator', isVerifiedBadge: true, planTier: 'pro',
-            headline: 'Full Stack Engineer at Babagang', designation: 'Senior Product Engineer', location: 'Victoria Island, Lagos, Nigeria',
+            headline: 'Full Stack Engineer at Grovia', designation: 'Senior Product Engineer', location: 'Victoria Island, Lagos, Nigeria',
             bio: 'Building resilient fintech, community platforms, and creator workflows out of Lagos.',
             avatarUrl: '/images/avatar/member-1.jpg', coverUrl: '/images/bg/01.jpg',
             birthday: new Date(1993, new Date().getMonth(), new Date().getDate()),
             workplaces: [
                 {
-                    company: 'Babagang',
+                    company: 'Grovia',
                     title: 'Senior Product Engineer',
                     startDate: `${new Date().toLocaleString('en-US', { month: 'short' })} ${new Date().getFullYear() - 3}`,
                     endDate: 'Present',
@@ -101,13 +101,13 @@ async function seed({ disconnectAfter = true } = {}) {
         {
             firstName: 'Tunde', lastName: 'Bakare', username: 'tundebakare', email: 'tunde@babagang.app',
             passwordHash, role: 'editor', isVerifiedBadge: true,
-            headline: 'Community Editor at Babagang Media', designation: 'Community Editor', location: 'Wuse II, Abuja, Nigeria',
+            headline: 'Community Editor at Grovia Media', designation: 'Community Editor', location: 'Wuse II, Abuja, Nigeria',
             bio: 'Spotlighting African creators, tech builders, culture, and community conversations.',
             avatarUrl: '/images/avatar/member-2.jpg', coverUrl: '/images/bg/02.jpg',
             birthday: new Date(1995, new Date(Date.now() + 4 * 86400000).getMonth(), new Date(Date.now() + 4 * 86400000).getDate()),
             workplaces: [
                 {
-                    company: 'Babagang Media',
+                    company: 'Grovia Media',
                     title: 'Lead Content Strategist',
                     startDate: `${new Date().toLocaleString('en-US', { month: 'short' })} ${new Date().getFullYear() - 5}`,
                     endDate: 'Present',
@@ -224,9 +224,9 @@ async function seed({ disconnectAfter = true } = {}) {
     const page = await Page.create({
         ownerId: sam._id,
         roles: [{ userId: sam._id, role: 'owner' }],
-        pageName: 'Babagang Engineering',
+        pageName: 'Grovia Engineering',
         slug: 'babagang-engineering',
-        displayName: 'Babagang Engineering',
+        displayName: 'Grovia Engineering',
         email: 'engineering@babagang.app',
         category: 'Technology',
         about: 'Building full-stack web apps, fast cloud media pipelines, and community tools.',
@@ -324,7 +324,7 @@ async function seed({ disconnectAfter = true } = {}) {
             authorId: sam._id,
             pageId: page._id,
             type: 'text',
-            content: 'Official release notes from Babagang Engineering: faster media uploads, live polls, and improved community pages.',
+            content: 'Official release notes from Grovia Engineering: faster media uploads, live polls, and improved community pages.',
             audience: 'public',
             category: 'news',
             createdAt: new Date(nowFeed - 2.5 * 60 * 60 * 1000),
@@ -563,7 +563,7 @@ async function seed({ disconnectAfter = true } = {}) {
             eventTypeLabel: 'Public',
             entryFeeLabel: 'Paid',
             ticketPrice: '$49.00',
-            organizerName: 'Babagang Events',
+            organizerName: 'Grovia Events',
             coverUrl: '/images/events/01.jpg',
             goingCount: 4,
             interestedCount: 45,
@@ -670,7 +670,7 @@ async function seed({ disconnectAfter = true } = {}) {
             eventTypeLabel: 'Online',
             entryFeeLabel: 'Free',
             ticketPrice: 'Free',
-            organizerName: 'Babagang Engineering',
+            organizerName: 'Grovia Engineering',
             coverUrl: '/images/events/04.jpg',
             goingCount: 3,
             interestedCount: 65,
@@ -753,13 +753,13 @@ async function seed({ disconnectAfter = true } = {}) {
             { userId: sam._id, role: 'member' },
             { userId: lori._id, role: 'member' },
         ],
-        lastMessageText: 'Welcome to real-time messaging on Babagang!',
+        lastMessageText: 'Welcome to real-time messaging on Grovia!',
         lastSenderId: lori._id,
     });
     await Message.create({
         conversationId: conv._id,
         senderId: lori._id,
-        body: 'Welcome to real-time messaging on Babagang!',
+        body: 'Welcome to real-time messaging on Grovia!',
         readBy: [lori._id],
     });
 
@@ -807,7 +807,7 @@ async function seed({ disconnectAfter = true } = {}) {
             title: 'Enabling Two-Factor Authentication (2FA)',
             slug: 'enabling-two-factor-authentication',
             section: 'account_setup',
-            summary: 'Secure your Babagang account with an authenticator app.',
+            summary: 'Secure your Grovia account with an authenticator app.',
             bodyHtml: '<p>Go to Settings > Privacy and safety > Use two-factor authentication to scan your QR code.</p>',
         },
     ]);
@@ -939,7 +939,7 @@ async function seed({ disconnectAfter = true } = {}) {
         { upsert: true }
     );
 
-    console.log('[Seed] Successfully seeded Babagang full-stack data!');
+    console.log('[Seed] Successfully seeded Grovia full-stack data!');
     console.log('[Seed] Super Admin login: admin@babagang.app / megamisAma@#');
     console.log('[Seed] Moderator login:   adaeze@babagang.app / Social@1234');
     console.log('[Seed] Editor login:      tunde@babagang.app  / Social@1234');

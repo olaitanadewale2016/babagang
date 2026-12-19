@@ -705,7 +705,7 @@ router.delete('/cms/help/:id', requirePermission(PERMISSIONS.CMS_HELP_MANAGE), a
 });
 
 router.post('/cms/sponsored', requirePermission(PERMISSIONS.CMS_SPONSORED_MANAGE), async (req, res) => {
-    const sponsorName = sanitizePlain(req.body.sponsorName || 'Babagang Partner', 100);
+    const sponsorName = sanitizePlain(req.body.sponsorName || 'Grovia Partner', 100);
     const content = sanitizePlain(req.body.content, 1000);
     if (!content) return res.status(400).json({ ok: false, error: 'Sponsored content required.' });
     const post = await Post.create({

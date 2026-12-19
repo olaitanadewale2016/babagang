@@ -221,7 +221,7 @@ async function beginTwoFactorSetup(userId) {
     if (!user) throw new Error('User not found.');
     const { authenticator, QRCode } = getTwoFactorTools();
     const secret = authenticator.generateSecret();
-    const otpauthUri = authenticator.keyuri(user.email, 'Babagang', secret);
+    const otpauthUri = authenticator.keyuri(user.email, 'Grovia', secret);
     const qrDataUrl = await QRCode.toDataURL(otpauthUri);
     return { secret, otpauthUri, qrDataUrl };
 }

@@ -39,7 +39,7 @@ const env = {
         port: toInt(process.env.SMTP_PORT, 587),
         user: process.env.SMTP_USER || '',
         pass: process.env.SMTP_PASS || '',
-        from: process.env.SMTP_FROM || 'Babagang <no-reply@babagang.app>',
+        from: process.env.SMTP_FROM || 'Grovia <no-reply@babagang.app>',
     },
 
     paystack: {

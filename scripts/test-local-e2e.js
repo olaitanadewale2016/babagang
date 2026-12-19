@@ -824,19 +824,19 @@ function extractCookie(res, prevCookie = '') {
         assert.ok(!homeNavRes.body.includes('modalLanguageSelect') && /<\/header>\s*<!-- Header END -->\s*<main>/i.test(homeNavRes.body), 'No blocking element should sit between </header> and <main> so header.fixed-top + main keeps top spacing for stories');
         assert.ok(homeNavRes.body.includes('mb-3 mb-lg-0'), 'Mobile search wrapper must include bottom spacing (mb-3 mb-lg-0)');
         assert.ok(homeNavRes.body.includes('<span class="d-none d-sm-inline">Photo</span>'), 'Composer toolbar buttons must hide text labels on small mobile screens');
-        assert.ok(/©\s*20\d{2}\s*<a[^>]*>Babagang/i.test(homeNavRes.body) && homeNavRes.body.includes(`©${expectedYear}`) && !/©\s*20\d{2}[^<]*StackBros/i.test(homeNavRes.body), 'Copyright year must dynamically use current year Babagang');
-        assert.ok(homeNavRes.body.includes('/images/logo.svg') && homeNavRes.body.includes('/images/logo-dark.svg'), 'Navbar must include Babagang light & dark logos');
+        assert.ok(/©\s*20\d{2}\s*<a[^>]*>Grovia/i.test(homeNavRes.body) && homeNavRes.body.includes(`©${expectedYear}`) && !/©\s*20\d{2}[^<]*StackBros/i.test(homeNavRes.body), 'Copyright year must dynamically use current year Grovia');
+        assert.ok(homeNavRes.body.includes('/images/logo.svg') && homeNavRes.body.includes('/images/logo-dark.svg'), 'Navbar must include Grovia light & dark logos');
         const feedIdx = homeNavRes.body.indexOf('id="feedPostsContainer"');
         const storiesIdx = homeNavRes.body.indexOf('id="inlineSuggestedStoriesBlock"');
         const sentinelIdx = homeNavRes.body.indexOf('id="feedInfiniteSentinel"');
         assert.ok(feedIdx > -1 && storiesIdx > feedIdx && (sentinelIdx === -1 || storiesIdx < sentinelIdx), 'Suggested stories must render inline inside #feedPostsContainer above infinite scroll sentinel');
 
         const authAdvanceRes = await request(port, 'GET', '/sign-in-advance');
-        assert.ok(/©\s*20\d{2}\s*<a[^>]*>Babagang/i.test(authAdvanceRes.body) && authAdvanceRes.body.includes(`©${expectedYear}`) && !authAdvanceRes.body.includes('StackBros'), 'Auth screen copyright must dynamically use current year Babagang');
-        assert.ok(authAdvanceRes.body.includes('/images/logo.svg') && authAdvanceRes.body.includes('alt="Babagang"'), 'Auth screen must display Babagang logo');
+        assert.ok(/©\s*20\d{2}\s*<a[^>]*>Grovia/i.test(authAdvanceRes.body) && authAdvanceRes.body.includes(`©${expectedYear}`) && !authAdvanceRes.body.includes('StackBros'), 'Auth screen copyright must dynamically use current year Grovia');
+        assert.ok(authAdvanceRes.body.includes('/images/logo.svg') && authAdvanceRes.body.includes('alt="Grovia"'), 'Auth screen must display Grovia logo');
 
         const signUpAdvRes = await request(port, 'GET', '/sign-up-advance');
-        assert.ok(signUpAdvRes.body.includes('/images/logo.svg') && signUpAdvRes.body.includes('Babagang'), 'Sign-up advance screen must display Babagang logo');
+        assert.ok(signUpAdvRes.body.includes('/images/logo.svg') && signUpAdvRes.body.includes('Grovia'), 'Sign-up advance screen must display Grovia logo');
 
         // Verify Group page avatar-stack spacing & FR localization across Pages, Events, and Groups
         const frGroupsRes = await request(port, 'GET', '/groups', { Cookie: `${tuCookie}; social_lang=fr` });
@@ -871,11 +871,14 @@ function extractCookie(res, prevCookie = '') {
         const manifestRes = await request(port, 'GET', '/manifest.webmanifest');
         assert.strictEqual(manifestRes.status, 200);
         const manifestJson = JSON.parse(manifestRes.body);
-        assert.strictEqual(manifestJson.name, 'Babagang');
+        assert.strictEqual(manifestJson.name, 'Grovia');
         assert.strictEqual(manifestJson.theme_color, '#ffffff');
         const swRes = await request(port, 'GET', '/sw.js');
         assert.strictEqual(swRes.status, 200);
-        assert.ok(swRes.body.includes('babagang-shell-v4') && swRes.body.includes('babagang-prefetch-v1'), 'Service worker must serve v4 cache-first shell & prefetch cache cleanly at /sw.js');
+        assert.ok(swRes.body.includes('grovia-shell-v1') && swRes.body.includes('babagang-prefetch-v1'), 'Service worker must serve v5 cache-first shell & prefetch cache cleanly at /sw.js');
+        const offlineRes = await request(port, 'GET', '/offline');
+        assert.strictEqual(offlineRes.status, 200);
+        assert.ok(offlineRes.body.includes('No internet connection') && !offlineRes.body.includes('under maintenance'), 'Offline fallback must show network connection prompt instead of maintenance message');
         assert.ok(homeNavRes.body.includes('type="speculationrules"') && !homeNavRes.body.includes('feed-single-photo-wrap'), 'Views must include speculationrules for instant navigation and unconstrained feed images');
         assert.ok(homeNavRes.body.includes('viewport-fit=cover') && homeNavRes.body.includes('pwa-status-bar-shield'), 'PWA views must fill top status bar cleanly on iOS and Android');
 

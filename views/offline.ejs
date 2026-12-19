@@ -420,9 +420,26 @@
 </svg>
                     <!-- SVG END -->
                 </figure>
-                <!-- Offline info -->
+                <!-- Offline / Maintenance info -->
+                <% const _isMaint = typeof isMaintenance !== 'undefined' && Boolean(isMaintenance); %>
+                <% if (_isMaint) { %>
                 <h1 class="mb-2 display-5 mt-5"><%= typeof maintenanceMessage !== 'undefined' && maintenanceMessage ? maintenanceMessage : 'Hang on! We are under maintenance!' %></h1>
-                <p class="col-sm-8 mx-auto">We apologize for any inconvenience caused. We've almost done.</p>
+                <p class="col-sm-8 mx-auto text-secondary">We are performing scheduled upgrades and will be right back shortly.</p>
+                <% } else { %>
+                <div class="mt-4 mb-2">
+                    <span class="badge bg-warning bg-opacity-10 text-warning px-3 py-2 rounded-pill">
+                        <i class="bi bi-wifi-off me-1"></i> No internet connection
+                    </span>
+                </div>
+                <h1 class="mb-2 h2 mt-3"><%= typeof offlineTitle !== 'undefined' && offlineTitle ? offlineTitle : "You're offline" %></h1>
+                <p class="col-sm-8 mx-auto text-secondary"><%= typeof offlineSubtitle !== 'undefined' && offlineSubtitle ? offlineSubtitle : 'Please check your internet connection and try again.' %></p>
+                <div class="d-flex justify-content-center gap-2 mt-3">
+                    <button type="button" class="btn btn-primary" onclick="window.location.reload()">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Try again
+                    </button>
+                    <a href="/" class="btn btn-light">Go home</a>
+                </div>
+                <% } %>
             </div>
             <!-- Offline START -->
         </div>

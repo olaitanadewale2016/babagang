@@ -1,5 +1,5 @@
-/* Babagang Service Worker — Offline Shell, Prefetch Warm Cache & Fast Asset Caching */
-const CACHE_NAME = 'babagang-shell-v4';
+/* Grovia Service Worker — Offline Shell, Prefetch Warm Cache & Cache-First Static Assets */
+const CACHE_NAME = 'grovia-shell-v1';
 const PREFETCH_CACHE = 'babagang-prefetch-v1';
 const PREFETCH_TTL_MS = 15000;
 const OFFLINE_URL = '/offline';

@@ -1389,7 +1389,9 @@ route.get('/privacy-and-terms', async (req, res, next) => {
 
 route.get('/offline', (req, res) => {
     res.render('offline', {
-        maintenanceMessage: req.platformConfig?.maintenanceMessage || 'Hang on! We are under maintenance!',
+        isMaintenance: false,
+        offlineTitle: "You're offline",
+        offlineSubtitle: 'Please check your internet connection and tap Try again once you reconnect.',
     });
 });
 

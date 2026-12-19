@@ -33,7 +33,7 @@ async function sendVerificationEmail(user, token) {
     const verifyUrl = `${env.appUrl}/auth/verify-email/${token}`;
     return sendMail({
         to: user.email,
-        subject: 'Verify your Babagang account',
+        subject: 'Verify your Grovia account',
         html: `<p>Hi ${user.firstName},</p><p>Verify your email by clicking: <a href="${verifyUrl}">${verifyUrl}</a></p>`,
         text: `Hi ${user.firstName}, verify your email: ${verifyUrl}`,
     });
@@ -43,7 +43,7 @@ async function sendPasswordResetEmail(user, token) {
     const resetUrl = `${env.appUrl}/reset-password/${token}`;
     return sendMail({
         to: user.email,
-        subject: 'Reset your Babagang password',
+        subject: 'Reset your Grovia password',
         html: `<p>Hi ${user.firstName},</p><p>Reset your password here (valid for 1 hour): <a href="${resetUrl}">${resetUrl}</a></p>`,
         text: `Hi ${user.firstName}, reset your password: ${resetUrl}`,
     });
