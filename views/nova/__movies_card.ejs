@@ -15,8 +15,12 @@
   </a>
   <div class="mt-3 min-w-0">
     <a class="block truncate text-[15px] font-semibold text-base-content! hover:text-primary!" href="<%- (L.system?.["system_url"]) ?? '' %>/movie/<%- (L._movie?.["movie_id"]) ?? '' %>/<%- (L._movie?.["movie_url"]) ?? '' %>" title="<%- (L._movie?.["title"]) ?? '' %>"><%- (L._movie?.["title"]) ?? '' %></a>
-    <div class="mt-1 flex items-center gap-1.5 text-[13px] text-base-content/60">
+    <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[13px] text-base-content/60">
       <span><% if (L._movie?.["release_year"]) { %><%- (L._movie?.["release_year"]) ?? '' %><% } else { %><%- (__("N/A")) ?? '' %><% } %></span>
+      <% if (L._movie?.["duration_text"]) { %>
+        <span aria-hidden="true">&middot;</span>
+        <span><%- (L._movie?.["duration_text"]) ?? '' %></span>
+      <% } %>
       <span aria-hidden="true">&middot;</span>
       <span class="flex items-center gap-1 font-medium text-base-content/70">
         <span class="icon-[tabler--eye] size-4" aria-hidden="true"></span>

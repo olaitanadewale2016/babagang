@@ -4,8 +4,15 @@ const { Conversation, Message, User, UserSocialMeta } = require('../../models');
 const { CHANNELS, triggerEvent } = require('../../config/pusher');
 const { translateBiDirectional } = require('../../services/translationService');
 const { isOid, toSngineUser } = require('../../services/sngineCoreService');
+const {
+    decodeStickersInHtml,
+    isStickerOnlyText,
+    isEmojiOnlyText,
+    formatStickerPreviewText,
+    getStickers,
+} = require('../../services/stickerService');
 
-function formatMessage(m, viewerId, viewerLang = 'en') {
+function formatMessage(m, viewerId, viewerLang = 'en', stickers = null) {
     const sender = m.senderId && typeof m.senderId === 'object' ? m.senderId : {};
     const senderId = String(sender._id || m.senderId || '');
     let bodyText = m.body || m.text || '';
@@ -16,8 +23,12 @@ function formatMessage(m, viewerId, viewerLang = 'en') {
         ? `${sender.firstName} ${sender.lastName || ''}`.trim()
         : (sender.username || 'Member');
     const isMine = Boolean(viewerId && senderId === String(viewerId));
-    const mediaUrl = m.mediaUrl || '';
-    const isVideo = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(mediaUrl);
+    const mediaUrl = String(m.mediaUrl || '').trim();
+    const isVideo = Boolean(mediaUrl && /\.(mp4|webm|mov|m4v)(\?|$)/i.test(mediaUrl));
+    const isAudio = Boolean(mediaUrl && /\.(mp3|ogg|wav|m4a|opus|aac)(\?|$)/i.test(mediaUrl));
+    const renderedHtml = bodyText ? decodeStickersInHtml(bodyText, { stickers }) : '';
+    const stickerOnly = Boolean(bodyText && isStickerOnlyText(bodyText));
+    const emojiOnly = Boolean(!stickerOnly && bodyText && isEmojiOnlyText(bodyText));
 
     return {
         message_id: String(m._id),
@@ -26,18 +37,21 @@ function formatMessage(m, viewerId, viewerLang = 'en') {
         user_name: sender.username || 'member',
         user_fullname: fullName,
         user_picture: sender.avatarUrl || '/images/avatar/placeholder.jpg',
-        message: bodyText,
-        message_orginal: bodyText,
+        message: renderedHtml,
+        message_orginal: formatStickerPreviewText(bodyText),
         message_orginal_decoded: bodyText,
-        image: !isVideo ? mediaUrl : '',
+        message_sticker_only: stickerOnly,
+        message_emoji_only: emojiOnly,
+        image: (!isVideo && !isAudio && mediaUrl) ? mediaUrl : '',
         video: isVideo ? mediaUrl : '',
-        voice_note: '',
+        voice_note: isAudio ? mediaUrl : '',
         gif: '',
-        media: mediaUrl
+        media: (mediaUrl && !isAudio)
             ? {
                 items: [{
                     media_id: String(m._id),
                     type: isVideo ? 'video' : 'image',
+                    media_type: isVideo ? 'video' : 'image',
                     source: mediaUrl,
                     url: mediaUrl,
                 }],
@@ -66,6 +80,23 @@ function formatConversation(conv, viewerId, messagesList = null) {
     const link = primary.username || '';
     const formattedMsgs = Array.isArray(messagesList) ? messagesList : [];
     const lastSeenMsg = formattedMsgs.slice().reverse().find((m) => m.is_mine && m.seen);
+    const lastMsgItem = formattedMsgs.length ? formattedMsgs[formattedMsgs.length - 1] : null;
+    const lastTime = (lastMsgItem && lastMsgItem.time)
+        || (conv.lastMessageAt ? new Date(conv.lastMessageAt).toISOString() : new Date().toISOString());
+    const lastPreviewText = formatStickerPreviewText(conv.lastMessageText || (lastMsgItem ? lastMsgItem.message_orginal_decoded : ''));
+    const lastMessageObj = lastMsgItem || {
+        message_id: '',
+        user_id: conv.lastSenderId ? String(conv.lastSenderId) : '',
+        message: lastPreviewText,
+        message_orginal: lastPreviewText,
+        message_orginal_decoded: lastPreviewText,
+        image: '',
+        video: '',
+        voice_note: '',
+        gif: '',
+        media: null,
+        time: lastTime,
+    };
 
     return {
         conversation_id: String(conv._id),
@@ -81,9 +112,11 @@ function formatConversation(conv, viewerId, messagesList = null) {
         user_online: isOnline,
         user_is_online: isOnline,
         user_last_seen: lastSeen,
-        last_message: conv.lastMessageText || '',
-        message: conv.lastMessageText || '',
-        time: conv.lastMessageAt ? new Date(conv.lastMessageAt).toISOString() : new Date().toISOString(),
+        last_message_id: lastMessageObj.message_id || '',
+        last_message: lastMessageObj,
+        last_message_text: lastPreviewText,
+        message: lastPreviewText,
+        time: lastTime,
         seen: true,
         color: conv.color || '#0f6fec',
         last_seen_message_id: lastSeenMsg ? lastSeenMsg.message_id : null,
@@ -170,7 +203,7 @@ async function handleChatAjax(req, res) {
                     readBy: [viewer._id],
                 });
 
-                conv.lastMessageText = text || '[Attachment]';
+                conv.lastMessageText = formatStickerPreviewText(text) || '[Attachment]';
                 conv.lastMessageAt = new Date();
                 conv.lastSenderId = viewer._id;
                 await conv.save();
@@ -196,11 +229,12 @@ async function handleChatAjax(req, res) {
                     }
                 }
 
-                const [populatedConv, populatedMsg] = await Promise.all([
+                const [populatedConv, populatedMsg, stickers] = await Promise.all([
                     Conversation.findById(conv._id).populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt').lean(),
                     Message.findById(msg._id).populate('senderId', 'firstName lastName username avatarUrl').lean(),
+                    getStickers(),
                 ]);
-                const fmtMsg = formatMessage(populatedMsg, viewer._id, req.viewerLang || 'en');
+                const fmtMsg = formatMessage(populatedMsg, viewer._id, req.viewerLang || 'en', stickers);
                 const fmtConv = formatConversation(populatedConv, viewer._id, [fmtMsg]);
                 const msgHtml = res.renderNovaHtml('__feeds_message.tpl', { message: fmtMsg, conversation: fmtConv, is_me: true });
 
@@ -252,7 +286,8 @@ async function handleChatAjax(req, res) {
                     .limit(80)
                     .lean();
                 await Message.updateMany({ conversationId: conv._id, readBy: { $ne: viewer._id } }, { $addToSet: { readBy: viewer._id } }).catch(() => {});
-                const fmtMsgs = msgs.map((m) => formatMessage(m, viewer._id, req.viewerLang || 'en'));
+                const stickers = await getStickers();
+                const fmtMsgs = msgs.map((m) => formatMessage(m, viewer._id, req.viewerLang || 'en', stickers));
                 const fmtConv = formatConversation(conv, viewer._id, fmtMsgs);
                 const messagesHtml = res.renderNovaHtml('ajax.chat.conversation.messages.tpl', { conversation: fmtConv });
 
@@ -291,7 +326,8 @@ async function handleChatAjax(req, res) {
                     .limit(80)
                     .lean();
                 await Message.updateMany({ conversationId: cid, readBy: { $ne: viewer._id } }, { $addToSet: { readBy: viewer._id } }).catch(() => {});
-                const fmtMsgs = msgs.map((m) => formatMessage(m, viewer._id, req.viewerLang || 'en'));
+                const stickers = await getStickers();
+                const fmtMsgs = msgs.map((m) => formatMessage(m, viewer._id, req.viewerLang || 'en', stickers));
                 const fmtConv = formatConversation(conv, viewer._id, fmtMsgs);
                 const primaryUser = fmtConv.user_id && isOid(fmtConv.user_id)
                     ? await User.findById(fmtConv.user_id).lean()
@@ -409,7 +445,7 @@ async function handleChatAjax(req, res) {
                     .lean();
                 const conversations = convDocs
                     .map((c) => formatConversation(c, viewer._id))
-                    .filter((c) => !re || re.test(c.name) || re.test(c.last_message));
+                    .filter((c) => !re || re.test(c.name) || re.test(c.last_message_text || ''));
                 const html = res.renderNovaHtml('ajax.chat.search.tpl', {
                     conversations,
                     query: q,

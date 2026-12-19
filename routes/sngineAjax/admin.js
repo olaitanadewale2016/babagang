@@ -4,6 +4,7 @@ const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { hasMinRole } = require('../../config/permissions');
 const { invalidateLanguageCache } = require('../../middleware/sngineContext');
+const { invalidateStickersCache } = require('../../services/stickerService');
 const {
     User,
     Role,
@@ -182,7 +183,7 @@ async function handleDeleteNode(req) {
         game: () => Game.deleteOne({ _id: id }),
         games_genre: () => SystemCatalog.deleteOne({ _id: id }),
         gift: () => Gift.deleteOne({ _id: id }),
-        sticker: () => MediaCatalog.deleteOne({ _id: id }),
+        sticker: async () => { await MediaCatalog.deleteOne({ _id: id }); invalidateStickersCache(); },
         colored_pattern: () => MediaCatalog.deleteOne({ _id: id }),
         story_music: () => MediaCatalog.deleteOne({ _id: id }),
         custom_field: () => CustomField.deleteOne({ _id: id }),
@@ -676,8 +677,15 @@ async function handleAdminAjax(req, res) {
             }
 
             case 'stickers': {
-                await MediaCatalog.create({ catalogType: 'sticker', image: req.body.image || '/nova/images/reactions/yay.png' });
-                return res.json({ callback: 'window.location.reload();' });
+                const img = String(req.body.image || '/nova/images/stickers/1.png').trim();
+                if (isOid(id)) {
+                    await MediaCatalog.updateOne({ _id: id, catalogType: 'sticker' }, { $set: { image: img } });
+                } else {
+                    const count = await MediaCatalog.countDocuments({ catalogType: 'sticker' });
+                    await MediaCatalog.create({ catalogType: 'sticker', title: `Sticker ${count + 1}`, image: img, order: count + 1 });
+                }
+                invalidateStickersCache();
+                return res.json({ callback: 'window.location.href = "/admincp/stickers";' });
             }
 
             case 'stories': {
@@ -782,20 +790,36 @@ async function handleAdminAjax(req, res) {
                         resolvedGenres.push(gVal);
                     }
                 }
-                const srcUrl = String(req.body.source_url || req.body.source || '').trim();
+                const srcUpload = String(req.body.source_upload || '').trim();
+                const srcUrl = srcUpload || String(req.body.source_url || req.body.source || '').trim();
+                const parseDurationMins = (val) => {
+                    const s = String(val ?? '').trim();
+                    if (!s) return 0;
+                    const hm = s.match(/^(\d+)\s*h(?:\s*(\d+)\s*m?)?$/i);
+                    if (hm) return (Number(hm[1]) * 60) + Number(hm[2] || 0);
+                    const colon = s.match(/^(\d+):(\d+)$/);
+                    if (colon) return (Number(colon[1]) * 60) + Number(colon[2]);
+                    return Math.max(0, Math.round(Number(s.replace(/[^\d.]/g, '')) || 0));
+                };
+                const sourceType = srcUpload
+                    ? 'uploaded'
+                    : (/youtube|youtu\.be/i.test(srcUrl) ? 'youtube' : (/vimeo/i.test(srcUrl) ? 'vimeo' : 'link'));
                 const payload = {
                     title,
                     slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `movie-${Date.now()}`,
                     description: String(req.body.description || ''),
                     source: srcUrl,
-                    sourceType: /youtube|youtu\.be/i.test(srcUrl) ? 'youtube' : (/vimeo/i.test(srcUrl) ? 'vimeo' : 'iframe'),
+                    sourceType,
                     poster: String(req.body.poster || '/images/events/02.jpg'),
+                    cover: String(req.body.cover || req.body.poster || '/images/events/02.jpg'),
+                    imdbUrl: String(req.body.imdb_url || '').trim(),
                     stars: String(req.body.stars || ''),
                     releaseYear: Number(req.body.release_year || new Date().getFullYear()),
-                    duration: Number(req.body.duration || 0),
+                    duration: parseDurationMins(req.body.duration),
                     genres: resolvedGenres,
                     isPaid: parseBool(req.body.is_paid),
                     price: Math.max(0, Number(req.body.price || 0)),
+                    availableFor: Math.max(0, Number(req.body.available_for || 0)),
                 };
                 if (isOid(id)) await Movie.updateOne({ _id: id }, { $set: payload });
                 else await Movie.create(payload);

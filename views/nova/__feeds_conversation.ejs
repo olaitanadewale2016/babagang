@@ -26,7 +26,7 @@
             <span class="truncate" title="<%- (L.conversation?.["search_message"]?.["message_orginal"]) ?? '' %>"><%- (L.conversation?.["search_message"]?.["message_orginal"]) ?? '' %></span>
           </span>
         <% } else { %>
-          <span class="text mt-0.5 block min-w-0 grow truncate text-[13px] text-base-content/60 group-[.unread]/thread:font-medium group-[.unread]/thread:text-base-content" title="<% if (L.conversation?.["last_message"]?.["image"] != "") { %> <%- (__("Photo")) ?? '' %> <% } else if (L.conversation?.["last_message"]?.["video"] != "") { %> <%- (__("Video")) ?? '' %> <% } else if (L.conversation?.["last_message"]?.["media"]?.["files_count"] > 0) { %> <% if (L.conversation?.["last_message"]?.["media"]?.["files_count"] > 1) { %><%- (L.conversation?.["last_message"]?.["media"]?.["files_count"]) ?? '' %> <%- (__("Files")) ?? '' %><% } else { %><%- (__("File")) ?? '' %><% } %> <% } else if (L.conversation?.["last_message"]?.["voice_note"] != "") { %> <%- (__("Voice Message")) ?? '' %> <% } else if (!empty(L.conversation?.["last_message"]?.["gif"])) { %> GIF <% } else if (L.conversation?.["last_message"]?.["post"]) { %> <%- (__("Product")) ?? '' %> <% } else if (L.conversation?.["last_message"]?.["call"]) { %> <% if (L.conversation?.["last_message"]?.["call"]?.["status"] == "missed" && L.conversation?.["last_message"]?.["user_id"] != L.user?._data?.["user_id"]) { %><% if (L.conversation?.["last_message"]?.["call"]?.["is_video"]) { %><%- (__("Missed video call")) ?? '' %><% } else { %><%- (__("Missed audio call")) ?? '' %><% } %><% } else if (L.conversation?.["last_message"]?.["call"]?.["is_video"]) { %><%- (__("Video call")) ?? '' %><% } else { %><%- (__("Audio call")) ?? '' %><% } %> <% } else if (L.conversation?.["last_message"]?.["message"] != "") { %> <%- (L.conversation?.["last_message"]?.["message_orginal"]) ?? '' %> <% } %>">
+          <span class="text mt-0.5 block min-w-0 grow truncate text-[13px] text-base-content/60 group-[.unread]/thread:font-medium group-[.unread]/thread:text-base-content" title="<% if (!empty(L.conversation?.["last_message"]?.["image"])) { %> <%- (__("Photo")) ?? '' %> <% } else if (!empty(L.conversation?.["last_message"]?.["video"])) { %> <%- (__("Video")) ?? '' %> <% } else if (L.conversation?.["last_message"]?.["media"]?.["files_count"] > 0) { %> <% if (L.conversation?.["last_message"]?.["media"]?.["files_count"] > 1) { %><%- (L.conversation?.["last_message"]?.["media"]?.["files_count"]) ?? '' %> <%- (__("Files")) ?? '' %><% } else { %><%- (__("File")) ?? '' %><% } %> <% } else if (!empty(L.conversation?.["last_message"]?.["voice_note"])) { %> <%- (__("Voice Message")) ?? '' %> <% } else if (!empty(L.conversation?.["last_message"]?.["gif"])) { %> GIF <% } else if (L.conversation?.["last_message"]?.["post"]) { %> <%- (__("Product")) ?? '' %> <% } else if (L.conversation?.["last_message"]?.["call"]) { %> <% if (L.conversation?.["last_message"]?.["call"]?.["status"] == "missed" && L.conversation?.["last_message"]?.["user_id"] != L.user?._data?.["user_id"]) { %><% if (L.conversation?.["last_message"]?.["call"]?.["is_video"]) { %><%- (__("Missed video call")) ?? '' %><% } else { %><%- (__("Missed audio call")) ?? '' %><% } %><% } else if (L.conversation?.["last_message"]?.["call"]?.["is_video"]) { %><%- (__("Video call")) ?? '' %><% } else { %><%- (__("Audio call")) ?? '' %><% } %> <% } else if (!empty(L.conversation?.["last_message"]?.["message"])) { %> <%- (L.conversation?.["last_message"]?.["message_orginal"]) ?? '' %> <% } %>">
             <% if ((L.conversation?.["last_message"]?.["media"]?.["photos_count"] > 0 || L.conversation?.["last_message"]?.["media"]?.["videos_count"] > 0) && L.conversation?.["last_message"]?.["media"]?.["files_count"] > 0) { %>
               <span class="icon-[tabler--paperclip] me-1 inline-block size-3.5 align-text-bottom" aria-hidden="true"></span><%- (L.conversation?.["last_message"]?.["media"]?.["photos_count"] + L.conversation?.["last_message"]?.["media"]?.["videos_count"] + L.conversation?.["last_message"]?.["media"]?.["files_count"]) ?? '' %> <%- (__("Media")) ?? '' %>
             <% } else if (L.conversation?.["last_message"]?.["media"]?.["photos_count"] > 0 && L.conversation?.["last_message"]?.["media"]?.["videos_count"] > 0) { %>
@@ -37,13 +37,13 @@
               <span class="icon-[tabler--video] me-1 inline-block size-3.5 align-text-bottom" aria-hidden="true"></span><%- (L.conversation?.["last_message"]?.["media"]?.["videos_count"]) ?? '' %> <%- (__("Videos")) ?? '' %>
             <% } else if (L.conversation?.["last_message"]?.["media"]?.["files_count"] > 1) { %>
               <span class="icon-[tabler--paperclip] me-1 inline-block size-3.5 align-text-bottom" aria-hidden="true"></span><%- (L.conversation?.["last_message"]?.["media"]?.["files_count"]) ?? '' %> <%- (__("Files")) ?? '' %>
-            <% } else if (L.conversation?.["last_message"]?.["image"] != "") { %>
+            <% } else if (!empty(L.conversation?.["last_message"]?.["image"])) { %>
               <span class="icon-[tabler--photo] me-1 inline-block size-3.5 align-text-bottom" aria-hidden="true"></span><%- (__("Photo")) ?? '' %>
-            <% } else if (L.conversation?.["last_message"]?.["video"] != "") { %>
+            <% } else if (!empty(L.conversation?.["last_message"]?.["video"])) { %>
               <span class="icon-[tabler--video] me-1 inline-block size-3.5 align-text-bottom" aria-hidden="true"></span><%- (__("Video")) ?? '' %>
             <% } else if (L.conversation?.["last_message"]?.["media"]?.["files_count"] > 0) { %>
               <span class="icon-[tabler--paperclip] me-1 inline-block size-3.5 align-text-bottom" aria-hidden="true"></span><%- (__("File")) ?? '' %>
-            <% } else if (L.conversation?.["last_message"]?.["voice_note"] != "") { %>
+            <% } else if (!empty(L.conversation?.["last_message"]?.["voice_note"])) { %>
               <span class="icon-[tabler--microphone] me-1 inline-block size-3.5 align-text-bottom" aria-hidden="true"></span><%- (__("Voice Message")) ?? '' %>
             <% } else if (!empty(L.conversation?.["last_message"]?.["gif"])) { %>
               <span class="icon-[tabler--gif] me-1 inline-block size-3.5 align-text-bottom" aria-hidden="true"></span>GIF
@@ -57,7 +57,7 @@
               <% } else { %>
                 <span class="icon-[tabler--phone] me-1 inline-block size-3.5 align-text-bottom" aria-hidden="true"></span><%- (__("Audio call")) ?? '' %>
               <% } %>
-            <% } else if (L.conversation?.["last_message"]?.["message"] != "") { %>
+            <% } else if (!empty(L.conversation?.["last_message"]?.["message"])) { %>
               <%- (L.conversation?.["last_message"]?.["message_orginal"]) ?? '' %>
             <% } %>
           </span>

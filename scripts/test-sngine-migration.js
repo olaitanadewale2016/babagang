@@ -602,6 +602,56 @@ async function main() {
         const adminDatingInt = await request(baseUrl, '/admincp/dating/interests', { cookie });
         assert(adminDatingInt.status === 200 && adminDatingInt.text.includes('Travel'), '/admincp/dating/interests missing seeded interests');
 
+        // 7l. Regression checks: comment no false voice note, chat stickers & emojis, movie time & duration
+        const { MediaCatalog, Post } = require('../models');
+        const stickersCount = await MediaCatalog.countDocuments({ catalogType: 'sticker' });
+        assert(stickersCount >= 20, `Expected >=20 seeded stickers, got ${stickersCount}`);
+        assert(authedHome.text.includes('data-sticker=":STK-') && authedHome.text.includes('/nova/images/stickers/1.png'), 'Emoji menu missing rendered official stickers');
+        const emojiDataRes = await request(baseUrl, '/includes/assets/js/emoji-data/en.24b3e82fbbaf.json');
+        assert(emojiDataRes.status === 200 && emojiDataRes.text.includes('"entries"'), `Emoji JSON asset failed: ${emojiDataRes.status}`);
+        const stickerImgRes = await request(baseUrl, '/nova/images/stickers/1.png');
+        assert(stickerImgRes.status === 200, `Sticker PNG asset failed: ${stickerImgRes.status}`);
+
+        // Text comment must NEVER render an <audio> voice note player
+        const anyPost = await Post.findOne().lean();
+        assert(Boolean(anyPost), 'Expected at least one post for comment verification');
+        const textCommentRes = JSON.parse((await request(baseUrl, '/includes/ajax/posts/comment.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { id: String(anyPost._id), handle: 'post', message: 'Clean text comment without audio :STK-1:' },
+        })).text || '{}');
+        assert(typeof textCommentRes.comment === 'string' && textCommentRes.comment.includes('Clean text comment'), `Comment creation failed: ${JSON.stringify(textCommentRes)}`);
+        assert(!textCommentRes.comment.includes('<audio'), 'Text comment falsely rendered <audio> voice note player!');
+        assert(textCommentRes.comment.includes('class="sticker"') && textCommentRes.comment.includes('/nova/images/stickers/1.png'), 'Comment failed to decode :STK-1: sticker');
+
+        // Chat sticker & standalone emoji rendering + messages thread list preview
+        const stickerChat = JSON.parse((await request(baseUrl, '/includes/ajax/chat/post.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { conversation_id: chatSend.conversation_id, message: ':STK-1:' },
+        })).text || '{}');
+        assert(typeof stickerChat.last_message_html === 'string' && stickerChat.last_message_html.includes('class="sticker"') && stickerChat.last_message_html.includes('is-sticker-only'), `Chat sticker did not decode cleanly: ${JSON.stringify(stickerChat).slice(0, 220)}`);
+        const emojiChat = JSON.parse((await request(baseUrl, '/includes/ajax/chat/post.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { conversation_id: chatSend.conversation_id, message: '🔥🎉' },
+        })).text || '{}');
+        assert(typeof emojiChat.last_message_html === 'string' && emojiChat.last_message_html.includes('is-emoji-only') && emojiChat.last_message_html.includes('🔥🎉'), `Chat emoji bubble missing is-emoji-only: ${JSON.stringify(emojiChat).slice(0, 220)}`);
+        const msgPageRes = await request(baseUrl, `/messages/${chatSend.conversation_id}`, { cookie });
+        assert(msgPageRes.status === 200 && msgPageRes.text.includes('class="sticker"') && !msgPageRes.text.includes('icon-[tabler--microphone] me-1 inline-block size-3.5 align-text-bottom" aria-hidden="true"></span>Voice Message'), '/messages page failed sticker render or showed false Voice Message preview');
+
+        // Movies index hero slider, rail, and single movie page duration_text & release_year
+        const moviesIndex = await request(baseUrl, '/movies', { cookie });
+        assert(moviesIndex.status === 200 && moviesIndex.text.includes('js_hero-slider') && moviesIndex.text.includes('42m') && moviesIndex.text.includes('Most Viewed'), '/movies missing hero slider, Most Viewed rail, or duration_text');
+        const timedMovie = await Movie.findOne({ duration: { $gt: 0 } }).lean();
+        assert(Boolean(timedMovie), 'Expected seeded movie with duration > 0');
+        const movieDetail = await request(baseUrl, `/movie/${timedMovie._id}/${timedMovie.slug}`, { cookie });
+        assert(movieDetail.status === 200 && movieDetail.text.includes('42m') && movieDetail.text.includes(String(timedMovie.releaseYear)), '/movie detail missing formatted duration_text or release_year');
+        assert(!/Duration<\/span>\s*<span[^>]*>\s*N\/A/i.test(movieDetail.text), '/movie detail showed N/A for Duration!');
+
         console.log('[E2E] All AJAX CRUD, Translation, Payments, Monetization, AdminCP CRUD, RBAC, Deep Parity & Mobile API checks completed.');
     } finally {
         server.close();

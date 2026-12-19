@@ -280,7 +280,11 @@ async function renderMessagesPage(req, res, next, forceNew = false) {
         let messages = [];
         if (activeCid && isOid(activeCid)) {
             const rawMsgs = await Message.find({ conversationId: activeCid }).populate('senderId', 'firstName lastName username avatarUrl').sort({ createdAt: 1 }).limit(80).lean();
-            messages = rawMsgs.map((m) => formatMessage(m, req.user._id, req.viewerLang || 'en'));
+            messages = rawMsgs.map((m) => formatMessage(m, req.user._id, req.viewerLang || 'en', req.sngineStickers));
+            if (activeConv) {
+                activeConv.messages = messages;
+                activeConv.total_messages = messages.length;
+            }
         }
         return res.renderNova('messages.tpl', {
             page: 'messages',
@@ -1434,6 +1438,16 @@ router.get('/live/following', requireAuth, (req, res, next) => renderLivePage(re
 router.get('/live/manage', requireAuth, (req, res, next) => renderLivePage(req, res, next, 'manage'));
 router.get(['/live/category/:catId', '/live/category/:catId/:catSlug'], (req, res, next) => renderLivePage(req, res, next, 'category'));
 
+function formatMovieDuration(mins) {
+    const total = Math.max(0, Math.round(Number(mins) || 0));
+    if (!total) return '';
+    const hours = Math.floor(total / 60);
+    const rem = total % 60;
+    if (hours > 0 && rem > 0) return `${hours}h ${rem}m`;
+    if (hours > 0) return `${hours}h`;
+    return `${rem}m`;
+}
+
 async function handleMoviesPage(req, res, next, forceSingle = false) {
     try {
         const genreDocs = await SystemCatalog.find({ catalogType: 'category', domain: 'movies' }).sort({ order: 1 }).lean();
@@ -1447,20 +1461,26 @@ async function handleMoviesPage(req, res, next, forceSingle = false) {
         const mapMovie = (m) => {
             const slug = m.slug || String(m._id);
             const views = Number(m.views || 0);
+            const durationMins = Math.max(0, Math.round(Number(m.duration || 0)));
+            const posterUrl = m.poster || '/images/events/02.jpg';
             return {
                 movie_id: String(m._id),
                 title: m.title,
                 title_url: slug,
                 movie_url: slug,
                 description: m.description || '',
-                poster: m.poster || '/images/events/02.jpg',
+                poster: posterUrl,
+                cover: m.cover || posterUrl,
                 source: m.source || '',
                 source_type: m.sourceType || 'youtube',
                 stars: m.stars || '',
-                release_year: m.releaseYear || 2026,
-                duration: m.duration || 90,
+                imdb_url: m.imdbUrl || '',
+                release_year: Number(m.releaseYear || 0) || '',
+                duration: durationMins,
+                duration_text: formatMovieDuration(durationMins),
                 is_paid: Boolean(m.isPaid && m.price > 0),
                 price: Number(m.price || 0),
+                available_for: Number(m.availableFor || 30),
                 views,
                 views_text: fmtNumShort(views),
                 can_watch: !m.isPaid || !m.price || Boolean(req.user && (m.purchasedBy || []).some((p) => String(p.userId) === String(req.user._id))),
@@ -1489,23 +1509,40 @@ async function handleMoviesPage(req, res, next, forceSingle = false) {
         }
 
         const q = String(req.params.query || req.query.query || '').trim();
+        const priceFilter = String(req.query.price || '').toLowerCase();
+        const sortFilter = String(req.query.sort || '').toLowerCase();
+        const yearFilter = Number(req.query.year || 0);
+        const queryGenre = String(req.query.genre || '').trim();
         const filter = {};
         let activeGenre = null;
-        if (isGenreView) {
-            activeGenre = genres.find((g) => g.genre_id === paramId || g.genre_url === req.params.slug || g.genre_url === paramId) || null;
+        if (isGenreView || queryGenre) {
+            const gTarget = isGenreView ? paramId : queryGenre;
+            activeGenre = genres.find((g) => g.genre_id === gTarget || g.genre_url === req.params.slug || g.genre_url === gTarget) || null;
             if (activeGenre) filter.genres = activeGenre.genre_name;
         }
+        if (priceFilter === 'free') filter.isPaid = { $ne: true };
+        else if (priceFilter === 'paid') filter.isPaid = true;
+        if (yearFilter > 1900) filter.releaseYear = yearFilter;
         if (q) {
             const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
             filter.$or = [{ title: re }, { description: re }, { stars: re }];
         }
-        const docs = await Movie.find(filter).sort({ views: -1, createdAt: -1 }).limit(60).lean();
+        const sortSpec = sortFilter === 'recent' ? { createdAt: -1 } : { views: -1, createdAt: -1 };
+        const [docs, trendingDocs] = await Promise.all([
+            Movie.find(filter).sort(sortSpec).limit(60).lean(),
+            Movie.find().sort({ views: -1, createdAt: -1 }).limit(12).lean(),
+        ]);
         const mapped = docs.map(mapMovie);
-        const isHome = !isGenreView && !q && !req.query.sort;
+        const trendingMapped = trendingDocs.map(mapMovie);
+        const isHome = !isGenreView && !queryGenre && !q && !sortFilter && !priceFilter && !yearFilter;
         const genreRows = genres.map((g) => ({
             genre: g,
             movies: mapped.filter((m) => m.genres_list.some((mg) => mg.genre_name.toLowerCase() === g.genre_name.toLowerCase())),
         })).filter((r) => r.movies.length > 0);
+        const featuredList = mapped.slice(0, 5);
+        const browseRail = isHome
+            ? 'discover'
+            : (priceFilter === 'free' ? 'free' : (priceFilter === 'paid' ? 'paid' : (sortFilter === 'trending' ? 'trending' : 'all')));
 
         return res.renderNova('movies.tpl', {
             page: 'movies',
@@ -1514,11 +1551,16 @@ async function handleMoviesPage(req, res, next, forceSingle = false) {
             genre: activeGenre,
             genres,
             movies: mapped.length ? mapped : null,
-            hero_movies: mapped.slice(0, 4),
-            row_trending: mapped.slice(0, 8),
-            row_recent: [...mapped].reverse().slice(0, 8),
+            featured: featuredList.length ? featuredList : null,
+            hero_movies: featuredList,
+            rail_movies: trendingMapped.slice(0, 3),
+            row_trending: trendingMapped.slice(0, 8),
+            row_recent: [...mapped].sort((a, b) => (b.release_year || 0) - (a.release_year || 0)).slice(0, 8),
             genre_rows: genreRows,
             total: mapped.length,
+            browse_rail: browseRail,
+            browse_base: '/movies',
+            browse_keep: {},
             browse_query: q,
             search_clear_url: '/movies',
             page_title: activeGenre ? `${activeGenre.genre_name} Movies — Grovia` : 'Movies — Grovia',

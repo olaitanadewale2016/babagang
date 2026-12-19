@@ -5,6 +5,7 @@ const messageSchema = new Schema({
     conversationId: { type: Schema.Types.ObjectId, ref: 'Conversation', required: true, index: true },
     senderId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     body: { type: String, default: '', maxlength: 4000 },
+    mediaUrl: { type: String, default: '' },
     detectedLang: { type: String, default: '' },
     translations: {
         en: { type: String, default: '' },

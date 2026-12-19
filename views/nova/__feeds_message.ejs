@@ -94,7 +94,7 @@
           <% if (!is_empty(L.message?.["message"])) { %>
             <!-- text -->
             <div class="clearfix <% if (L.message?.["story"]) { %>relative z-10<% } %>">
-              <span class="text inline-block max-w-full break-words rounded-2xl px-3.5 py-2 text-sm leading-relaxed [&_a]:underline! [&_a]:underline-offset-2 <% if (L.is_mine) { %>js_chat-color-me rounded-ee-md bg-primary text-primary-content [&_a]:text-inherit! group-[.chat-cont]/msg:rounded-se-md<% } else { %>rounded-es-md group-[.chat-cont]/msg:rounded-ss-md border border-base-300/70 bg-base-100 text-base-content<% } %>" dir="auto">
+              <span class="text inline-block max-w-full break-words rounded-2xl px-3.5 py-2 text-sm leading-relaxed [&_a]:underline! [&_a]:underline-offset-2 <% if (L.message?.["message_sticker_only"]) { %>is-sticker-only bg-transparent! border-0! p-1!<% } else if (L.message?.["message_emoji_only"]) { %>is-emoji-only <% if (L.is_mine) { %>js_chat-color-me rounded-ee-md bg-primary text-primary-content group-[.chat-cont]/msg:rounded-se-md<% } else { %>rounded-es-md group-[.chat-cont]/msg:rounded-ss-md border border-base-300/70 bg-base-100 text-base-content<% } %><% } else if (L.is_mine) { %>js_chat-color-me rounded-ee-md bg-primary text-primary-content [&_a]:text-inherit! group-[.chat-cont]/msg:rounded-se-md<% } else { %>rounded-es-md group-[.chat-cont]/msg:rounded-ss-md border border-base-300/70 bg-base-100 text-base-content<% } %>" dir="auto">
                 <%- (L.message?.["message"]) ?? '' %>
               </span>
             </div>

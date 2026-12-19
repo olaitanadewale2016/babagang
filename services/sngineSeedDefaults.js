@@ -246,6 +246,20 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
         ]);
     }
 
+    // 3b. Official Chat & Comment Stickers (20 Sngine PNG stickers)
+    if (await MediaCatalog.countDocuments({ catalogType: 'sticker' }) === 0) {
+        const stickerRows = Array.from({ length: 20 }, (_, idx) => {
+            const num = idx + 1;
+            return {
+                catalogType: 'sticker',
+                title: `Sticker ${num}`,
+                image: `/nova/images/stickers/${num}.png`,
+                order: num,
+            };
+        });
+        await MediaCatalog.insertMany(stickerRows);
+    }
+
     // 4. Gifts
     if (await Gift.countDocuments() === 0) {
         await Gift.insertMany([

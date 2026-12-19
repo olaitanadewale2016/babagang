@@ -331,7 +331,7 @@ async function handlePostsAjax(req, res) {
                     }
                 }
                 const pop = await Comment.findById(c._id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean();
-                const commentObj = toSngineComment(pop, viewer._id);
+                const commentObj = toSngineComment(pop, viewer._id, req.sngineStickers);
                 const html = res.renderNovaHtml('__feeds_comment.tpl', { _comment: commentObj, _is_reply: isReply });
                 return res.json({ comment: html, comment_id: String(c._id) });
             }

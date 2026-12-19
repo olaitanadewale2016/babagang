@@ -2325,10 +2325,15 @@ $(function () {
           widget.find('.x-form-tools-colors').removeClass('hidden');
         }
         if (!has_media && voice_note === undefined) {
+          var _placeholder = widget.find(".js_scroller:first ul").find("#" + _guid);
+          var _targetRow = _placeholder.closest("li").length ? _placeholder.closest("li") : _placeholder;
           if (response.last_message_html) {
-            widget.find(".js_scroller:first ul").find("#" + _guid).replaceWith(response.last_message_html);
+            _targetRow.replaceWith(response.last_message_html);
+            if (widget.data('color')) {
+              color_chat_box(widget, widget.data('color'));
+            }
           } else {
-            widget.find(".js_scroller:first ul").find("#" + _guid).replaceWith(render_template('#chat-message', { 'message': response.last_message.message, 'image': response.last_message.image, 'video': response.last_message.video, 'voice_note': response.last_message.voice_note, 'id': response.last_message_id, 'time': moment.utc().format("YYYY-MM-DD H:mm:ss"), 'color': widget.data('color'), 'copy': response.last_message.message_orginal_decoded || message, 'name': (typeof user_fullname !== 'undefined' ? user_fullname : ''), 'reply_id': reply_preview.id, 'reply_name': reply_preview.name, 'reply_snippet': reply_preview.snippet }));
+            _targetRow.replaceWith(render_template('#chat-message', { 'message': response.last_message.message, 'image': response.last_message.image, 'video': response.last_message.video, 'voice_note': response.last_message.voice_note, 'id': response.last_message_id, 'time': moment.utc().format("YYYY-MM-DD H:mm:ss"), 'color': widget.data('color'), 'copy': response.last_message.message_orginal_decoded || message, 'name': (typeof user_fullname !== 'undefined' ? user_fullname : ''), 'reply_id': reply_preview.id, 'reply_name': reply_preview.name, 'reply_snippet': reply_preview.snippet }));
           }
           flyonui_init();
         } else {

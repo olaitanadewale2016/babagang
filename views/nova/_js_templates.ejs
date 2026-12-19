@@ -382,12 +382,12 @@
     <script id="emoji-menu" type="text/template">
       <% L._stickers = (L.user?.get_stickers()); %>
       <div class="group/emoji">
-        <% if (L._stickers || !empty(L.user?._data?.["can_send_gifs"])) { %>
-          <div class="<% if (L._stickers) { %>flex<% } else { %>hidden has-[[value=gifs]]:flex<% } %> gap-1 border-b border-base-300 p-2">
+        <% if (!empty(L._stickers) || !empty(L.user?._data?.["can_send_gifs"])) { %>
+          <div class="<% if (!empty(L._stickers)) { %>flex<% } else { %>hidden has-[[value=gifs]]:flex<% } %> gap-1 border-b border-base-300 p-2">
             <label class="flex flex-1 cursor-pointer items-center justify-center rounded-field px-3 py-2 text-sm font-medium hover:bg-base-200 has-checked:bg-primary/10 has-checked:text-primary">
               <input class="sr-only" type="radio" name="emoji-tab-{{id}}" value="emojis" checked><%- (__("Emojis")) ?? '' %>
             </label>
-            <% if (L._stickers) { %>
+            <% if (!empty(L._stickers)) { %>
               <label class="flex flex-1 cursor-pointer items-center justify-center rounded-field px-3 py-2 text-sm font-medium hover:bg-base-200 has-checked:bg-primary/10 has-checked:text-primary">
                 <input class="sr-only" type="radio" name="emoji-tab-{{id}}" value="stickers"><%- (__("Stickers")) ?? '' %>
               </label>
@@ -423,11 +423,11 @@
             <button type="button" class="heroui button button--tertiary button--sm mx-auto hidden" data-emoji-retry><%- (__("Try again")) ?? '' %></button>
           </div>
         </div>
-        <% if (L._stickers) { %>
+        <% if (!empty(L._stickers)) { %>
           <div class="hidden max-h-72 overflow-y-auto overscroll-contain group-has-[[value=stickers]:checked]/emoji:block">
-            <div class="grid grid-cols-4 gap-1 p-2">
+            <div class="grid grid-cols-4 gap-1.5 p-2">
               <% { const __entries_1 = _each(L._stickers); if (__entries_1.length > 0) { for (let __idx_1 = 0; __idx_1 < __entries_1.length; __idx_1++) { const [__k_1, __v_1] = __entries_1[__idx_1]; L.sticker = __v_1;  L.__loop_sticker = { index: __idx_1, iteration: __idx_1 + 1, first: __idx_1 === 0, last: __idx_1 === __entries_1.length - 1, total: __entries_1.length, key: __k_1 }; %>
-                <button type="button" class="heroui button button--ghost aspect-square h-auto p-1" data-sticker=":STK-<%- (L.sticker?.["sticker_id"]) ?? '' %>:" aria-label='<%- (__("Sticker")) ?? '' %> <%- (L.sticker?.["sticker_id"]) ?? '' %>'><img class="size-full object-contain" src="<%- _mediaUrl(L.system?.["system_uploads"], (L.sticker?.["image"])) %>" alt="" loading="lazy"></button>
+                <button type="button" class="heroui button button--ghost aspect-square h-auto p-1.5" data-sticker=":STK-<%- (L.sticker?.["sticker_id"]) ?? '' %>:" aria-label='<%- (__("Sticker")) ?? '' %> <%- (L.sticker?.["sticker_id"]) ?? '' %>'><img class="size-full object-contain" src="<%- _mediaUrl(L.system?.["system_uploads"], (L.sticker?.["image"])) %>" alt="" loading="lazy"></button>
               <% } } } %>
             </div>
           </div>

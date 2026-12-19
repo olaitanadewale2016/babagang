@@ -6,6 +6,7 @@ const ejs = require('ejs');
 const { hasMinRole } = require('../config/permissions');
 const { SNGINE_LANGUAGES, resolveLanguageMeta, getDictionary } = require('../config/i18n');
 const { SystemCatalog, User, Gift } = require('../models');
+const { getStickers, getStickersSync } = require('../services/stickerService');
 
 let cachedLanguages = null;
 let cachedLanguagesAt = 0;
@@ -701,7 +702,8 @@ function resLocalsPusherEnabled(req) {
     }
 }
 
-function mapUserToSngine(u) {
+function mapUserToSngine(u, stickers = null, conversations = null) {
+    const stickerList = Array.isArray(stickers) && stickers.length > 0 ? stickers : getStickersSync();
     if (!u) {
         return {
             _logged_in: false,
@@ -709,7 +711,7 @@ function mapUserToSngine(u) {
             _is_moderator: false,
             _login_as: false,
             _data: {},
-            get_stickers: () => [],
+            get_stickers: () => stickerList,
             dating_feature_available: () => false,
             connected_accounts: () => [],
         };
@@ -722,7 +724,7 @@ function mapUserToSngine(u) {
         _is_admin: isAdmin,
         _is_moderator: isModerator,
         _login_as: Boolean(u._impersonatedBy),
-        get_stickers: () => [],
+        get_stickers: () => stickerList,
         dating_feature_available: () => true,
         connected_accounts: () => [],
         _data: {
@@ -817,6 +819,7 @@ function mapUserToSngine(u) {
                 sent: 0,
                 received: 0,
             },
+            ...(Array.isArray(conversations) && conversations.length > 0 ? { conversations } : {}),
             ...u,
         },
     };
@@ -859,7 +862,8 @@ function compileNovaTemplate(relFile) {
 function buildSngineContext(req, res, extra = {}) {
     const cfg = req.platformConfig || {};
     const system = buildSystemObject(req, cfg, req.sngineEnabledLanguages);
-    const user = mapUserToSngine(req.user);
+    const convs = Array.isArray(extra?.conversations) ? extra.conversations : (req.sngineConversations || null);
+    const user = mapUserToSngine(req.user, req.sngineStickers, convs);
     const langCode = system.language?.code || 'en_us';
     const dict = typeof getDictionary === 'function' ? getDictionary(langCode) : {};
 
@@ -1269,8 +1273,12 @@ function renderNova(req, res, tplName, extra = {}, statusCode = 200) {
 
 async function sngineContextMiddleware(req, res, next) {
     try {
-        const langs = await getEnabledLanguages();
+        const [langs, stickers] = await Promise.all([
+            getEnabledLanguages(),
+            getStickers(),
+        ]);
         req.sngineEnabledLanguages = langs;
+        req.sngineStickers = stickers;
         if (req.user && req.user._id && !req.path.startsWith('/includes/ajax/')) {
             const [contacts, giftDocs] = await Promise.all([
                 User.find({ _id: { $ne: req.user._id }, status: 'active' })

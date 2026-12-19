@@ -1084,19 +1084,28 @@ async function getAdminViewData(req, view, subView, id, system) {
             free: movies.filter((m) => !m.isPaid).length,
             views: movies.reduce((s, m) => s + (Number(m.views) || 0), 0),
         };
-        base.rows = movies.map((m) => ({
-            movie_id: String(m._id),
-            title: m.title,
-            title_url: m.slug || String(m._id),
-            movie_url: `/movie/${m._id}/${m.slug || m._id}`,
-            poster: m.poster || '/images/events/02.jpg',
-            release_year: m.releaseYear || 2026,
-            duration: m.duration || 0,
-            views: m.views || 0,
-            is_paid: Boolean(m.isPaid),
-            price: m.price || 0,
-            genres_list: (m.genres || []).map((name) => ({ genre_name: name })),
-        }));
+        base.rows = movies.map((m) => {
+            const mins = Math.max(0, Math.round(Number(m.duration || 0)));
+            const h = Math.floor(mins / 60);
+            const r = mins % 60;
+            const durationText = !mins ? '' : (h > 0 && r > 0 ? `${h}h ${r}m` : (h > 0 ? `${h}h` : `${r}m`));
+            return {
+                movie_id: String(m._id),
+                title: m.title,
+                title_url: m.slug || String(m._id),
+                movie_url: m.slug || String(m._id),
+                source_type: m.sourceType || 'youtube',
+                poster: m.poster || '/images/events/02.jpg',
+                cover: m.cover || m.poster || '/images/events/02.jpg',
+                release_year: m.releaseYear || 2026,
+                duration: mins,
+                duration_text: durationText,
+                views: m.views || 0,
+                is_paid: Boolean(m.isPaid),
+                price: m.price || 0,
+                genres_list: (m.genres || []).map((name) => ({ genre_name: name })),
+            };
+        });
         if ((subView === 'edit' || subView === 'edit_movie') && id && isOid(id)) {
             const m = await Movie.findById(id).lean().catch(() => null);
             if (m) {
@@ -1108,16 +1117,18 @@ async function getAdminViewData(req, view, subView, id, system) {
                     movie_id: String(m._id),
                     title: m.title,
                     description: m.description || '',
+                    source: m.source || '',
                     source_url: m.source || '',
                     source_type: m.sourceType || 'youtube',
                     poster: m.poster || '',
-                    cover: m.poster || '',
+                    cover: m.cover || m.poster || '',
+                    imdb_url: m.imdbUrl || '',
                     stars: m.stars || '',
                     release_year: m.releaseYear || 2026,
                     duration: m.duration || 0,
                     is_paid: Boolean(m.isPaid),
                     price: m.price || 0,
-                    available_for: 0,
+                    available_for: Number(m.availableFor || 0),
                     genres: genreIds,
                     movies_genres: base.genres,
                 };
@@ -1202,8 +1213,12 @@ async function getAdminViewData(req, view, subView, id, system) {
     }
 
     if (view === 'stickers') {
-        const stickers = await MediaCatalog.find({ catalogType: 'sticker' }).sort({ order: 1 }).lean();
+        const stickers = await MediaCatalog.find({ catalogType: 'sticker' }).sort({ order: 1, createdAt: 1 }).lean();
         base.rows = stickers.map((s) => ({ sticker_id: String(s._id), image: s.image }));
+        if (subView === 'edit' && id && isOid(id)) {
+            const hit = base.rows.find((s) => s.sticker_id === String(id));
+            if (hit) base.data = hit;
+        }
         return base;
     }
 

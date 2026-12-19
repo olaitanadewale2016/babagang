@@ -1,6 +1,7 @@
 'use strict';
 
 const mongoose = require('mongoose');
+const { decodeStickersInHtml } = require('./stickerService');
 const {
     User,
     Post,
@@ -382,23 +383,38 @@ function formatProductAsSnginePost(p) {
     });
 }
 
-function toSngineComment(c, viewerId) {
+function toSngineComment(c, viewerId, stickers = null) {
     const author = c.authorId && typeof c.authorId === 'object' ? c.authorId : null;
     const fullName = author ? ([author.firstName, author.lastName].filter(Boolean).join(' ') || author.username) : 'Member';
+    const rawMedia = String(c.mediaUrl || '').trim();
+    const isAudio = Boolean(rawMedia && /\.(mp3|ogg|wav|m4a|opus|aac)(\?|$)/i.test(rawMedia));
+    const likesCount = Number(c.likesCount || 0);
     return {
         comment_id: String(c._id),
         node_id: String(c.targetId || ''),
         node_type: c.targetType || 'post',
         user_id: author ? String(author._id) : String(c.authorId || ''),
+        user_type: 'user',
         author_name: fullName,
+        author_user_name: author?.username || '',
         author_url: author ? `/${author.username}` : '/',
         author_picture: author?.avatarUrl || '/images/avatar/placeholder.jpg',
         author_verified: Boolean(author?.isVerifiedBadge || author?.planTier === 'pro'),
-        text: c.content || '',
+        text: decodeStickersInHtml(c.content || '', { stickers }),
         text_plain: c.content || '',
-        image: c.mediaUrl || '',
+        image: (!isAudio && rawMedia) ? rawMedia : '',
+        voice_note: isAudio ? rawMedia : '',
+        gif: '',
         time: c.createdAt ? new Date(c.createdAt).toISOString() : new Date().toISOString(),
-        reactions_total_count: c.likesCount || 0,
+        reactions_total_count: likesCount,
+        reactions_total_count_formatted: String(likesCount),
+        reaction_like_count: likesCount,
+        reaction_love_count: 0,
+        reaction_haha_count: 0,
+        reaction_yay_count: 0,
+        reaction_wow_count: 0,
+        reaction_sad_count: 0,
+        reaction_angry_count: 0,
         i_react: false,
         i_reaction: '',
         replies: 0,
@@ -465,12 +481,10 @@ function toSnginePost(p, ctx = {}) {
         if (v >= 1e3) return `${(v / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
         return String(v);
     };
-    const safeHtmlText = String(displayText || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/\r?\n/g, '<br>')
-        .replace(/#([a-zA-Z0-9_]{2,40})/g, '<a href="/search/hashtag/$1">#$1</a>');
+    const safeHtmlText = decodeStickersInHtml(displayText || '', {
+        stickers: ctx.stickers || null,
+        linkifyHashtags: true,
+    });
     const translatedHint = translatedFrom
         ? `<div class="mt-1.5 text-xs text-base-content/50">${viewerLang === 'fr' ? (translatedFrom === 'en' ? 'Traduit de l’anglais' : '') : (translatedFrom === 'fr' ? 'Translated from French' : '')}</div>`
         : '';

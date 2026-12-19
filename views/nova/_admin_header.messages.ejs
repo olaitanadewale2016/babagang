@@ -20,8 +20,8 @@
             <div class="flex justify-center"><span class="loading loading-spinner my-2.5"></span></div>
           <% } else if (L.user?._data?.["conversations"]) { %>
             <ul>
-              <% { const __entries_1 = _each(L.user?._data?.["conversations"]); if (__entries_1.length > 0) { for (let __idx_1 = 0; __idx_1 < __entries_1.length; __idx_1++) { const [__k_1, __v_1] = __entries_1[__idx_1]; L.conversation = __v_1;  L.__loop_conversation = { index: __idx_1, iteration: __idx_1 + 1, first: __idx_1 === 0, last: __idx_1 === __entries_1.length - 1, total: __entries_1.length, key: __k_1 }; %>
-                <%- _inc("__feeds_conversation.tpl", {}) %>
+              <% { const __entries_1 = _each(L.user?._data?.["conversations"]); if (__entries_1.length > 0) { for (let __idx_1 = 0; __idx_1 < __entries_1.length; __idx_1++) { const [__k_1, __v_1] = __entries_1[__idx_1]; L._hdr_conversation = __v_1;  L.__loop_conversation = { index: __idx_1, iteration: __idx_1 + 1, first: __idx_1 === 0, last: __idx_1 === __entries_1.length - 1, total: __entries_1.length, key: __k_1 }; %>
+                <%- _inc("__feeds_conversation.tpl", { "conversation": (L._hdr_conversation) }) %>
               <% } } } %>
             </ul>
           <% } else { %>

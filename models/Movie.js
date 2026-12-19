@@ -8,6 +8,7 @@ const movieSchema = new Schema({
     source: { type: String, default: '' },
     sourceType: { type: String, enum: ['youtube', 'vimeo', 'link', 'uploaded'], default: 'youtube' },
     poster: { type: String, default: '' },
+    cover: { type: String, default: '' },
     genres: [{ type: String }],
     stars: { type: String, default: '' },
     releaseYear: { type: Number, default: 2026 },

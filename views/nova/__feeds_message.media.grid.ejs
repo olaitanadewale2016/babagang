@@ -2,7 +2,7 @@
 <div class="chat-message-media js_chat-media grid w-72 max-w-full gap-0.5 overflow-hidden rounded-2xl border border-base-300/70 bg-base-100 <% if (L._count == 1) { %>grid-cols-1<% } else { %>grid-cols-2<% } %>">
   <% { const __entries_1 = _each(L._items); if (__entries_1.length > 0) { for (let __idx_1 = 0; __idx_1 < __entries_1.length; __idx_1++) { const [__k_1, __v_1] = __entries_1[__idx_1]; L._item = __v_1;  L.__loop__item = { index: __idx_1, iteration: __idx_1 + 1, first: __idx_1 === 0, last: __idx_1 === __entries_1.length - 1, total: __entries_1.length, key: __k_1 }; %>
     <% L._index = ((L.__loop__item?.index)); %>
-    <% L._source = (((L.system?.["system_uploads"]) + "/" + (L._item?.["source"]))); %>
+    <% L._source = _mediaUrl(L.system?.["system_uploads"], (L._item?.["source"])); %>
     <% if (L._count == 1) { %>
       <% L._tile = (""); %>
     <% } else if (L._count == 3 && L._index == 0) { %>
