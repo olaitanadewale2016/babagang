@@ -1,0 +1,11 @@
+<% if (!L._badge_size) { %><% L._badge_size = (18); %><% } %>
+<% if (L._badge == "pro") { %><% L._badge_icon = ("pro_badge"); %><% } else { %><% L._badge_icon = ("verified_badge"); %><% } %>
+<% const __capPrev_1 = __append; let __capBuf_1 = ''; __append = (s) => { __capBuf_1 += (s ?? ''); }; %><% if (L._badge == "pro") { %><% if (L._badge_package) { %><%- (__(L._badge_package)) ?? '' %> <%- (__("Member")) ?? '' %><% } else { %><%- (__("Pro User")) ?? '' %><% } %><% } else if (L._badge_type == "page") { %><%- (__("Verified Page")) ?? '' %><% } else { %><%- (__("Verified User")) ?? '' %><% } %><% __append = __capPrev_1; L.badge_label = __capBuf_1; if (L.smarty) { L.smarty.capture = L.smarty.capture || {}; L.smarty.capture["badge_label"] = __capBuf_1; } %>
+<span class="tooltip <% if (L._badge == "pro") { %>pro-badge<% } else { %>verified-badge<% } %> inline-flex shrink-0 [--placement:top] [--strategy:fixed] <%- (L._badge_class) ?? '' %>">
+  <% if (L._badge_href) { %>
+    <a class="tooltip-toggle inline-flex" href="<%- (L._badge_href) ?? '' %>" aria-label="<%- (_mod(L.smarty?.capture?.badge_label, "escape")) ?? '' %>"><%- _inc("__svg_icons.tpl", { "icon": (L._badge_icon), "width": (((L._badge_size) + "px")), "height": (((L._badge_size) + "px")) }) %></a>
+  <% } else { %>
+    <span class="tooltip-toggle inline-flex" tabindex="0" aria-label="<%- (_mod(L.smarty?.capture?.badge_label, "escape")) ?? '' %>"><%- _inc("__svg_icons.tpl", { "icon": (L._badge_icon), "width": (((L._badge_size) + "px")), "height": (((L._badge_size) + "px")) }) %></span>
+  <% } %>
+  <span class="tooltip-content tooltip-shown:opacity-100 tooltip-shown:visible" role="tooltip"><span class="tooltip-body px-2 py-1 text-xs font-medium"><%- (L.smarty?.capture?.badge_label) ?? '' %></span></span>
+</span>

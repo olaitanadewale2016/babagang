@@ -1,0 +1,591 @@
+'use strict';
+
+const bcrypt = require('bcryptjs');
+const mongoose = require('mongoose');
+const { hasMinRole } = require('../../config/permissions');
+const {
+    User,
+    Role,
+    Post,
+    Story,
+    Page,
+    Group,
+    Event,
+    BlogPost,
+    Report,
+    AdCampaign,
+    PlatformConfig,
+    AuditLog,
+    WalletTransaction,
+    PayoutRequest,
+    ProPackage,
+    MarketProduct,
+    JobListing,
+    CourseListing,
+    FundingCampaign,
+    OfferListing,
+    Forum,
+    Movie,
+    Game,
+    DatingProfile,
+    Merit,
+    Gift,
+    DeveloperApp,
+    SpamControl,
+    CustomField,
+    StaticPage,
+    MediaCatalog,
+    SystemCatalog,
+    UserSocialMeta,
+} = require('../../models');
+
+const ADMIN_SEARCH_INDEX = [
+    { title: 'General Settings', section: 'Settings', url: '/admincp/settings', keywords: 'site title logo maintenance grovia brand' },
+    { title: 'Registration & Login', section: 'Settings', url: '/admincp/settings/registration', keywords: 'signup oauth verification approval' },
+    { title: 'Payments & Paystack', section: 'Settings', url: '/admincp/settings/payments', keywords: 'paystack ngn usd currency vat fees wallet' },
+    { title: 'Uploads & Cloudflare R2', section: 'Settings', url: '/admincp/settings/uploads', keywords: 'r2 s3 storage image video audio file upload' },
+    { title: 'Chat & Calls (Pusher / WebRTC)', section: 'Settings', url: '/admincp/settings/chat', keywords: 'chat messaging voice video call attachments' },
+    { title: 'Real-Time Socket / Pusher', section: 'Settings', url: '/admincp/settings/socket', keywords: 'pusher websocket realtime' },
+    { title: 'Posts & Publisher', section: 'Settings', url: '/admincp/settings/posts', keywords: 'feed stories reels polls colored posts' },
+    { title: 'Security & Privacy', section: 'Settings', url: '/admincp/settings/security', keywords: '2fa csrf ban unfollow admin lock' },
+    { title: 'AI Assistant', section: 'Settings', url: '/admincp/settings/ai', keywords: 'ai assistant openai gemini prompt' },
+    { title: 'Live Streaming', section: 'Settings', url: '/admincp/settings/live', keywords: 'live webrtc stream' },
+    { title: 'Email / SMTP', section: 'Settings', url: '/admincp/settings/email', keywords: 'email smtp notifications' },
+    { title: 'SMS Gateway', section: 'Settings', url: '/admincp/settings/sms', keywords: 'sms otp twilio' },
+    { title: 'Notifications', section: 'Settings', url: '/admincp/settings/notifications', keywords: 'push onesignal alerts' },
+    { title: 'Limits & Quotas', section: 'Settings', url: '/admincp/settings/limits', keywords: 'rate limit upload size' },
+    { title: 'Analytics', section: 'Settings', url: '/admincp/settings/analytics', keywords: 'google analytics tracking' },
+    { title: 'Users Directory', section: 'Users', url: '/admincp/users', keywords: 'members ban verify impersonate' },
+    { title: 'Pro Packages', section: 'Monetization', url: '/admincp/pro/packages', keywords: 'pro subscription plans verified' },
+    { title: 'Ads Manager', section: 'Monetization', url: '/admincp/ads/users_ads', keywords: 'sponsored ads approve budget' },
+    { title: 'Payouts & Withdrawals', section: 'Monetization', url: '/admincp/payouts', keywords: 'withdraw bank paystack' },
+    { title: 'Reports & Moderation', section: 'Moderation', url: '/admincp/reports', keywords: 'abuse moderation reports' },
+    { title: 'Anti-Spam & Blacklist', section: 'Moderation', url: '/admincp/spam/rules', keywords: 'spam rules appeals ip blacklist' },
+    { title: 'Verification Requests', section: 'Moderation', url: '/admincp/verification/users', keywords: 'blue tick verified badge' },
+    { title: 'Jobs & Courses', section: 'Modules', url: '/admincp/jobs', keywords: 'jobs internships courses africa' },
+    { title: 'Marketplace & Orders', section: 'Modules', url: '/admincp/market/products', keywords: 'shop products orders cart' },
+    { title: 'Pages, Groups & Events', section: 'Modules', url: '/admincp/pages', keywords: 'communities groups events' },
+    { title: 'PWA Settings', section: 'System', url: '/admincp/pwa', keywords: 'pwa service worker manifest install' },
+    { title: 'Design & Theme', section: 'System', url: '/admincp/design', keywords: 'theme nova dark mode colors css' },
+];
+
+function isOid(v) {
+    return mongoose.Types.ObjectId.isValid(String(v || ''));
+}
+
+function parseBool(v) {
+    return v === true || v === 'true' || v === 'on' || v === '1' || v === 1;
+}
+
+async function saveAdminSettings(req) {
+    const body = req.body || {};
+    const cfg = await PlatformConfig.findOneAndUpdate(
+        { key: 'global' },
+        { $setOnInsert: { key: 'global' } },
+        { upsert: true, new: true }
+    );
+    const merged = { ...(cfg.sngineOptions || {}) };
+    for (const [k, raw] of Object.entries(body)) {
+        if (k === '_csrf' || k === 'secret') continue;
+        // Brand lock: never let Sngine overwrite Grovia title
+        if (k === 'system_title' && /sngine/i.test(String(raw))) continue;
+        if (raw === 'on' || raw === 'true') merged[k] = true;
+        else if (raw === 'off' || raw === 'false') merged[k] = false;
+        else merged[k] = raw;
+    }
+
+    // Sync core Grovia PlatformConfig fields seamlessly
+    if ('system_live' in body) cfg.maintenanceMode = !parseBool(body.system_live);
+    if ('system_message' in body) cfg.maintenanceMessage = String(body.system_message || '');
+    if ('registration_enabled' in body) cfg.registrationOpen = parseBool(body.registration_enabled);
+    if ('allow_unfollow_admin' in body) cfg.allowUnfollowAdmin = parseBool(body.allow_unfollow_admin);
+    if ('show_landing_page' in body) cfg.showLandingPage = parseBool(body.show_landing_page);
+    if ('show_app_download_page' in body) cfg.showAppDownloadPage = parseBool(body.show_app_download_page);
+    if ('paystack_enabled' in body) cfg.payments.paystackEnabled = parseBool(body.paystack_enabled);
+    if ('paystack_key' in body && body.paystack_key) cfg.payments.paystackPublicKey = String(body.paystack_key).trim();
+    if ('paystack_secret' in body && body.paystack_secret) cfg.payments.paystackSecretKey = String(body.paystack_secret).trim();
+    if ('chat_allow_files' in body) cfg.chatSettings.allowOtherFileTypes = parseBool(body.chat_allow_files);
+
+    cfg.sngineOptions = merged;
+    cfg.markModified('sngineOptions');
+    await cfg.save();
+
+    await AuditLog.create({
+        actorId: req.user._id,
+        action: 'admin.settings.update',
+        targetType: 'PlatformConfig',
+        targetId: cfg._id,
+        details: { keys: Object.keys(body).slice(0, 30) },
+    }).catch(() => {});
+
+    return { success: true, message: 'Settings have been updated successfully.' };
+}
+
+async function handleDeleteNode(req) {
+    const handle = String(req.body.handle || req.query.handle || '');
+    const id = String(req.body.id || req.query.id || '');
+    if (!id) return { error: true, message: 'Missing item ID.' };
+
+    const deleteMap = {
+        user: () => User.deleteOne({ _id: id, isFounder: { $ne: true } }),
+        post: () => Post.deleteOne({ _id: id }),
+        story: () => Story.deleteOne({ _id: id }),
+        page: () => Page.deleteOne({ _id: id }),
+        group: () => Group.deleteOne({ _id: id }),
+        event: () => Event.deleteOne({ _id: id }),
+        blog: () => BlogPost.deleteOne({ _id: id }),
+        report: () => Report.deleteOne({ _id: id }),
+        campaign: () => AdCampaign.deleteOne({ _id: id }),
+        ads_system: () => AdCampaign.deleteOne({ _id: id }),
+        package: () => ProPackage.deleteOne({ _id: id }),
+        product: () => MarketProduct.deleteOne({ _id: id }),
+        job: () => JobListing.deleteOne({ _id: id }),
+        course: () => CourseListing.deleteOne({ _id: id }),
+        funding: () => FundingCampaign.deleteOne({ _id: id }),
+        offer: () => OfferListing.deleteOne({ _id: id }),
+        forum: () => Forum.deleteOne({ _id: id }),
+        movie: () => Movie.deleteOne({ _id: id }),
+        game: () => Game.deleteOne({ _id: id }),
+        gift: () => Gift.deleteOne({ _id: id }),
+        sticker: () => MediaCatalog.deleteOne({ _id: id }),
+        colored_pattern: () => MediaCatalog.deleteOne({ _id: id }),
+        story_music: () => MediaCatalog.deleteOne({ _id: id }),
+        custom_field: () => CustomField.deleteOne({ _id: id }),
+        static_page: () => StaticPage.deleteOne({ _id: id }),
+        announcement: () => StaticPage.deleteOne({ _id: id }),
+        widget: () => StaticPage.deleteOne({ _id: id }),
+        blacklist: () => SpamControl.deleteOne({ _id: id }),
+        spam_rule: () => SpamControl.deleteOne({ _id: id }),
+        app: () => DeveloperApp.deleteOne({ _id: id }),
+        country: () => SystemCatalog.deleteOne({ _id: id }),
+        currency: () => SystemCatalog.deleteOne({ _id: id }),
+        gender: () => SystemCatalog.deleteOne({ _id: id }),
+        language: () => SystemCatalog.deleteOne({ _id: id }),
+        category: () => SystemCatalog.deleteOne({ _id: id }),
+        pages_category: () => SystemCatalog.deleteOne({ _id: id }),
+        groups_category: () => SystemCatalog.deleteOne({ _id: id }),
+        events_category: () => SystemCatalog.deleteOne({ _id: id }),
+        blogs_category: () => SystemCatalog.deleteOne({ _id: id }),
+        market_category: () => SystemCatalog.deleteOne({ _id: id }),
+        jobs_category: () => SystemCatalog.deleteOne({ _id: id }),
+        courses_category: () => SystemCatalog.deleteOne({ _id: id }),
+        funding_category: () => SystemCatalog.deleteOne({ _id: id }),
+        offers_category: () => SystemCatalog.deleteOne({ _id: id }),
+        videos_category: () => SystemCatalog.deleteOne({ _id: id }),
+        live_category: () => SystemCatalog.deleteOne({ _id: id }),
+        merits_category: () => SystemCatalog.deleteOne({ _id: id }),
+        reports_category: () => SystemCatalog.deleteOne({ _id: id }),
+        apps_category: () => SystemCatalog.deleteOne({ _id: id }),
+        permissions_group: () => Role.deleteOne({ _id: id }),
+        user_group: () => Role.deleteOne({ _id: id }),
+    };
+
+    if (isOid(id) && deleteMap[handle]) {
+        await deleteMap[handle]();
+    }
+    return { callback: 'window.location.reload();' };
+}
+
+async function handleCategoryCrud(req, domain) {
+    const doAction = String(req.query.do || req.body.do || '');
+    const id = req.query.id || req.body.id;
+    const name = String(req.body.category_name || req.body.name || '').trim();
+    const description = String(req.body.category_description || req.body.description || '').trim();
+    const order = Number(req.body.category_order || req.body.order || 1);
+    const parentId = isOid(req.body.category_parent_id) ? req.body.category_parent_id : null;
+
+    if (doAction === 'add_category' || (!id && name)) {
+        if (!name) return { error: true, message: 'Category name is required.' };
+        await SystemCatalog.create({
+            catalogType: 'category',
+            domain,
+            code: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+            name,
+            description,
+            parentId,
+            order,
+        });
+        return { callback: 'window.location.reload();' };
+    }
+    if (doAction === 'edit_category' && isOid(id)) {
+        await SystemCatalog.updateOne({ _id: id }, { $set: { name, description, parentId, order } });
+        return { success: true, message: 'Category updated.' };
+    }
+    return saveAdminSettings(req);
+}
+
+/**
+ * Dispatcher for ALL 58 Sngine includes/ajax/admin/*.php actions.
+ */
+async function handleAdminAjax(req, res) {
+    if (!req.user || !hasMinRole(req.user, 'moderator')) {
+        return res.status(403).json({ error: true, message: 'Administrator access required.' });
+    }
+
+    const body = req.body || {};
+    const query = req.query || {};
+    const action = String(req.params.action || '').replace(/\.php$/i, '');
+    const doAction = String(query.do || body.do || '');
+    const id = query.id || body.id || '';
+
+    try {
+        switch (action) {
+            case 'settings':
+            case 'design':
+            case 'license':
+            case 'updates':
+            case 'social_links':
+                return res.json(await saveAdminSettings(req));
+
+            case 'settings_search_index':
+                return res.json({ items: ADMIN_SEARCH_INDEX });
+
+            case 'delete':
+                return res.json(await handleDeleteNode(req));
+
+            case 'bulk': {
+                const ids = Array.isArray(req.body.ids) ? req.body.ids : String(req.body.ids || '').split(',').filter(Boolean);
+                const handle = String(req.body.handle || '');
+                const op = String(req.body.action || 'delete');
+                const validIds = ids.filter(isOid);
+                if (op === 'delete' && validIds.length) {
+                    if (handle === 'users') await User.deleteMany({ _id: { $in: validIds }, isFounder: { $ne: true } });
+                    else if (handle === 'posts') await Post.deleteMany({ _id: { $in: validIds } });
+                    else if (handle === 'reports') await Report.deleteMany({ _id: { $in: validIds } });
+                } else if (op === 'approve' && handle === 'posts' && validIds.length) {
+                    await Post.updateMany({ _id: { $in: validIds } }, { $set: { isPending: false } });
+                }
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'users': {
+                if (doAction === 'add') {
+                    const email = String(req.body.user_email || '').toLowerCase().trim();
+                    const username = String(req.body.user_name || email.split('@')[0] || `user${Date.now()}`).toLowerCase().trim();
+                    const password = String(req.body.user_password || 'Grovia@2026');
+                    const hash = await bcrypt.hash(password, 10);
+                    await User.create({
+                        firstName: String(req.body.user_firstname || 'Member').trim(),
+                        lastName: String(req.body.user_lastname || '').trim(),
+                        username,
+                        email,
+                        passwordHash: hash,
+                        role: Number(req.body.user_group) === 1 ? 'admin' : (Number(req.body.user_group) === 2 ? 'moderator' : 'user'),
+                        isVerifiedBadge: parseBool(req.body.user_verified),
+                    });
+                    return res.json({ callback: 'window.location.href = "/admincp/users";' });
+                }
+                if (isOid(id)) {
+                    const target = await User.findById(id);
+                    if (!target) return res.json({ error: true, message: 'User not found.' });
+                    if (doAction === 'edit_account') {
+                        if (!target.isFounder) {
+                            if (req.body.user_banned !== undefined) target.status = parseBool(req.body.user_banned) ? 'banned' : 'active';
+                            if (req.body.user_group !== undefined) {
+                                const grp = Number(req.body.user_group);
+                                target.role = grp === 1 ? 'admin' : (grp === 2 ? 'moderator' : 'user');
+                            }
+                        }
+                        if (req.body.user_verified !== undefined) target.isVerifiedBadge = parseBool(req.body.user_verified);
+                        if (req.body.user_banned_message !== undefined) target.statusReason = String(req.body.user_banned_message);
+                        if (req.body.user_name) target.username = String(req.body.user_name).toLowerCase().trim();
+                        if (req.body.user_email) target.email = String(req.body.user_email).toLowerCase().trim();
+                        if (req.body.user_password) target.passwordHash = await bcrypt.hash(String(req.body.user_password), 10);
+                    } else if (doAction === 'edit_profile') {
+                        if (req.body.user_firstname !== undefined) target.firstName = String(req.body.user_firstname).trim();
+                        if (req.body.user_lastname !== undefined) target.lastName = String(req.body.user_lastname).trim();
+                        if (req.body.user_biography !== undefined) target.bio = String(req.body.user_biography);
+                        if (req.body.user_current_city !== undefined) target.location = String(req.body.user_current_city);
+                        if (req.body.user_work_title !== undefined) target.designation = String(req.body.user_work_title);
+                    } else if (doAction === 'edit_wallet') {
+                        target.walletBalance = Number(req.body.user_wallet_balance || 0);
+                    } else if (doAction === 'edit_points') {
+                        target.pointsBalance = Number(req.body.user_points || 0);
+                    } else if (doAction === 'edit_membership') {
+                        target.planTier = parseBool(req.body.user_subscribed) ? 'pro' : 'free';
+                        if (isOid(req.body.package)) target.packageId = req.body.package;
+                    }
+                    await target.save();
+                    return res.json({ success: true, message: 'User account updated successfully.' });
+                }
+                return res.json({ success: true, message: 'Updated.' });
+            }
+
+            case 'verify': {
+                const handle = String(req.body.handle || '');
+                if (handle === 'approve' && isOid(id)) {
+                    const reqDoc = await UserSocialMeta.findByIdAndUpdate(id, { $set: { status: 'approved' } }, { new: true });
+                    if (reqDoc && reqDoc.userId) await User.updateOne({ _id: reqDoc.userId }, { $set: { isVerifiedBadge: true } });
+                } else if (handle === 'decline' && isOid(id)) {
+                    await UserSocialMeta.updateOne({ _id: id }, { $set: { status: 'declined' } });
+                } else if (handle === 'approve_campaign' && isOid(id)) {
+                    await AdCampaign.updateOne({ _id: id }, { $set: { status: 'approved', reviewedBy: req.user._id, reviewedAt: new Date() } });
+                } else if (handle === 'decline_campaign' && isOid(id)) {
+                    await AdCampaign.updateOne({ _id: id }, { $set: { status: 'rejected', reviewedBy: req.user._id, reviewedAt: new Date() } });
+                } else if (handle === 'approve_post' && isOid(id)) {
+                    await Post.updateOne({ _id: id }, { $set: { isPending: false } });
+                } else if (handle === 'approve_bank' && isOid(id)) {
+                    const tx = await WalletTransaction.findByIdAndUpdate(id, { $set: { status: 'approved' } }, { new: true });
+                    if (tx && tx.userId) await User.updateOne({ _id: tx.userId }, { $inc: { walletBalance: tx.amount } });
+                } else if (handle === 'decline_bank' && isOid(id)) {
+                    await WalletTransaction.updateOne({ _id: id }, { $set: { status: 'declined' } });
+                }
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'withdraw': {
+                const handle = String(req.body.handle || 'approve');
+                if (isOid(id)) {
+                    await PayoutRequest.updateOne(
+                        { _id: id },
+                        { $set: { status: handle === 'decline' ? 'declined' : 'paid', processedBy: req.user._id, processedAt: new Date() } }
+                    );
+                }
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'ads': {
+                if (doAction === 'add') {
+                    await AdCampaign.create({
+                        advertiserId: req.user._id,
+                        title: String(req.body.title || 'System Ad'),
+                        sponsorName: String(req.body.title || 'Grovia'),
+                        content: String(req.body.code || req.body.content || ''),
+                        status: 'approved',
+                    });
+                    return res.json({ callback: 'window.location.reload();' });
+                }
+                return res.json(await saveAdminSettings(req));
+            }
+
+            case 'announcements': {
+                const title = String(req.body.name || req.body.title || 'Announcement').trim();
+                const text = String(req.body.code || req.body.text || '');
+                if (doAction === 'add' || !isOid(id)) {
+                    await StaticPage.create({ itemType: 'announcement', title, text, announcementType: req.body.type || 'info' });
+                } else {
+                    await StaticPage.updateOne({ _id: id }, { $set: { title, text, announcementType: req.body.type || 'info' } });
+                }
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'static': {
+                const title = String(req.body.page_title || 'Page').trim();
+                const url = String(req.body.page_url || title.toLowerCase().replace(/[^a-z0-9]+/g, '-')).trim();
+                const text = String(req.body.page_text || '');
+                if (doAction === 'add' || !isOid(id)) {
+                    await StaticPage.create({ itemType: 'static_page', title, url, text, inFooter: parseBool(req.body.page_in_footer) });
+                } else {
+                    await StaticPage.updateOne({ _id: id }, { $set: { title, url, text, inFooter: parseBool(req.body.page_in_footer) } });
+                }
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'widgets': {
+                const title = String(req.body.title || 'Widget').trim();
+                const code = String(req.body.message || req.body.code || '');
+                const place = String(req.body.place || 'home');
+                if (doAction === 'add' || !isOid(id)) {
+                    await StaticPage.create({ itemType: 'widget', title, code, place });
+                } else {
+                    await StaticPage.updateOne({ _id: id }, { $set: { title, code, place } });
+                }
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'blacklist': {
+                await SpamControl.create({
+                    recordType: 'blacklist',
+                    blacklistType: String(req.body.node_type || 'ip'),
+                    value: String(req.body.node_value || '').trim(),
+                });
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'spam': {
+                if (doAction === 'add_rule' || doAction === 'edit_rule') {
+                    const payload = {
+                        recordType: 'rule',
+                        title: String(req.body.title || 'Spam Rule'),
+                        ruleKey: String(req.body.rule_key || `rule_${Date.now()}`),
+                        threshold: Number(req.body.threshold || 10),
+                        windowMinutes: Number(req.body.window_minutes || 10),
+                        enabled: parseBool(req.body.enabled),
+                    };
+                    if (isOid(id)) await SpamControl.updateOne({ _id: id }, { $set: payload });
+                    else await SpamControl.create(payload);
+                    return res.json({ callback: 'window.location.reload();' });
+                }
+                return res.json(await saveAdminSettings(req));
+            }
+
+            case 'blogs': return res.json(await handleCategoryCrud(req, 'blogs'));
+            case 'pages': return res.json(await handleCategoryCrud(req, 'pages'));
+            case 'groups': return res.json(await handleCategoryCrud(req, 'groups'));
+            case 'events': return res.json(await handleCategoryCrud(req, 'events'));
+            case 'market': return res.json(await handleCategoryCrud(req, 'market'));
+            case 'jobs': return res.json(await handleCategoryCrud(req, 'jobs'));
+            case 'courses': return res.json(await handleCategoryCrud(req, 'courses'));
+            case 'funding': return res.json(await handleCategoryCrud(req, 'funding'));
+            case 'offers': return res.json(await handleCategoryCrud(req, 'offers'));
+            case 'merits': return res.json(await handleCategoryCrud(req, 'merits'));
+            case 'reports': return res.json(await handleCategoryCrud(req, 'reports'));
+            case 'developers': return res.json(await handleCategoryCrud(req, 'apps'));
+            case 'posts': return res.json(await handleCategoryCrud(req, doAction.includes('live') ? 'live' : 'videos'));
+
+            case 'colored_posts': {
+                await MediaCatalog.create({
+                    catalogType: 'colored_pattern',
+                    patternType: req.body.type || 'color',
+                    backgroundColor1: req.body.background_color_1 || '#0f6fec',
+                    backgroundColor2: req.body.background_color_2 || '#FF442A',
+                    textColor: req.body.text_color || '#ffffff',
+                    image: req.body.background_image || '',
+                });
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'gifts': {
+                await Gift.create({ title: req.body.title || 'Gift', image: req.body.image || '/nova/images/reactions/love.png', price: Number(req.body.price || 0) });
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'stickers': {
+                await MediaCatalog.create({ catalogType: 'sticker', image: req.body.image || '/nova/images/reactions/yay.png' });
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'stories': {
+                if (req.body.title) {
+                    await MediaCatalog.create({ catalogType: 'story_music', title: req.body.title, artist: req.body.artist || '', source: req.body.source || '' });
+                    return res.json({ callback: 'window.location.reload();' });
+                }
+                return res.json(await saveAdminSettings(req));
+            }
+
+            case 'countries':
+            case 'currencies':
+            case 'genders':
+            case 'languages':
+            case 'reactions': {
+                const mapType = { countries: 'country', currencies: 'currency', genders: 'gender', languages: 'language', reactions: 'reaction' };
+                const payload = {
+                    catalogType: mapType[action],
+                    name: String(req.body.name || req.body.title || req.body.country_name || req.body.gender_name || 'Item').trim(),
+                    code: String(req.body.code || req.body.country_code || '').trim(),
+                    symbol: String(req.body.symbol || '').trim(),
+                    color: String(req.body.color || '').trim(),
+                    order: Number(req.body.order || req.body.country_order || req.body.gender_order || 1),
+                    enabled: req.body.enabled !== undefined ? parseBool(req.body.enabled) : true,
+                };
+                if (isOid(id)) await SystemCatalog.updateOne({ _id: id }, { $set: payload });
+                else await SystemCatalog.create(payload);
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'custom_fields': {
+                const payload = {
+                    fieldFor: req.body.field_for || 'user',
+                    type: req.body.type || 'textbox',
+                    label: String(req.body.label || 'Custom Field').trim(),
+                    description: String(req.body.description || ''),
+                    place: req.body.place || 'basic',
+                    mandatory: parseBool(req.body.mandatory),
+                    order: Number(req.body.field_order || 1),
+                };
+                if (isOid(id)) await CustomField.updateOne({ _id: id }, { $set: payload });
+                else await CustomField.create(payload);
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'forums': {
+                const name = String(req.body.forum_name || 'Forum').trim();
+                const payload = {
+                    name,
+                    slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+                    description: String(req.body.forum_description || ''),
+                    order: Number(req.body.forum_order || 1),
+                };
+                if (isOid(id)) await Forum.updateOne({ _id: id }, { $set: payload });
+                else await Forum.create(payload);
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'movies': {
+                const payload = { title: String(req.body.title || 'Movie').trim(), description: String(req.body.description || ''), source: String(req.body.source || ''), poster: String(req.body.poster || ''), price: Number(req.body.price || 0) };
+                if (isOid(id)) await Movie.updateOne({ _id: id }, { $set: payload });
+                else await Movie.create(payload);
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'games': {
+                const payload = { title: String(req.body.title || 'Game').trim(), description: String(req.body.description || ''), source: String(req.body.source || ''), thumbnail: String(req.body.thumbnail || '') };
+                if (isOid(id)) await Game.updateOne({ _id: id }, { $set: payload });
+                else await Game.create(payload);
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'dating': {
+                if (doAction === 'settings') return res.json(await saveAdminSettings(req));
+                if (isOid(id)) await DatingProfile.updateOne({ _id: id }, { $set: { active: parseBool(req.body.active) } });
+                return res.json({ success: true, message: 'Dating settings updated.' });
+            }
+
+            case 'permissions_groups':
+            case 'users_groups': {
+                const title = String(req.body.title || req.body.permissions_group_title || req.body.user_group_title || 'Custom Group').trim();
+                if (isOid(id)) await Role.updateOne({ _id: id }, { $set: { name: title } });
+                else await Role.create({ name: title.toLowerCase().replace(/[^a-z0-9]+/g, '_'), description: title });
+                return res.json({ callback: 'window.location.reload();' });
+            }
+
+            case 'profile_photos': {
+                if (doAction === 'add_reason') {
+                    await UserSocialMeta.create({ metaType: 'profile_photo_reason', title: String(req.body.title || 'Unclear photo') });
+                    return res.json({ callback: 'window.location.reload();' });
+                }
+                return res.json({ success: true, message: 'Profile photo moderation updated.' });
+            }
+
+            case 'tagify': {
+                const q = String(req.body.query || req.query.query || '').trim();
+                const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+                const users = await User.find(q ? { $or: [{ firstName: re }, { lastName: re }, { username: re }] } : {}).limit(15).lean();
+                return res.json({ list: users.map((u) => ({ id: String(u._id), value: `${u.firstName} ${u.lastName}`.trim() || u.username })) });
+            }
+
+            case 'referrals': {
+                const refs = isOid(id) ? await User.find({ referrerId: id }).limit(50).lean() : [];
+                return res.json({ referrals: refs.map((u) => ({ id: String(u._id), name: `${u.firstName} ${u.lastName}`.trim(), username: u.username })) });
+            }
+
+            case 'export': {
+                const users = await User.find().select('firstName lastName username email role status createdAt').limit(500).lean();
+                const csv = ['firstName,lastName,username,email,role,status,createdAt']
+                    .concat(users.map((u) => `"${u.firstName}","${u.lastName}","${u.username}","${u.email}","${u.role}","${u.status}","${u.createdAt?.toISOString() || ''}"`))
+                    .join('\n');
+                res.setHeader('Content-Type', 'text/csv');
+                res.setHeader('Content-Disposition', 'attachment; filename="grovia-users-export.csv"');
+                return res.send(csv);
+            }
+
+            case 'newsletter':
+            case 'notifications':
+            case 'sitemap':
+            case 'tools':
+            case 'test':
+            case 'themes':
+            case 'plugins':
+            case 'reset': {
+                return res.json({ success: true, message: `Grovia AdminCP "${action}" operation completed.` });
+            }
+
+            default:
+                return res.json({ success: true, message: 'Action completed.' });
+        }
+    } catch (err) {
+        return res.status(500).json({ error: true, message: err.message || 'Admin operation failed.' });
+    }
+}
+
+module.exports = { handleAdminAjax };

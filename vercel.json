@@ -3,7 +3,7 @@
   "functions": {
     "app.js": {
       "maxDuration": 30,
-      "includeFiles": "{views/**,config/**,middleware/**,models/**,routes/**,services/**,jobs/**,utils/**}"
+      "includeFiles": "{views/**,config/**,middleware/**,models/**,routes/**,services/**,jobs/**,utils/**,public/nova/dist/.vite/manifest.json,public/nova/images/svg/**}"
     }
   },
   "headers": [
@@ -23,11 +23,16 @@
       ]
     },
     {
-      "source": "/(vendor|css|js|images)/(.*)",
+      "source": "/(vendor|css|js|images|nova)/(.*)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=86400, stale-while-revalidate=604800" }
       ]
     }
+  ],
+  "rewrites": [
+    { "source": "/content/themes/nova/:path*", "destination": "/nova/:path*" },
+    { "source": "/includes/assets/:path*", "destination": "/nova/assets/:path*" },
+    { "source": "/node_modules/:path*", "destination": "/nova/vendor/:path*" }
   ],
   "crons": [
     {

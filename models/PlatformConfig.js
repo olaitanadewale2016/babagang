@@ -63,6 +63,19 @@ const platformConfigSchema = new Schema({
         active: { type: Boolean, default: false },
         updatedAt: { type: Date, default: null },
     },
+    sngineOptions: {
+        type: Schema.Types.Mixed,
+        default: () => ({
+            system_title: 'Grovia',
+            movies_enabled: false,
+            games_enabled: false,
+            dating_enabled: false,
+            payment_vat_enabled: false,
+            payment_vat_percentage: 0,
+            payment_fees_enabled: false,
+            payment_fees_percentage: 0,
+        }),
+    },
 }, { timestamps: true });
 
 module.exports = mongoose.model('PlatformConfig', platformConfigSchema);

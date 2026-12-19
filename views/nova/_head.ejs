@@ -1,0 +1,126 @@
+<!doctype html>
+
+<html data-lang="<%- (L.system?.["language"]?.["code"]) ?? '' %>" <% if (L.system?.["language"]?.["dir"] == "RTL") { %>dir="rtl" <% } %>data-theme="<%- (L.system?.["theme"]) ?? '' %><% if (L.system?.["theme_mode_night"]) { %>-dark<% } %>">
+
+  <head>
+
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+    <meta name="csrf-token" content="<%- L.csrfToken || '' %>">
+    <meta name="current-user-id" content="<%- L.user?._data?.user_id || '' %>">
+    <meta name="theme-color" id="pwaThemeColorMeta" content="<%- L.system?.theme_mode_night ? '#0f0f10' : '#ffffff' %>">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Grovia">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/images/pwa/apple-touch-icon.png">
+    <meta name="generator" content="Grovia">
+    <meta name="version" content="<%- (L.system?.["system_version"]) ?? '' %>">
+    <% if (L.system?.["landing_preview"]) { %>
+      <meta name="robots" content="noindex, nofollow">
+    <% } else if (L.page_noindex) { %>
+      <meta name="robots" content="noindex, follow">
+    <% } %>
+    <% if (L.page_canonical) { %>
+      <link rel="canonical" href="<%- (_mod(L.page_canonical, "escape", "html")) ?? '' %>">
+    <% } %>
+
+    <!-- Title -->
+    <title><%- (_mod(L.page_title, "truncate", 70)) ?? '' %></title>
+    <!-- Title -->
+
+    <!-- Meta -->
+    <meta name="description" content="<%- (_mod(L.page_description, "truncate", 300)) ?? '' %>">
+    <meta name="keywords" content="<% if (L.page_keywords) { %><%- (_mod(L.page_keywords, "escape", "html", "UTF-8", false)) ?? '' %><% } else { %><%- (L.system?.["system_keywords"]) ?? '' %><% } %>">
+    <!-- Meta -->
+
+    <!-- OG-Meta -->
+    <meta property="og:title" content="<%- (_mod(L.page_title, "truncate", 70)) ?? '' %>" />
+    <meta property="og:description" content="<%- (_mod(L.page_description, "truncate", 300)) ?? '' %>" />
+    <meta property="og:site_name" content="<%- (__(L.system?.["system_title"])) ?? '' %>" />
+    <meta property="og:image" content="<%- (L.page_image) ?? '' %>" />
+    <!-- OG-Meta -->
+
+    <!-- Twitter-Meta -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="<%- (_mod(L.page_title, "truncate", 70)) ?? '' %>" />
+    <meta name="twitter:description" content="<%- (_mod(L.page_description, "truncate", 300)) ?? '' %>" />
+    <meta name="twitter:image" content="<%- (L.page_image) ?? '' %>" />
+    <!-- Twitter-Meta -->
+
+    <% if (L.rss_url) { %>
+      <link rel="alternate" type="application/rss+xml" title="<%- (__("RSS")) ?? '' %>" href="<%- (L.rss_url) ?? '' %>">
+    <% } %>
+
+    <!-- Favicon -->
+    <% if (L.system?.["system_favicon_default"]) { %>
+      <link rel="shortcut icon" href="/images/favicon.svg" />
+    <% } else if (L.system?.["system_favicon"]) { %>
+      <link rel="shortcut icon" href="<%- _mediaUrl(L.system?.["system_uploads"], (L.system?.["system_favicon"])) %>" />
+    <% } %>
+    <!-- Favicon -->
+
+    <%- _inc("_head.fonts.tpl", { "_mono": ((L.page == "admin" && L.view == "license")) }) %>
+
+    <!-- CSS + JS (Vite) -->
+    <%- theme_assets("app", 'nova') %>
+    <%- theme_assets("heroui", 'nova') %>
+    <!-- CSS + JS (Vite) -->
+
+    <!-- CSS Plugins -->
+    <%- _inc("_css_files.tpl", {}) %>
+    <!-- CSS Plugins -->
+
+    <!-- CSS Customized -->
+    <%- _inc("_head.css.tpl", {}) %>
+    <!-- CSS Customized -->
+
+    <!-- Header Custom JavaScript -->
+    <% if (L.system?.["custome_js_header"]) { %>
+      <script>
+        <%- (html_entity_decode(L.system?.["custome_js_header"], ENT_QUOTES)) ?? '' %>
+      </script>
+    <% } %>
+    <!-- Header Custom JavaScript -->
+
+    <!-- PWA -->
+    <% if (L.system?.["pwa_enabled"] || (L.system?.["firebase_enabled"] && L.system?.["push_provider_web"] == "firebase")) { %>
+      <% if (L.system?.["pwa_enabled"]) { %>
+        <link rel="manifest" href="<%- (L.system?.["system_url"]) ?? '' %>/manifest.php">
+      <% } %>
+      <!-- register service worker -->
+      <script>
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.register('/sw.js?pwa=<% if (L.system?.["pwa_enabled"]) { %>1<% } else { %>0<% } %>').then((registration) => {
+            console.log('Service Worker registered with scope:', registration.scope);
+          }).catch((error) => {
+            console.log('Service Worker registration failed:', error);
+          });
+        }
+      </script>
+      <!-- register service worker -->
+    <% } else { %>
+      <!-- unregister service worker -->
+      <script>
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistrations().then(function(registrations) {
+            for (let registration of registrations) {
+              registration.unregister();
+            }
+          });
+        }
+      </script>
+      <!-- unregister service worker -->
+    <% } %>
+    <!-- PWA -->
+
+    <!-- AgeVerif Checker -->
+    <% if (!L.user?._is_admin && L.system?.["age_restriction"] && L.system?.["ageverif_enabled"] && L.system?.["ageverif_api_key"]) { %>
+      <script src="https://www.ageverif.com/checker.js?key=<%- (L.system?.["ageverif_api_key"]) ?? '' %>"></script>
+    <% } %>
+    <!-- AgeVerif Checker -->
+
+    <!-- Plugins -->
+    <%- hook("head", '') %>
+    <!-- Plugins -->
+
+</head>

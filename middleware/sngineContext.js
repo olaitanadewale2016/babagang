@@ -1,0 +1,959 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const ejs = require('ejs');
+const { hasMinRole } = require('../config/permissions');
+const { getDictionary } = require('../config/i18n');
+
+const PROJECT_ROOT = path.resolve(__dirname, '..');
+const NOVA_VIEWS_DIR = path.join(PROJECT_ROOT, 'views', 'nova');
+const NOVA_PUBLIC_DIR = path.join(PROJECT_ROOT, 'public', 'nova');
+const COMPILED_CACHE = new Map();
+const ICON_SVG_CACHE = new Map();
+let viteManifestCache = null;
+
+function getViteManifest() {
+    if (viteManifestCache) return viteManifestCache;
+    try {
+        const p = path.join(NOVA_PUBLIC_DIR, 'dist', '.vite', 'manifest.json');
+        viteManifestCache = JSON.parse(fs.readFileSync(p, 'utf8'));
+    } catch {
+        viteManifestCache = {};
+    }
+    return viteManifestCache;
+}
+
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
+function htmlEntityDecode(str) {
+    return String(str ?? '')
+        .replace(/&quot;/g, '"')
+        .replace(/&#0?39;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&');
+}
+
+function stripTags(str) {
+    return String(str ?? '').replace(/<[^>]*>/g, '');
+}
+
+function nl2br(str) {
+    return String(str ?? '').replace(/\r?\n/g, '<br>');
+}
+
+function numberFormat(num, decimals = 0, decPoint = '.', thousandsSep = ',') {
+    const n = Number(num);
+    if (!Number.isFinite(n)) return '0';
+    const fixed = n.toFixed(Math.max(0, Number(decimals) || 0));
+    const [intPart, decPart] = fixed.split('.');
+    const withSep = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, thousandsSep);
+    return decPart !== undefined ? `${withSep}${decPoint}${decPart}` : withSep;
+}
+
+function abbreviateCount(num) {
+    const n = Number(num) || 0;
+    if (n >= 1e9) return `${(n / 1e9).toFixed(1).replace(/\.0$/, '')}B`;
+    if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+    if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
+    return String(n);
+}
+
+function truncateStr(str, len = 80, etc = '...') {
+    const s = String(str ?? '');
+    const n = Number(len) || 80;
+    if (s.length <= n) return s;
+    return s.slice(0, Math.max(0, n - etc.length)) + etc;
+}
+
+function formatDatePhp(val, fmt = '%Y-%m-%d') {
+    const d = val instanceof Date ? val : (typeof val === 'number' ? new Date(val < 1e12 ? val * 1000 : val) : new Date(val || Date.now()));
+    if (Number.isNaN(d.getTime())) return String(val ?? '');
+    const pad = (x) => String(x).padStart(2, '0');
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const s = String(fmt || '%Y-%m-%d');
+    return s
+        .replace(/%Y/g, String(d.getFullYear()))
+        .replace(/%y/g, String(d.getFullYear()).slice(-2))
+        .replace(/%m/g, pad(d.getMonth() + 1))
+        .replace(/%b/g, months[d.getMonth()])
+        .replace(/%B/g, fullMonths[d.getMonth()])
+        .replace(/%d|%e/g, pad(d.getDate()))
+        .replace(/%H/g, pad(d.getHours()))
+        .replace(/%I/g, pad(d.getHours() % 12 || 12))
+        .replace(/%M/g, pad(d.getMinutes()))
+        .replace(/%S/g, pad(d.getSeconds()))
+        .replace(/%p/g, d.getHours() >= 12 ? 'PM' : 'AM')
+        .replace(/Y/g, (m, off) => (s.includes('%') ? m : String(d.getFullYear())))
+        .replace(/m/g, (m) => (s.includes('%') ? m : pad(d.getMonth() + 1)))
+        .replace(/d/g, (m) => (s.includes('%') ? m : pad(d.getDate())));
+}
+
+function sprintf(fmt, ...args) {
+    let idx = 0;
+    return String(fmt ?? '').replace(/%([0-9.]*)([sdf%])/g, (match, spec, type) => {
+        if (type === '%') return '%';
+        const v = args[idx++];
+        if (type === 'd') return String(parseInt(v, 10) || 0);
+        if (type === 'f') {
+            const p = spec.startsWith('.') ? parseInt(spec.slice(1), 10) : 2;
+            return (Number(v) || 0).toFixed(Number.isFinite(p) ? p : 2);
+        }
+        return String(v ?? '');
+    });
+}
+
+function themeAssets(entry = 'app', theme = 'nova') {
+    const manifest = getViteManifest();
+    const src = entry === 'emojis'
+        ? 'includes/assets/js/core/emojis.js'
+        : `content/themes/${theme}/src/css/${entry}.css`;
+    const item = manifest[src];
+    if (!item || !item.file) {
+        if (entry === 'app') return '<link rel="stylesheet" href="/nova/dist/assets/app-QhYeJuic.css">';
+        if (entry === 'admin') return '<link rel="stylesheet" href="/nova/dist/assets/admin-KjyQ82_d.css">';
+        if (entry === 'heroui') return '<link rel="stylesheet" href="/nova/dist/assets/heroui-D-310QVN.css">';
+        if (entry === 'emojis') return '<script type="module" src="/nova/dist/assets/emojis-DO6epdSi.js"></script>';
+        return '';
+    }
+    const url = `/nova/dist/${item.file}`;
+    if (url.endsWith('.js')) {
+        return `<script type="module" src="${url}"></script>`;
+    }
+    return `<link rel="stylesheet" href="${url}">`;
+}
+
+let iconSeq = 0;
+function themeModuleIcon(slug, cls = '', folder = 'modules') {
+    const cleanSlug = String(slug || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    const cleanFolder = String(folder || 'modules').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!cleanSlug || !cleanFolder) return '';
+    const key = `${cleanFolder}:${cleanSlug}`;
+    if (!ICON_SVG_CACHE.has(key)) {
+        const p = path.join(NOVA_PUBLIC_DIR, 'images', 'svg', cleanFolder, `${cleanSlug}.svg`);
+        if (fs.existsSync(p)) {
+            const raw = fs.readFileSync(p, 'utf8').replace(/^[\s\S]*?(?=<svg\b)/i, '').trim();
+            ICON_SVG_CACHE.set(key, raw);
+        } else {
+            ICON_SVG_CACHE.set(key, '');
+        }
+    }
+    const raw = ICON_SVG_CACHE.get(key);
+    if (!raw) return '';
+    iconSeq = (iconSeq + 1) % 1000000;
+    const svg = raw.replace(/(\sid="|url\(#|href="#)([^")]+)/g, `$1$2-gi${iconSeq}`);
+    const fullCls = `module-icon ${escapeHtml(cls || '')}`.trim();
+    return svg.replace(/^<svg\b/, `<svg class="${fullCls}" aria-hidden="true" focusable="false"`);
+}
+
+function buildNavigationHelpers(system, user, __) {
+    const loggedIn = Boolean(user && user._logged_in);
+    const data = (loggedIn && user._data) ? user._data : {};
+    const url = system.system_url || '';
+
+    function bottomBarRegistry(all = false) {
+        const reg = {
+            home: { label: __('Home'), icon: 'icon-[tabler--home]', url: `${url}/`, page: 'index', views: [''], enabled: true },
+            add: { label: __('Add'), icon: 'icon-[tabler--plus]', url: '', page: '', views: [], enabled: true },
+            menu: { label: __('Menu'), icon: 'icon-[tabler--user-circle]', url: '', page: '', views: [], enabled: true },
+            saved: { label: __('Saved'), icon: 'icon-[tabler--bookmark]', url: `${url}/saved`, page: 'index', views: ['saved'], enabled: true },
+            scheduled: { label: __('Scheduled'), icon: 'icon-[tabler--calendar-time]', url: `${url}/scheduled`, page: 'index', views: ['scheduled'], enabled: Boolean(data.can_schedule_posts) },
+            memories: { label: __('Memories'), icon: 'icon-[tabler--history]', url: `${url}/memories`, page: 'index', views: ['memories'], enabled: Boolean(system.memories_enabled) },
+            birthdays: { label: __('Birthdays'), icon: 'icon-[tabler--cake]', url: `${url}/birthdays`, page: 'birthdays', views: [], enabled: Boolean(system.birthdays_enabled) },
+            people: { label: __('People'), icon: 'icon-[tabler--users]', url: `${url}/people`, page: 'people', views: [], enabled: true },
+            pages: { label: __('Pages'), icon: 'icon-[tabler--flag]', url: `${url}/pages`, page: 'pages', views: [], enabled: Boolean(system.pages_enabled) },
+            groups: { label: __('Groups'), icon: 'icon-[tabler--users-group]', url: `${url}/groups`, page: 'groups', views: [], enabled: Boolean(system.groups_enabled) },
+            events: { label: __('Events'), icon: 'icon-[tabler--calendar-event]', url: `${url}/events`, page: 'events', views: [], enabled: Boolean(system.events_enabled) },
+            reels: { label: __('Reels'), icon: 'icon-[tabler--movie]', url: `${url}/reels`, page: 'reels', views: [], enabled: Boolean(system.reels_enabled) },
+            watch: { label: __('Watch'), icon: 'icon-[tabler--player-play]', url: `${url}/watch`, page: 'watch', views: [], enabled: Boolean(system.watch_enabled) },
+            live: { label: __('Live'), icon: 'icon-[tabler--broadcast]', url: `${url}/live`, page: 'live', views: [], enabled: Boolean(system.live_enabled) },
+            market: { label: __('Market'), icon: 'icon-[tabler--building-store]', url: `${url}/market`, page: 'market', views: [], enabled: Boolean(system.market_enabled) },
+            blogs: { label: __('Blogs'), icon: 'icon-[tabler--article]', url: `${url}/blogs`, page: 'blogs', views: [], enabled: Boolean(system.blogs_enabled) },
+            funding: { label: __('Funding'), icon: 'icon-[tabler--coin]', url: `${url}/funding`, page: 'funding', views: [], enabled: Boolean(system.funding_enabled) },
+            offers: { label: __('Offers'), icon: 'icon-[tabler--discount]', url: `${url}/offers`, page: 'offers', views: [], enabled: Boolean(system.offers_enabled) },
+            jobs: { label: __('Jobs'), icon: 'icon-[tabler--briefcase]', url: `${url}/jobs`, page: 'jobs', views: [], enabled: Boolean(system.jobs_enabled) },
+            courses: { label: __('Courses'), icon: 'icon-[tabler--school]', url: `${url}/courses`, page: 'courses', views: [], enabled: Boolean(system.courses_enabled) },
+            forums: { label: __('Forums'), icon: 'icon-[tabler--messages]', url: `${url}/forums`, page: 'forums', views: [], enabled: Boolean(system.forums_enabled) },
+            movies: { label: __('Movies'), icon: 'icon-[tabler--device-tv]', url: `${url}/movies`, page: 'movies', views: [], enabled: Boolean(system.movies_enabled) },
+            games: { label: __('Games'), icon: 'icon-[tabler--device-gamepad-2]', url: `${url}/games`, page: 'games', views: [], enabled: Boolean(system.games_enabled) },
+            developers: { label: __('Developers'), icon: 'icon-[tabler--code]', url: `${url}/developers`, page: 'developers', views: [], enabled: Boolean(system.developers_apps_enabled || system.developers_share_enabled) },
+            merits: { label: __('Merits'), icon: 'icon-[tabler--award]', url: `${url}/merits`, page: 'merits', views: [], enabled: Boolean(system.merits_enabled) },
+            dating: { label: __('Dating'), icon: 'icon-[tabler--heart]', url: `${url}/dating`, page: 'dating', views: [], enabled: Boolean(system.dating_enabled && data.can_use_dating) },
+            directory: { label: __('Directory'), icon: 'icon-[tabler--list-details]', url: `${url}/directory`, page: 'directory', views: [], enabled: Boolean(system.directory_enabled) },
+            wallet: { label: __('Wallet'), icon: 'icon-[tabler--wallet]', url: `${url}/wallet`, page: 'wallet', views: [], enabled: Boolean(system.wallet_enabled) },
+            ads: { label: __('Ads Manager'), icon: 'icon-[tabler--speakerphone]', url: `${url}/ads`, page: 'ads', views: [], enabled: Boolean(system.ads_enabled) },
+            boosted: { label: __('Boosted'), icon: 'icon-[tabler--rocket]', url: `${url}/boosted/posts`, page: 'index', views: ['boosted_posts', 'boosted_pages', 'boosted_groups', 'boosted_events'], enabled: Boolean(loggedIn) },
+        };
+        if (all) return reg;
+        return reg;
+    }
+
+    function bottomBarItems(value, manage = false) {
+        const reg = bottomBarRegistry();
+        let keys = (Array.isArray(value) ? value : String(value || '').split(','))
+            .map((k) => String(k).trim())
+            .filter((k) => k && reg[k]);
+        if (!keys.length) {
+            keys = ['home', (!system.reels_enabled && system.watch_enabled) ? 'watch' : 'reels', 'add', 'menu'];
+        }
+        if (!keys.includes('menu')) keys.push('menu');
+        const shown = {};
+        for (const k of keys.slice(0, 5)) {
+            if (manage || reg[k].enabled) shown[k] = reg[k];
+        }
+        if (!manage) return shown;
+        const hidden = {};
+        for (const k of Object.keys(reg)) {
+            if (!shown[k]) hidden[k] = reg[k];
+        }
+        return { shown, hidden };
+    }
+
+    function sidebarRegistry() {
+        const reg = bottomBarRegistry(true);
+        delete reg.home;
+        delete reg.add;
+        delete reg.menu;
+        for (const k of Object.keys(reg)) reg[k].module = k;
+        reg.saved.module = 'bookmark';
+        reg.scheduled.module = 'schedule';
+        reg.market.module = 'marketplace';
+        reg.market.label = __('Marketplace');
+        reg.stories_archive = {
+            label: __('Stories'),
+            icon: 'icon-[tabler--history-toggle]',
+            url: `${url}/stories/archive`,
+            page: 'index',
+            views: ['stories_archive'],
+            enabled: Boolean(loggedIn && system.stories_enabled && system.stories_archive_enabled),
+            module: 'stories',
+        };
+        for (const k of ['saved', 'memories', 'birthdays', 'people', 'watch', 'wallet', 'ads']) {
+            if (reg[k]) reg[k].enabled = Boolean(loggedIn && reg[k].enabled);
+        }
+        return reg;
+    }
+
+    function sidebarItems(mainVal, moreVal = '', manage = false) {
+        const reg = sidebarRegistry();
+        const parse = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map((s) => s.trim()).filter((k) => k && reg[k]);
+        let mainKeys = parse(mainVal);
+        let moreKeys = parse(moreVal);
+        if (!mainKeys.length && !moreKeys.length) {
+            mainKeys = ['saved', 'scheduled', 'memories', 'stories_archive', 'people', 'pages', 'groups', 'events', 'jobs', 'courses', 'reels', 'watch', 'live'];
+            moreKeys = ['wallet', 'ads', 'boosted', 'blogs', 'market', 'funding', 'offers', 'forums', 'merits', 'birthdays', 'dating', 'movies', 'games', 'developers', 'directory'];
+        }
+        const items = { main: {}, more: {} };
+        for (const k of mainKeys) if (manage || reg[k].enabled) items.main[k] = reg[k];
+        for (const k of moreKeys) if ((manage || reg[k].enabled) && !items.main[k]) items.more[k] = reg[k];
+        if (manage) {
+            items.hidden = {};
+            for (const k of Object.keys(reg)) if (!items.main[k] && !items.more[k]) items.hidden[k] = reg[k];
+        }
+        return items;
+    }
+
+    function exploreItems(shownVal, hiddenVal = '', manage = false) {
+        const reg = sidebarRegistry();
+        delete reg.wallet;
+        delete reg.ads;
+        delete reg.boosted;
+        const colors = {
+            saved: ['Revisit posts you saved for later', 'bg-warning/15 text-warning'],
+            people: ['Discover members and make new connections', 'bg-primary/10 text-primary'],
+            pages: ['Follow brands, creators and communities', 'bg-info/10 text-info'],
+            groups: ['Join groups that share your interests', 'bg-success/10 text-success'],
+            events: ['Find events and see who is going', 'bg-accent/10 text-accent'],
+            jobs: ['Find jobs and hire talent', 'bg-primary/10 text-primary'],
+            courses: ['Learn new skills from courses', 'bg-info/10 text-info'],
+            market: ['Buy and sell products in the marketplace', 'bg-success/10 text-success'],
+            funding: ['Support campaigns and raise funds', 'bg-warning/15 text-warning'],
+            forums: ['Join discussions and ask questions', 'bg-success/10 text-success'],
+            reels: ['Watch short videos from the community', 'bg-error/10 text-error'],
+            watch: ['Watch videos from people and pages', 'bg-error/10 text-error'],
+            live: ['Watch live streams from creators', 'bg-error/10 text-error'],
+            blogs: ['Read and share articles and insights', 'bg-info/10 text-info'],
+            offers: ['Browse the latest deals and offers', 'bg-accent/10 text-accent'],
+            merits: ['Recognize members who make a difference', 'bg-warning/15 text-warning'],
+            birthdays: ['Celebrate your friends on their special day', 'bg-error/10 text-error'],
+            dating: ['Meet new people and find your match', 'bg-error/10 text-error'],
+            movies: ['Watch movies and series', 'bg-error/10 text-error'],
+            games: ['Play games with friends', 'bg-accent/10 text-accent'],
+            developers: ['Build apps with our developer tools', 'bg-primary/10 text-primary'],
+            directory: ['Browse users, posts, pages and groups', 'bg-primary/10 text-primary'],
+        };
+        const shown = {};
+        for (const k of Object.keys(reg)) {
+            if (manage || reg[k].enabled) {
+                shown[k] = {
+                    ...reg[k],
+                    description: __((colors[k] && colors[k][0]) || ''),
+                    color: (colors[k] && colors[k][1]) || 'bg-primary/10 text-primary',
+                };
+            }
+        }
+        return manage ? { shown, hidden: {} } : shown;
+    }
+
+    function settingsNavItems() {
+        return [];
+    }
+
+    function photoLayout(photos) {
+        const list = Array.isArray(photos) ? photos : [];
+        return { count: list.length, photos: list, class: list.length >= 4 ? 'grid-cols-2' : (list.length === 1 ? 'grid-cols-1' : 'grid-cols-2') };
+    }
+
+    function userCardDetails(target) {
+        if (!target) return '';
+        return target.user_work_title || target.headline || target.user_current_city || target.location || '';
+    }
+
+    return {
+        bottom_bar_items: bottomBarItems,
+        sidebar_items: sidebarItems,
+        explore_items: exploreItems,
+        settings_nav_items: settingsNavItems,
+        photo_layout: photoLayout,
+        user_card_details: userCardDetails,
+    };
+}
+
+function buildSystemObject(req, cfg = {}) {
+    const sng = (cfg && cfg.sngineOptions && typeof cfg.sngineOptions === 'object') ? cfg.sngineOptions : {};
+    const viewerLang = req.viewerLang || (req.cookies && req.cookies.social_lang) || 'en';
+    const isDark = (req.cookies && req.cookies.sngine_night_mode === '1')
+        || (req.cookies && req.cookies.grovia_theme === 'dark')
+        || Boolean(sng.theme_mode_night);
+    const currencyCode = req.viewerCurrency || sng.system_currency || 'NGN';
+    const currencySymbol = currencyCode === 'USD' ? '$' : '₦';
+    const baseUrl = '';
+
+    return {
+        // Core Brand (Grovia Lock)
+        system_title: 'Grovia',
+        system_description: 'Grovia — Pan-African network for students, professionals, communities, opportunities, and events.',
+        system_keywords: 'grovia, social network, africa, students, professionals, jobs, courses, communities, events',
+        system_url: baseUrl,
+        system_uploads: '',
+        system_version: '5.1.0-grovia',
+        system_theme_fonts: 'local',
+        theme: 'nova',
+        theme_mode_night: isDark,
+        system_theme_mode_select: true,
+        system_logo: 'images/logo.svg',
+        system_logo_dark: 'images/logo-dark.svg',
+        system_favicon_default: false,
+        system_favicon: 'images/favicon.svg',
+        system_live: !Boolean(cfg.maintenanceMode),
+        system_message: cfg.maintenanceMessage || '',
+        system_public: true,
+        newsfeed_public: true,
+        fluid_design: false,
+        landing: 'nova',
+        landing_preview: false,
+        DEBUGGING: false,
+        smooth_infinite_scroll: true,
+        desktop_infinite_scroll: true,
+        mobile_infinite_scroll: true,
+        newsfeed_results: 10,
+        max_results: 10,
+        posts_read_more_lines: 5,
+        auto_play_videos: false,
+        fluid_videos_enabled: true,
+        disable_yt_player: false,
+        show_usernames_enabled: false,
+        data_heartbeat: 30,
+        chat_heartbeat: 15,
+
+        // Language
+        language: {
+            code: viewerLang === 'fr' ? 'fr_fr' : 'en_us',
+            title: viewerLang === 'fr' ? 'Français' : 'English',
+            dir: 'LTR',
+            flag: viewerLang === 'fr' ? '/nova/images/flags/fr.svg' : '/nova/images/flags/gb.svg',
+        },
+        languages: [
+            { code: 'en_us', short: 'en', title: 'English', dir: 'LTR', flag: '/nova/images/flags/gb.svg', default: viewerLang !== 'fr' },
+            { code: 'fr_fr', short: 'fr', title: 'Français', dir: 'LTR', flag: '/nova/images/flags/fr.svg', default: viewerLang === 'fr' },
+        ],
+
+        // Currency & Paystack
+        system_currency: currencyCode,
+        system_currency_symbol: currencySymbol,
+        system_currency_dir: 'left',
+        system_datetime_format: 'd/m/Y H:i',
+        paystack_enabled: Boolean(cfg.paystack?.enabled),
+        paystack_key: cfg.paystack?.publicKey || '',
+
+        // Feature toggles (all Sngine modules available & admin-toggleable; Dating/Movies/Games off by default unless enabled in AdminCP)
+        registration_enabled: cfg.registrationEnabled !== false,
+        activation_enabled: false,
+        activation_required: false,
+        activation_type: 'email',
+        users_approval_enabled: false,
+        two_factor_enabled: true,
+        social_login_enabled: false,
+        stories_enabled: true,
+        stories_archive_enabled: true,
+        stories_highlights_enabled: true,
+        stories_music_enabled: true,
+        stories_duration: 5,
+        reels_enabled: true,
+        watch_enabled: true,
+        live_enabled: true,
+        live_provider: 'webrtc',
+        popular_posts_enabled: true,
+        discover_posts_enabled: true,
+        memories_enabled: true,
+        birthdays_enabled: true,
+        pages_enabled: true,
+        groups_enabled: true,
+        events_enabled: true,
+        blogs_enabled: true,
+        blogs_widget_enabled: true,
+        market_enabled: true,
+        funding_enabled: true,
+        offers_enabled: true,
+        jobs_enabled: true,
+        courses_enabled: true,
+        forums_enabled: true,
+        merits_enabled: true,
+        merits_widgets_balance: true,
+        merits_widgets_winners: true,
+        movies_enabled: Boolean(sng.movies_enabled),
+        games_enabled: Boolean(sng.games_enabled),
+        dating_enabled: Boolean(sng.dating_enabled),
+        directory_enabled: true,
+        wallet_enabled: true,
+        ads_enabled: true,
+        packages_enabled: true,
+        pro_users_widget_enabled: true,
+        pro_page_widget_enabled: true,
+        pro_groups_widget_enabled: true,
+        pro_events_widget_enabled: true,
+        affiliates_enabled: true,
+        points_enabled: true,
+        monetization_enabled: true,
+        support_center_enabled: true,
+        developers_apps_enabled: true,
+        developers_share_enabled: true,
+        trending_hashtags_enabled: true,
+        colored_posts_enabled: true,
+        polls_enabled: true,
+        gifts_enabled: true,
+        pokes_enabled: true,
+        ai_enabled: true,
+        spam_enabled: true,
+        chat_enabled: true,
+        chat_typing_enabled: true,
+        chat_seen_enabled: true,
+        chat_max_media: 10,
+        audio_call_enabled: true,
+        video_call_enabled: true,
+        audio_video_provider: 'webrtc',
+        socket_enabled: false,
+        pusher_enabled: Boolean(resLocalsPusherEnabled(req)),
+        pwa_enabled: true,
+        cookie_consent_enabled: false,
+        age_restriction: false,
+        adblock_detector_enabled: false,
+        location_finder_enabled: true,
+        noty_notifications_enabled: true,
+        browser_notifications_enabled: false,
+        allow_heif_images: false,
+        accpeted_video_extensions: '.mp4, .mov, .webm',
+        accpeted_audio_extensions: '.mp3, .wav, .ogg',
+        accpeted_file_extensions: '.pdf, .doc, .docx, .zip, .txt',
+        video_minimum_duration: 1,
+        video_maximum_duration: 300,
+        reels_minimum_duration: 1,
+        reels_maximum_duration: 90,
+        chunk_upload_size: 5,
+        tinymce_photos_enabled: true,
+        cover_crop_enabled: true,
+        system_profile_background_enabled: true,
+        css_customized: false,
+        sidebar: '',
+        sidebar_more: '',
+        bottom_bar: '',
+        explore: '',
+        explore_hidden: '',
+        // Grovia specific flags surfaced in AdminCP
+        allow_unfollow_admin: Boolean(cfg.allowUnfollowAdmin),
+        show_landing_page: Boolean(cfg.showLandingPage),
+        show_app_download_page: Boolean(cfg.showAppDownloadPage),
+        // Merge any admin-saved Sngine system options
+        ...sng,
+        // Re-assert Grovia Brand Lock (never allow accidental Sngine overwrite)
+        system_title: sng.system_title && !/sngine/i.test(sng.system_title) ? sng.system_title : 'Grovia',
+        system_logo: sng.system_logo || 'images/logo.svg',
+        system_logo_dark: sng.system_logo_dark || 'images/logo-dark.svg',
+        system_favicon: sng.system_favicon || 'images/favicon.svg',
+    };
+}
+
+function resLocalsPusherEnabled(req) {
+    try {
+        const env = require('../config/env');
+        return Boolean(env.flags && env.flags.hasPusher);
+    } catch {
+        return false;
+    }
+}
+
+function mapUserToSngine(u) {
+    if (!u) {
+        return {
+            _logged_in: false,
+            _is_admin: false,
+            _is_moderator: false,
+            _login_as: false,
+            _data: {},
+            get_stickers: () => [],
+            dating_feature_available: () => false,
+            connected_accounts: () => [],
+        };
+    }
+    const fullName = [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member';
+    const isAdmin = hasMinRole(u, 'admin');
+    const isModerator = hasMinRole(u, 'moderator');
+    return {
+        _logged_in: true,
+        _is_admin: isAdmin,
+        _is_moderator: isModerator,
+        _login_as: Boolean(u._impersonatedBy),
+        get_stickers: () => [],
+        dating_feature_available: () => true,
+        connected_accounts: () => [],
+        _data: {
+            user_id: String(u._id),
+            user_name: u.username,
+            user_firstname: u.firstName || '',
+            user_lastname: u.lastName || '',
+            user_fullname: fullName,
+            user_email: u.email || '',
+            user_phone: u.phone || '',
+            user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
+            user_cover: u.coverUrl || '',
+            user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
+            user_subscribed: u.planTier === 'pro',
+            user_activated: u.emailVerified !== false,
+            user_banned: u.status === 'banned',
+            user_approved: u.status !== 'pending',
+            user_group: isAdmin ? 1 : (isModerator ? 2 : 3),
+            user_chat_enabled: true,
+            user_privacy_chat: u.privacy?.whoCanMessage || 'public',
+            chat_sound: true,
+            notifications_sound: true,
+            user_live_requests_counter: 0,
+            user_live_messages_counter: 0,
+            user_live_notifications_counter: 0,
+            user_wallet_balance: Number(u.walletBalance || 0),
+            user_points: Number(u.pointsBalance || 0),
+            user_affiliate_balance: Number(u.affiliateBalance || 0),
+            user_funding_balance: Number(u.fundingBalance || 0),
+            user_market_balance: Number(u.marketBalance || 0),
+            user_monetization_balance: Number(u.monetizationBalance || 0),
+            user_biography: u.bio || '',
+            user_work_title: u.designation || u.headline || '',
+            user_current_city: u.location || '',
+            user_country: u.country || 'Nigeria',
+            user_birthdate: u.birthday || '',
+            user_gender: u.gender || '',
+            can_add_posts: true,
+            can_add_articles: true,
+            can_add_products: true,
+            can_add_funding: true,
+            can_add_jobs: true,
+            can_add_courses: true,
+            can_add_offers: true,
+            can_add_pages: true,
+            can_add_groups: true,
+            can_add_events: true,
+            can_add_forums: true,
+            can_add_reels: true,
+            can_go_live: true,
+            can_schedule_posts: true,
+            can_boost_posts: true,
+            can_boost_pages: true,
+            can_boost_groups: true,
+            can_boost_events: true,
+            can_use_dating: true,
+            can_use_ai: true,
+            can_monetize_content: true,
+            ...u,
+        },
+    };
+}
+
+function createSafeLocalsProxy(rawObj) {
+    return new Proxy(rawObj, {
+        get(target, prop) {
+            if (prop in target) return target[prop];
+            return undefined;
+        },
+        set(target, prop, value) {
+            target[prop] = value;
+            return true;
+        },
+    });
+}
+
+function normalizeIncludeName(tplName) {
+    let clean = String(tplName || '').trim().replace(/^['"]|['"]$/g, '');
+    clean = clean.replace(/\.tpl$/i, '');
+    if (!clean.endsWith('.ejs')) clean += '.ejs';
+    return clean;
+}
+
+function compileNovaTemplate(relFile) {
+    const absPath = path.join(NOVA_VIEWS_DIR, relFile);
+    if (!fs.existsSync(absPath)) return null;
+    const stat = fs.statSync(absPath);
+    const cached = COMPILED_CACHE.get(absPath);
+    if (cached && cached.mtimeMs === stat.mtimeMs) {
+        return cached.fn;
+    }
+    const src = fs.readFileSync(absPath, 'utf8');
+    const fn = ejs.compile(src, { filename: absPath, async: false });
+    COMPILED_CACHE.set(absPath, { mtimeMs: stat.mtimeMs, fn });
+    return fn;
+}
+
+function buildSngineContext(req, res, extra = {}) {
+    const cfg = req.platformConfig || {};
+    const system = buildSystemObject(req, cfg);
+    const user = mapUserToSngine(req.user);
+    const lang = req.viewerLang || 'en';
+    const dict = typeof getDictionary === 'function' ? getDictionary(lang) : {};
+
+    const __ = (text) => {
+        const s = String(text ?? '');
+        if (dict && dict[s]) return dict[s];
+        return s;
+    };
+
+    const navHelpers = buildNavigationHelpers(system, user, __);
+
+    const print_money = (amount, customSym = null) => {
+        const sym = customSym || system.system_currency_symbol || '₦';
+        const formatted = numberFormat(Number(amount) || 0, system.system_currency === 'USD' ? 2 : 0);
+        return system.system_currency_dir === 'right' ? `${formatted}${sym}` : `${sym}${formatted}`;
+    };
+
+    const _mediaUrl = (uploadsBase, src) => {
+        const s = String(src ?? '').trim();
+        if (!s) return '';
+        if (/^(https?:|data:|blob:|\/\/)/i.test(s)) return s;
+        if (s.startsWith('/')) return s;
+        const base = String(uploadsBase ?? '').replace(/\/+$/, '');
+        return base ? `${base}/${s}` : `/${s}`;
+    };
+
+    const _get = (obj, ...keys) => {
+        let cur = obj;
+        for (const k of keys) {
+            if (cur === null || cur === undefined) return undefined;
+            cur = cur[k];
+        }
+        return cur;
+    };
+
+    const _setPath = (root, keys, val) => {
+        if (!root || !Array.isArray(keys) || !keys.length) return val;
+        let cur = root;
+        for (let idx = 0; idx < keys.length - 1; idx += 1) {
+            const k = keys[idx];
+            if (cur[k] === null || cur[k] === undefined || typeof cur[k] !== 'object') {
+                cur[k] = {};
+            }
+            cur = cur[k];
+        }
+        cur[keys[keys.length - 1]] = val;
+        return val;
+    };
+
+    const get_youtube_id = (url) => {
+        const s = String(url || '');
+        const m = s.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?|shorts)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i);
+        return m ? m[1] : '';
+    };
+
+    const get_vimeo_id = (url) => {
+        const s = String(url || '');
+        const m = s.match(/vimeo\.com\/(?:channels\/(?:\w+\/)?|groups\/[^\/]*\/videos\/|album\/\d+\/video\/|video\/|)(\d+)/i);
+        return m ? m[1] : '';
+    };
+
+    const FEELING_EMOJI_MAP = {
+        happy: '😊', loved: '😍', satisfied: '😌', strong: '💪', sad: '😢', crazy: '🤪',
+        tired: '😴', sleepy: '😪', confused: '😕', worried: '😟', angry: '😠', annoyed: '😒',
+        shocked: '😱', down: '😔', confounded: '😖', excited: '🤩', blessed: '🙏', proud: '😎',
+        grateful: '🙌', motivated: '🔥', celebrating: '🎉', watching: '📺', playing: '🎮',
+        listening: '🎧', reading: '📚', traveling: '✈️', eating: '🍽️', drinking: '☕',
+        attending: '🎟️', looking: '🔍',
+    };
+    const get_feeling_emoji = (icon) => {
+        const key = String(icon || '').toLowerCase().trim();
+        return FEELING_EMOJI_MAP[key] || '😊';
+    };
+
+    const get_payment_vat_value = (amount) => {
+        const base = Number(amount) || 0;
+        const vatRate = Number(system.payment_vat_percentage || 0);
+        return system.payment_vat_enabled ? Number(((base * vatRate) / 100).toFixed(2)) : 0;
+    };
+    const get_payment_fees_value = (amount) => {
+        const base = Number(amount) || 0;
+        const feeRate = Number(system.payment_fees_percentage || 0);
+        return system.payment_fees_enabled ? Number(((base * feeRate) / 100).toFixed(2)) : 0;
+    };
+    const get_payment_total_value = (amount) => {
+        const base = Number(amount) || 0;
+        return Number((base + get_payment_vat_value(base) + get_payment_fees_value(base)).toFixed(2));
+    };
+
+    const _each = (iterable) => {
+        if (!iterable) return [];
+        if (Array.isArray(iterable)) return iterable.map((v, i) => [i, v]);
+        if (typeof iterable === 'object') return Object.entries(iterable);
+        return [];
+    };
+
+    const _mod = (val, modName, ...args) => {
+        switch (String(modName || '').toLowerCase()) {
+            case 'escape': return escapeHtml(val);
+            case 'number_format': return numberFormat(val, args[0], args[1], args[2]);
+            case 'default': return (val !== undefined && val !== null && val !== '') ? val : (args[0] ?? '');
+            case 'date_format': return formatDatePhp(val, args[0]);
+            case 'truncate': return truncateStr(val, args[0], args[1]);
+            case 'trim': return String(val ?? '').trim();
+            case 'replace': return String(val ?? '').split(String(args[0] ?? '')).join(String(args[1] ?? ''));
+            case 'regex_replace': {
+                try {
+                    const raw = String(args[0] ?? '');
+                    const m = raw.match(/^\/(.*)\/([gimsuy]*)$/);
+                    const re = m ? new RegExp(m[1], m[2] || 'g') : new RegExp(raw, 'g');
+                    return String(val ?? '').replace(re, String(args[1] ?? ''));
+                } catch {
+                    return String(val ?? '');
+                }
+            }
+            case 'theme_module_icon': return themeModuleIcon(val, args[0], args[1]);
+            case 'ucfirst': { const s = String(val ?? ''); return s ? s[0].toUpperCase() + s.slice(1) : ''; }
+            case 'capitalize': return String(val ?? '').replace(/\b\w/g, (c) => c.toUpperCase());
+            case 'lower':
+            case 'strtolower': return String(val ?? '').toLowerCase();
+            case 'upper':
+            case 'strtoupper': return String(val ?? '').toUpperCase();
+            case 'count': return Array.isArray(val) ? val.length : (val && typeof val === 'object' ? Object.keys(val).length : 0);
+            case 'strlen': return String(val ?? '').length;
+            case 'substr': return String(val ?? '').slice(Number(args[0]) || 0, args[1] !== undefined ? (Number(args[0]) || 0) + Number(args[1]) : undefined);
+            case 'strip_tags': return stripTags(val);
+            case 'nl2br': return nl2br(val);
+            case 'abbreviate_count': return abbreviateCount(val);
+            case 'print_money': return print_money(val, args[0]);
+            case 'string_format': return sprintf(args[0] || '%s', val);
+            case 'cat': return String(val ?? '') + String(args[0] ?? '');
+            case 'html_entity_decode': return htmlEntityDecode(val);
+            case 'filemtime': return String(Math.floor(Date.now() / 60000));
+            case 'is_file': {
+                const f = String(val ?? '').replace(/^\/+/, '');
+                return fs.existsSync(path.join(PROJECT_ROOT, 'views', 'nova', f.replace(/^content\/themes\/nova\/templates\//, '').replace(/\.tpl$/, '.ejs')))
+                    || fs.existsSync(path.join(PROJECT_ROOT, 'public', f));
+            }
+            case 'bottom_bar_items': return navHelpers.bottom_bar_items(val, Boolean(args[0]));
+            case 'sidebar_items': return navHelpers.sidebar_items(val, args[0], Boolean(args[1]));
+            case 'explore_items': return navHelpers.explore_items(val, args[0], Boolean(args[1]));
+            case 'settings_nav_items': return navHelpers.settings_nav_items(val);
+            case 'photo_layout': return navHelpers.photo_layout(val);
+            case 'user_card_details': return navHelpers.user_card_details(val);
+            default: return val;
+        }
+    };
+
+    const baseData = {
+        system,
+        user,
+        control_panel: { url: user._is_admin ? 'admincp' : 'modcp' },
+        secret: res.locals.csrfToken || '',
+        csrfToken: res.locals.csrfToken || '',
+        page: 'index',
+        view: '',
+        sub_view: '',
+        page_title: 'Grovia',
+        page_description: system.system_description,
+        page_image: '/images/pwa/icon-512.png',
+        page_canonical: '',
+        page_noindex: false,
+        page_keywords: system.system_keywords,
+        spam_notice: null,
+        licence_page: '',
+        static_pages: [],
+        reactions: [
+            { reaction: 'like', title: __('Like'), color: '#0f6fec', image: '/nova/images/reactions/like.png' },
+            { reaction: 'love', title: __('Love'), color: '#f25268', image: '/nova/images/reactions/love.png' },
+            { reaction: 'haha', title: __('Haha'), color: '#f3b715', image: '/nova/images/reactions/haha.png' },
+            { reaction: 'yay', title: __('Yay'), color: '#f3b715', image: '/nova/images/reactions/yay.png' },
+            { reaction: 'wow', title: __('Wow'), color: '#f3b715', image: '/nova/images/reactions/wow.png' },
+            { reaction: 'sad', title: __('Sad'), color: '#f3b715', image: '/nova/images/reactions/sad.png' },
+            { reaction: 'angry', title: __('Angry'), color: '#e74c3c', image: '/nova/images/reactions/angry.png' },
+        ],
+        smarty: {
+            now: Math.floor(Date.now() / 1000),
+            get: req.query || {},
+            server: { REQUEST_URI: req.originalUrl || '/' },
+        },
+        // Grovia locals pass-through
+        currentUser: req.user || null,
+        platformConfig: cfg,
+        viewerLang: lang,
+        viewerCurrency: req.viewerCurrency || 'NGN',
+        viewerTimeZone: req.viewerTimeZone || '',
+        viewerGeo: req.viewerGeo || null,
+        pusherPublicConfig: res.locals.pusherPublicConfig || { enabled: false },
+        ...extra,
+    };
+
+    const L = createSafeLocalsProxy(baseData);
+
+    const helpers = {
+        L,
+        __,
+        _mediaUrl,
+        _get,
+        _setPath,
+        _each,
+        _mod,
+        theme_assets: themeAssets,
+        theme_module_icon: themeModuleIcon,
+        hook: () => '',
+        print_money,
+        abbreviate_count: abbreviateCount,
+        number_format: numberFormat,
+        html_entity_decode: htmlEntityDecode,
+        strip_tags: stripTags,
+        nl2br,
+        sprintf,
+        str_repeat: (str, count) => String(str ?? '').repeat(Math.max(0, Number(count) || 0)),
+        get_youtube_id,
+        get_vimeo_id,
+        get_feeling_emoji,
+        get_payment_vat_value,
+        get_payment_fees_value,
+        get_payment_total_value,
+        in_array: (needle, haystack) => Array.isArray(haystack) && haystack.includes(needle),
+        isset: (v) => v !== undefined && v !== null,
+        empty: (v) => !v || (Array.isArray(v) && v.length === 0) || (typeof v === 'object' && !(v instanceof Date) && Object.keys(v).length === 0),
+        count: (v) => (Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : 0)),
+        strlen: (v) => String(v ?? '').length,
+        substr: (v, start, len) => {
+            const s = String(v ?? '');
+            const st = Number(start) || 0;
+            if (len === undefined) return s.slice(st);
+            const ln = Number(len);
+            if (ln < 0) return s.slice(st, s.length + ln);
+            return s.slice(st, st + ln);
+        },
+        strtolower: (v) => String(v ?? '').toLowerCase(),
+        strtoupper: (v) => String(v ?? '').toUpperCase(),
+        ucfirst: (v) => { const s = String(v ?? ''); return s ? s[0].toUpperCase() + s.slice(1) : ''; },
+        trim: (v) => String(v ?? '').trim(),
+        explode: (sep, s) => String(s ?? '').split(sep),
+        implode: (sep, arr) => (Array.isArray(arr) ? arr.join(sep) : ''),
+        json_encode: (v) => JSON.stringify(v ?? null),
+        urlencode: (v) => encodeURIComponent(String(v ?? '')),
+        is_array: (v) => Array.isArray(v) || (Boolean(v) && typeof v === 'object'),
+        is_file: (f) => {
+            const clean = String(f ?? '').replace(/^\/+/, '');
+            if (clean.startsWith('content/themes/nova/templates/')) {
+                const rel = clean.slice('content/themes/nova/templates/'.length).replace(/\.tpl$/i, '.ejs');
+                return fs.existsSync(path.join(NOVA_VIEWS_DIR, rel));
+            }
+            return fs.existsSync(path.join(PROJECT_ROOT, 'public', clean));
+        },
+        filemtime: () => String(Math.floor(Date.now() / 60000)),
+        date: (fmt, ts) => formatDatePhp(ts ? new Date(ts * 1000) : new Date(), fmt),
+        str_replace: (search, replace, subject) => String(subject ?? '').split(String(search ?? '')).join(String(replace ?? '')),
+        str_contains: (hay, needle) => String(hay ?? '').includes(String(needle ?? '')),
+        str_starts_with: (hay, needle) => String(hay ?? '').startsWith(String(needle ?? '')),
+        strpos: (hay, needle) => { const i = String(hay ?? '').indexOf(String(needle ?? '')); return i === -1 ? false : i; },
+        array_slice: (arr, off, len) => (Array.isArray(arr) ? arr.slice(off, len !== undefined ? off + len : undefined) : []),
+        array_keys: (obj) => (obj && typeof obj === 'object' ? Object.keys(obj) : []),
+        array_merge: (...args) => args.reduce((acc, a) => (Array.isArray(a) ? acc.concat(a) : acc), []),
+        intval: (v) => parseInt(v, 10) || 0,
+        floatval: (v) => parseFloat(v) || 0,
+        round: (v, p = 0) => Number((Number(v) || 0).toFixed(p)),
+        floor: Math.floor,
+        ceil: Math.ceil,
+        abs: Math.abs,
+        min: Math.min,
+        max: Math.max,
+        uniqid: () => Math.random().toString(36).slice(2, 10),
+        ...navHelpers,
+    };
+
+    function makeInc(parentScope) {
+        return function includePartial(tplFile, props = {}) {
+            const norm = normalizeIncludeName(tplFile);
+            const fn = compileNovaTemplate(norm);
+            if (!fn) return `<!-- missing nova partial: ${escapeHtml(norm)} -->`;
+            const childRaw = Object.assign(Object.create(parentScope), props || {});
+            const childL = createSafeLocalsProxy(childRaw);
+            const childHelpers = { ...helpers, L: childL };
+            childHelpers._inc = makeInc(childRaw);
+            try {
+                return fn(childHelpers);
+            } catch (err) {
+                if (process.env.NODE_ENV !== 'production') {
+                    return `<!-- nova partial error (${escapeHtml(norm)}): ${escapeHtml(err.message)} -->`;
+                }
+                return '';
+            }
+        };
+    }
+
+    helpers._inc = makeInc(baseData);
+
+    return helpers;
+}
+
+function renderNovaHtml(req, res, tplName, extra = {}) {
+    const norm = normalizeIncludeName(tplName);
+    const fn = compileNovaTemplate(norm);
+    if (!fn) {
+        throw new Error(`Nova template not found: ${norm}`);
+    }
+    const ctx = buildSngineContext(req, res, extra);
+    return fn(ctx);
+}
+
+function renderNova(req, res, tplName, extra = {}, statusCode = 200) {
+    const html = renderNovaHtml(req, res, tplName, extra);
+    return res.status(statusCode).type('text/html; charset=utf-8').send(html);
+}
+
+function sngineContextMiddleware(req, res, next) {
+    res.renderNova = (tplName, extra = {}, statusCode = 200) => renderNova(req, res, tplName, extra, statusCode);
+    res.renderNovaHtml = (tplName, extra = {}) => renderNovaHtml(req, res, tplName, extra);
+    return next();
+}
+
+module.exports = {
+    buildSngineContext,
+    buildSystemObject,
+    mapUserToSngine,
+    renderNova,
+    renderNovaHtml,
+    sngineContextMiddleware,
+};

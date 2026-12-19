@@ -1,4 +1,5 @@
 module.exports = {
+    // Core Grovia models
     User: require('./User'),
     Role: require('./Role'),
     SessionActivity: require('./SessionActivity'),
@@ -27,4 +28,32 @@ module.exports = {
     AdCampaign: require('./AdCampaign'),
     PlatformConfig: require('./PlatformConfig'),
     AuditLog: require('./AuditLog'),
+
+    // Sngine v5.1 Full-Parity Domain Models
+    WalletTransaction: require('./WalletTransaction'),
+    PayoutRequest: require('./PayoutRequest'),
+    ProPackage: require('./ProPackage'),
+    MonetizationPlan: require('./MonetizationPlan'),
+    MarketProduct: require('./MarketProduct'),
+    JobListing: require('./JobListing'),
+    CourseListing: require('./CourseListing'),
+    FundingCampaign: require('./FundingCampaign'),
+    OfferListing: require('./OfferListing'),
+    Forum: require('./Forum'),
+    Movie: require('./Movie'),
+    Game: require('./Game'),
+    DatingProfile: require('./DatingProfile'),
+    Merit: require('./Merit'),
+    Gift: require('./Gift'),
+    SupportTicket: require('./SupportTicket'),
+    DeveloperApp: require('./DeveloperApp'),
+    AffiliateLog: require('./AffiliateLog'),
+    SpamControl: require('./SpamControl'),
+    CustomField: require('./CustomField'),
+    StaticPage: require('./StaticPage'),
+    MediaCatalog: require('./MediaCatalog'),
+    LiveStream: require('./LiveStream'),
+    Review: require('./Review'),
+    SystemCatalog: require('./SystemCatalog'),
+    UserSocialMeta: require('./UserSocialMeta'),
 };

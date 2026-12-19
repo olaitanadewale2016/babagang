@@ -8,7 +8,13 @@ const postSchema = new Schema({
     eventId: { type: Schema.Types.ObjectId, ref: 'Event', default: null },
     type: {
         type: String,
-        enum: ['text', 'photo', 'video', 'poll', 'question', 'repost', 'sponsored'],
+        enum: [
+            'text', 'photo', 'video', 'poll', 'question', 'repost', 'sponsored',
+            'photos', 'album', 'reel', 'audio', 'file', 'colored', 'link', 'media',
+            'article', 'product', 'job', 'course', 'funding', 'offer', 'live',
+            'shared', 'profile_picture', 'profile_cover', 'page_picture', 'group_picture',
+            'merit', 'rich_text', 'paid',
+        ],
         default: 'text',
         index: true,
     },
@@ -108,6 +114,37 @@ const postSchema = new Schema({
 
     isHiddenByMod: { type: Boolean, default: false, index: true },
     isPinned: { type: Boolean, default: false },
+    isBoosted: { type: Boolean, default: false, index: true },
+    isAnonymous: { type: Boolean, default: false },
+    isAdult: { type: Boolean, default: false },
+    isPaid: { type: Boolean, default: false },
+    paidPrice: { type: Number, default: 0 },
+    paidText: { type: String, default: '' },
+    isScheduled: { type: Boolean, default: false, index: true },
+    scheduledAt: { type: Date, default: null },
+    isPending: { type: Boolean, default: false, index: true },
+    commentsDisabled: { type: Boolean, default: false },
+    coloredPatternId: { type: Schema.Types.ObjectId, ref: 'MediaCatalog', default: null },
+    collaborativeUserIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
+    linkMeta: {
+        url: { type: String, default: '' },
+        host: { type: String, default: '' },
+        title: { type: String, default: '' },
+        text: { type: String, default: '' },
+        thumbnail: { type: String, default: '' },
+    },
+    audioMeta: {
+        url: { type: String, default: '' },
+        durationSec: { type: Number, default: 0 },
+    },
+    fileMeta: {
+        url: { type: String, default: '' },
+        name: { type: String, default: '' },
+        size: { type: Number, default: 0 },
+    },
+    richTextHtml: { type: String, default: '' },
+    linkedRefId: { type: Schema.Types.ObjectId, default: null },
+    linkedRefModel: { type: String, default: '' },
 }, { timestamps: true });
 
 postSchema.index({ authorId: 1, createdAt: -1 });

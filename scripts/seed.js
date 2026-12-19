@@ -939,6 +939,9 @@ async function seed({ disconnectAfter = true } = {}) {
         { upsert: true }
     );
 
+    const { seedSngineDefaults } = require('../services/sngineSeedDefaults');
+    await seedSngineDefaults(sam, [lori, frances, judy, amanda]);
+
     console.log('[Seed] Successfully seeded Grovia full-stack data!');
     console.log('[Seed] Super Admin login: admin@babagang.app / megamisAma@#');
     console.log('[Seed] Moderator login:   adaeze@babagang.app / Social@1234');

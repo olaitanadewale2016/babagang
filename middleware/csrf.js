@@ -15,10 +15,13 @@ function verifyCsrf(req, res, next) {
     if (!req.session) {
         return next();
     }
+    if (req.originalUrl.startsWith('/api/v1/')) {
+        return next();
+    }
     const expected = ensureCsrfToken(req);
     const provided = req.get('x-csrf-token')
-        || (req.body && req.body._csrf)
-        || (req.query && req.query._csrf)
+        || (req.body && (req.body._csrf || req.body.secret))
+        || (req.query && (req.query._csrf || req.query.secret))
         || '';
 
     if (!provided || typeof provided !== 'string' || provided.length !== expected.length) {

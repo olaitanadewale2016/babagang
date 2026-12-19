@@ -1,0 +1,21 @@
+<% if (L.system?.["landing"] == "summit") { %>
+  <%- _inc("index.landing.summit.tpl", { "_summit_do": (L.do) }) %>
+<% } else if (L.system?.["landing"] == "studio") { %>
+  <%- _inc("index.landing.studio.tpl", { "_studio_do": (L.do) }) %>
+<% } else { %>
+  <%- _inc("_head.tpl", {}) %>
+  <%- _inc("_header.tpl", {}) %>
+
+  <!-- page content -->
+  <% const __capPrev_1 = __append; let __capBuf_1 = ''; __append = (s) => { __capBuf_1 += (s ?? ''); }; %>
+    <% if (L.system?.["landing"] == "orbit" || L.system?.["landing"] == "liquid") { %>
+      <%- _inc("__sign_form.minimal.tpl", { "_plain_signup": (true) }) %>
+    <% } else { %>
+      <%- _inc("__sign_form.minimal.tpl", {}) %>
+    <% } %>
+  <% __append = __capPrev_1; L.auth_content = __capBuf_1; if (L.smarty) { L.smarty.capture = L.smarty.capture || {}; L.smarty.capture["auth_content"] = __capBuf_1; } %>
+  <%- _inc("__auth_card.tpl", {}) %>
+  <!-- page content -->
+
+  <%- _inc("_footer.tpl", {}) %>
+<% } %>

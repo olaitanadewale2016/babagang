@@ -16,6 +16,20 @@ const storySchema = new Schema({
             userId: { type: Schema.Types.ObjectId, ref: 'User' },
             viewedAt: { type: Date, default: Date.now },
         }],
+        reactions: [{
+            userId: { type: Schema.Types.ObjectId, ref: 'User' },
+            reaction: { type: String, default: 'like' },
+            createdAt: { type: Date, default: Date.now },
+        }],
+        caption: { type: String, default: '' },
+        musicId: { type: Schema.Types.ObjectId, ref: 'MediaCatalog', default: null },
+        audience: { type: String, enum: ['public', 'friends', 'close_friends', 'custom'], default: 'public' },
+        audienceUserIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
+        poll: {
+            question: { type: String, default: '' },
+            options: [{ text: String, votes: [{ type: Schema.Types.ObjectId, ref: 'User' }] }],
+        },
+        isArchived: { type: Boolean, default: false },
         createdAt: { type: Date, default: Date.now },
         expiresAt: {
             type: Date,

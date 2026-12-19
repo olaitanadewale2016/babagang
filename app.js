@@ -25,6 +25,12 @@ const authRoutes = require('./routes/auth');
 const apiRoutes = require('./routes/api');
 const adminRoutes = require('./routes/admin');
 const pusherRoutes = require('./routes/pusher');
+const { sngineContextMiddleware } = require('./middleware/sngineContext');
+const sngineAdminRoutes = require('./routes/sngineAdmin');
+const sngineAjaxRoutes = require('./routes/sngineAjax');
+const sngineMobileApiRoutes = require('./routes/sngineMobileApi');
+const snginePagesRoutes = require('./routes/snginePages');
+const { seedSngineDefaults } = require('./services/sngineSeedDefaults');
 
 const app = express();
 
@@ -36,14 +42,37 @@ app.use(helmet({
     contentSecurityPolicy: {
         directives: {
             defaultSrc: ["'self'"],
-            scriptSrc: ["'self'", "'unsafe-inline'", 'https://js.pusher.com'],
+            scriptSrc: [
+                "'self'",
+                "'unsafe-inline'",
+                "'unsafe-eval'",
+                'https://js.pusher.com',
+                'https://js.paystack.co',
+                'https://cdnjs.cloudflare.com',
+                'https://cdn.jsdelivr.net',
+                'https://maps.googleapis.com',
+            ],
             scriptSrcAttr: ["'unsafe-inline'"],
-            styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
-            fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+            styleSrc: [
+                "'self'",
+                "'unsafe-inline'",
+                'https://fonts.googleapis.com',
+                'https://cdnjs.cloudflare.com',
+                'https://cdn.jsdelivr.net',
+            ],
+            fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com', 'https://cdnjs.cloudflare.com'],
             imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
             mediaSrc: ["'self'", 'blob:', 'https:'],
+            workerSrc: ["'self'", 'blob:'],
             connectSrc: ["'self'", 'https:', 'wss:'],
-            frameSrc: ["'self'", 'https://www.youtube.com', 'https://player.vimeo.com', 'https://maps.google.com', 'https://www.google.com'],
+            frameSrc: [
+                "'self'",
+                'https://www.youtube.com',
+                'https://player.vimeo.com',
+                'https://maps.google.com',
+                'https://www.google.com',
+                'https://checkout.paystack.com',
+            ],
         },
     },
     crossOriginEmbedderPolicy: false,
@@ -71,6 +100,11 @@ app.get('/manifest.webmanifest', (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=3600');
     return res.sendFile(path.join(staticRoot, 'manifest.webmanifest'));
 });
+
+// Mount Nova & Sngine-compatible static asset aliases
+app.use('/content/themes/nova', express.static(path.join(staticRoot, 'nova'), { maxAge: '7d' }));
+app.use('/includes/assets', express.static(path.join(staticRoot, 'nova', 'assets'), { maxAge: '7d' }));
+app.use('/node_modules', express.static(path.join(staticRoot, 'nova', 'vendor'), { maxAge: '7d' }));
 
 if (!process.env.VERCEL) {
     app.use(express.static(staticRoot));
@@ -140,6 +174,7 @@ app.use(attachUser);
 app.use(maintenanceGuard);
 app.use(readOnlyGuard);
 app.use(verifyCsrf);
+app.use(sngineContextMiddleware);
 
 // R2 range-capable media proxy (for private buckets or when R2_PUBLIC_URL is unset)
 app.get('/media/:key', async (req, res, next) => {
@@ -190,9 +225,13 @@ app.post('/upload', requireAuth, requirePermission(PERMISSIONS.MEDIA_UPLOAD), up
 });
 
 app.use('/auth', authRoutes);
+app.use('/api/v1', sngineMobileApiRoutes);
 app.use('/api', apiRoutes);
-app.use('/admin', adminRoutes);
+app.use('/includes/ajax', sngineAjaxRoutes);
 app.use('/pusher', pusherRoutes);
+app.use('/', sngineAdminRoutes);
+app.use('/admin', adminRoutes);
+app.use('/', snginePagesRoutes);
 app.use('/', indexRoutes);
 
 async function renderError404(req, res, status = 404) {
@@ -235,6 +274,7 @@ async function ensureReady() {
         const dbOk = await connectDB();
         if (dbOk) {
             await ensureRoleDefinitionsSeeded();
+            await seedSngineDefaults().catch((err) => console.warn('[SngineSeedDefaults]', err.message));
             if (!process.env.VERCEL) {
                 startCleanupJobs();
             }

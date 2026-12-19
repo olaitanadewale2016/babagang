@@ -1,0 +1,25 @@
+<% if (L.system?.["geolocation_provider"] == "openstreetmap") { %>
+  <% L._latitude = (_mod(L.latitude, "string_format", "%.7F")); %>
+  <% L._longitude = (_mod(L.longitude, "string_format", "%.7F")); %>
+  <% if (L.latitude != "" && L.longitude != "" && (L._latitude != 0 || L._longitude != 0)) { %>
+    <!-- map -->
+    <div class="<%- (L._class) ?? '' %>">
+      <iframe class="<%- (L._frame_class) ?? '' %>" loading="lazy" title='<%- (L._title) ?? '' %>' src="https://www.openstreetmap.org/export/embed.html?bbox={($_longitude - 0.01)|string_format:"%.7F"}%2C{($_latitude - 0.01)|string_format:"%.7F"}%2C{($_longitude + 0.01)|string_format:"%.7F"}%2C{($_latitude + 0.01)|string_format:"%.7F"}&amp;layer=mapnik&amp;marker=<%- (L._latitude) ?? '' %>%2C<%- (L._longitude) ?? '' %>"></iframe>
+    </div>
+    <!-- map -->
+  <% } else if (!L._no_link) { %>
+    <!-- map link -->
+    <div class="<%- (L._link_class) ?? '' %>">
+      <a class="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium text-primary hover:underline" href="https://www.openstreetmap.org/search?query=<%- (_mod(_mod(L.location, "html_entity_decode"), "escape", "url")) ?? '' %>" target="_blank" rel="noopener">
+        <span class="icon-[tabler--map-pin] size-4 shrink-0" aria-hidden="true"></span><%- (__("View on Map")) ?? '' %>
+      </a>
+    </div>
+    <!-- map link -->
+  <% } %>
+<% } else { %>
+  <!-- map -->
+  <div class="<%- (L._class) ?? '' %>">
+    <iframe class="<%- (L._frame_class) ?? '' %>" loading="lazy" title='<%- (L._title) ?? '' %>' src="https://www.google.com/maps/embed/v1/place?key=<%- (L.system?.["geolocation_key"]) ?? '' %>&amp;q=<%- (_mod(_mod(L.location, "html_entity_decode"), "escape", "url")) ?? '' %>"></iframe>
+  </div>
+  <!-- map -->
+<% } %>

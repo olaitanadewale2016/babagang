@@ -61,6 +61,10 @@ function isStaticAsset(pathname) {
     pathname.startsWith('/css/')
     || pathname.startsWith('/js/')
     || pathname.startsWith('/vendor/')
+    || pathname.startsWith('/nova/')
+    || pathname.startsWith('/content/themes/nova/')
+    || pathname.startsWith('/includes/assets/')
+    || pathname.startsWith('/node_modules/')
     || pathname.startsWith('/images/')
     || pathname.startsWith('/fonts/')
     || pathname === '/manifest.webmanifest'
