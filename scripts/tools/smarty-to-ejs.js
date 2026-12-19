@@ -1063,6 +1063,21 @@ function convertTemplateSource(src, relPath) {
     if (relPath === '_header.topbar.tpl') {
         out = '<div class="pwa-status-bar-shield" style="position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:var(--color-base-100,#ffffff);z-index:2150;pointer-events:none;" aria-hidden="true"></div>\n' + out;
     }
+    if (relPath === '__auth_card.tpl') {
+        out = out
+            .replace(
+                '<div class="relative z-1 flex items-center justify-center rounded-xl border border-primary/20 bg-base-100 p-2">',
+                '<a href="<%- (L.system?.["system_url"]) ?? \'/\' %>" class="relative z-1 flex items-center justify-center rounded-xl border border-primary/20 bg-base-100 px-3 py-2" aria-label="<%- (__(L.system?.["system_title"])) ?? \'\' %>">'
+            )
+            .replace(
+                'class="size-8 object-contain"',
+                'class="h-8 w-auto max-w-36 object-contain"'
+            )
+            .replace(
+                'alt="<%- (__(L.system?.["system_title"])) ?? \'\' %>">\n      </div>',
+                'alt="<%- (__(L.system?.["system_title"])) ?? \'\' %>">\n      </a>'
+            );
+    }
     if (relPath === '_js_files.tpl') {
         out += '\n<!-- Grovia Platform Bridge (CSRF, Pusher, WebRTC, PWA, EN/FR, Geo) -->\n'
             + '<script>\n'

@@ -369,7 +369,13 @@ function buildSystemObject(req, cfg = {}) {
         || Boolean(sng.theme_mode_night);
     const currencyCode = req.viewerCurrency || sng.system_currency || 'NGN';
     const currencySymbol = currencyCode === 'USD' ? '$' : '₦';
-    const baseUrl = '';
+    const rawProto = req.headers && req.headers['x-forwarded-proto']
+        ? String(req.headers['x-forwarded-proto']).split(',')[0].trim()
+        : (req.protocol || 'http');
+    const rawHost = (req.headers && (req.headers['x-forwarded-host'] || req.headers.host))
+        ? String(req.headers['x-forwarded-host'] || req.headers.host).split(',')[0].trim()
+        : '';
+    const baseUrl = rawHost ? `${rawProto}://${rawHost}` : 'http://localhost:3000';
 
     return {
         // Core Brand (Grovia Lock)
@@ -558,7 +564,8 @@ function buildSystemObject(req, cfg = {}) {
         show_app_download_page: Boolean(cfg.showAppDownloadPage),
         // Merge any admin-saved Sngine system options
         ...sng,
-        // Re-assert Grovia Brand Lock (never allow accidental Sngine overwrite)
+        // Re-assert Grovia Brand Lock & live request origin (never allow accidental Sngine or stale URL overwrite)
+        system_url: baseUrl,
         system_title: sng.system_title && !/sngine/i.test(sng.system_title) ? sng.system_title : 'Grovia',
         system_logo: sng.system_logo || 'images/logo.svg',
         system_logo_dark: sng.system_logo_dark || 'images/logo-dark.svg',

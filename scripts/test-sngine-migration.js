@@ -157,11 +157,16 @@ async function main() {
         assert(authedHome.text.includes('Suggested Pages') && authedHome.text.includes('Suggested Groups') && authedHome.text.includes('Suggested Events'), 'Right sidebar missing Suggested Pages/Groups/Events');
         assert(authedHome.text.includes('Latest Blogs') && authedHome.text.includes('/images/post/16by9/big/03.jpg'), 'Latest Blogs carousel missing nested blog fields/cover');
 
+        // Verify logo and News Feed sidebar link never have empty href=""
+        assert(!authedHome.text.includes('href=""'), 'Rendered home page contains empty href="" links');
+        assert(authedHome.text.includes(`href="${baseUrl}"`), 'Logo / News Feed links missing valid origin href');
+
         // Crawl every rendered local asset URL (<script>, <link stylesheet>, <img>) on authed home to ensure ZERO 404s
         const assetRefs = new Set();
-        for (const m of authedHome.text.matchAll(/(?:src|href)=["'](\/[^"'#?]+)/gi)) {
-            const p = m[1];
-            if (/\.(js|css|svg|png|jpe?g|webp|gif|woff2?|mp3|webmanifest)$/i.test(p)) assetRefs.add(p);
+        for (const m of authedHome.text.matchAll(/(?:src|href)=["']([^"'#?]+)/gi)) {
+            let p = m[1];
+            if (p.startsWith(baseUrl)) p = p.slice(baseUrl.length);
+            if (p.startsWith('/') && /\.(js|css|svg|png|jpe?g|webp|gif|woff2?|mp3|webmanifest)$/i.test(p)) assetRefs.add(p);
         }
         let brokenAssets = 0;
         for (const p of assetRefs) {
