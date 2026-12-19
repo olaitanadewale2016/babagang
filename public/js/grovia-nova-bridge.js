@@ -126,6 +126,8 @@
         }, { passive: true });
     }
 
+    bindJqueryCsrf();
+
     document.addEventListener('DOMContentLoaded', function () {
         bindJqueryCsrf();
         syncStatusBarTheme();

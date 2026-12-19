@@ -97,9 +97,11 @@ async function handleDataAjax(req, res) {
         switch (action) {
             case 'load': {
                 const getType = String(body.get || 'newsfeed');
-                const offset = Number(body.offset || 0) * 10;
+                const pageSize = 10;
+                const offset = Math.max(0, Number(body.offset || 0)) * pageSize;
                 const posts = await getNewsfeedPosts(req, {
                     view: getType,
+                    limit: pageSize,
                     offset,
                     authorId: getType === 'posts_profile' ? body.id : null,
                     pageId: getType === 'posts_page' ? body.id : null,
@@ -107,8 +109,8 @@ async function handleDataAjax(req, res) {
                     eventId: getType === 'posts_event' ? body.id : null,
                     hashtag: getType === 'posts_hashtag' ? body.id : null,
                 });
-                const html = posts.map((post) => res.renderNovaHtml('__feeds_post.tpl', { post, standalone: false })).join('\n');
-                return res.json({ data: html });
+                const html = posts.map((post) => res.renderNovaHtml('__feeds_post.tpl', { post, standalone: false, _get: getType })).join('\n');
+                return res.json({ data: html, append: true });
             }
 
             case 'live': {

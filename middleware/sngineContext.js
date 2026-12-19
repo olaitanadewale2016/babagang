@@ -119,13 +119,13 @@ function themeAssets(entry = 'app', theme = 'nova') {
         : `content/themes/${theme}/src/css/${entry}.css`;
     const item = manifest[src];
     if (!item || !item.file) {
-        if (entry === 'app') return '<link rel="stylesheet" href="/nova/dist/assets/app-QhYeJuic.css">';
-        if (entry === 'admin') return '<link rel="stylesheet" href="/nova/dist/assets/admin-KjyQ82_d.css">';
-        if (entry === 'heroui') return '<link rel="stylesheet" href="/nova/dist/assets/heroui-D-310QVN.css">';
-        if (entry === 'emojis') return '<script type="module" src="/nova/dist/assets/emojis-DO6epdSi.js"></script>';
+        if (entry === 'app') return '<link rel="stylesheet" href="/content/themes/nova/dist/assets/app-QhYeJuic.css">';
+        if (entry === 'admin') return '<link rel="stylesheet" href="/content/themes/nova/dist/assets/admin-KjyQ82_d.css">';
+        if (entry === 'heroui') return '<link rel="stylesheet" href="/content/themes/nova/dist/assets/heroui-D-310QVN.css">';
+        if (entry === 'emojis') return '<script type="module" src="/content/themes/nova/dist/assets/emojis-DO6epdSi.js"></script>';
         return '';
     }
-    const url = `/nova/dist/${item.file}`;
+    const url = `/content/themes/nova/dist/${item.file}`;
     if (url.endsWith('.js')) {
         return `<script type="module" src="${url}"></script>`;
     }
@@ -203,7 +203,7 @@ function buildNavigationHelpers(system, user, __) {
             .map((k) => String(k).trim())
             .filter((k) => k && reg[k]);
         if (!keys.length) {
-            keys = ['home', (!system.reels_enabled && system.watch_enabled) ? 'watch' : 'reels', 'add', 'menu'];
+            keys = ['home', (!system.reels_enabled && system.watch_enabled) ? 'watch' : 'reels', 'add', 'people', 'menu'];
         }
         if (!keys.includes('menu')) keys.push('menu');
         const shown = {};
@@ -308,9 +308,29 @@ function buildNavigationHelpers(system, user, __) {
         return [];
     }
 
-    function photoLayout(photos) {
-        const list = Array.isArray(photos) ? photos : [];
-        return { count: list.length, photos: list, class: list.length >= 4 ? 'grid-cols-2' : (list.length === 1 ? 'grid-cols-1' : 'grid-cols-2') };
+    function photoLayout(layout, count) {
+        const presets = {
+            classic: {
+                2: { container: 'grid h-72 grid-cols-2 gap-0.5 sm:h-96', first: '', tile: '', offset: '', visible: 2, mobile: 0 },
+                3: { container: 'grid h-80 grid-cols-3 grid-rows-2 gap-0.5 sm:h-[30rem]', first: 'col-span-2 row-span-2', tile: '', offset: '', visible: 3, mobile: 0 },
+                4: { container: 'grid h-96 grid-cols-3 grid-rows-3 gap-0.5 sm:h-[34rem]', first: 'col-span-2 row-span-3', tile: '', offset: '', visible: 4, mobile: 0 },
+            },
+            columns: {
+                2: { container: 'grid grid-cols-2 items-start gap-2 bg-base-100 p-2 sm:gap-4 sm:p-4', first: '', tile: 'aspect-[4/7] rounded-2xl', offset: 'mt-8 sm:mt-12', visible: 2, mobile: 0 },
+                3: { container: 'grid grid-cols-3 items-start gap-2 bg-base-100 p-2 sm:gap-4 sm:p-4', first: '', tile: 'aspect-[3/7] rounded-2xl', offset: 'mt-8 sm:mt-12', visible: 3, mobile: 0 },
+                4: { container: 'grid grid-cols-3 items-start gap-2 bg-base-100 p-2 sm:grid-cols-4 sm:gap-4 sm:p-4', first: '', tile: 'aspect-[3/8] rounded-2xl', offset: 'mt-8 sm:mt-10', visible: 4, mobile: 3 },
+            },
+            frame: {
+                2: { container: 'grid h-80 grid-cols-1 grid-rows-3 gap-0.5 sm:h-[30rem]', first: 'col-span-full row-span-2', tile: '', offset: '', visible: 2, mobile: 0 },
+                3: { container: 'grid h-80 grid-cols-2 grid-rows-3 gap-0.5 sm:h-[30rem]', first: 'col-span-full row-span-2', tile: '', offset: '', visible: 3, mobile: 0 },
+                4: { container: 'grid h-80 grid-cols-3 grid-rows-3 gap-0.5 sm:h-[30rem]', first: 'col-span-full row-span-2', tile: '', offset: '', visible: 4, mobile: 0 },
+            },
+        };
+        const n = Number(count) || (Array.isArray(layout) ? layout.length : 0);
+        const key = (typeof layout === 'string' && presets[layout]) ? layout : 'classic';
+        if (n < 2) return { container: '', first: '', tile: '', offset: '', visible: n, mobile: 0 };
+        const bucket = n >= 4 ? 4 : n;
+        return presets[key][bucket];
     }
 
     function userCardDetails(target) {
@@ -347,6 +367,7 @@ function buildSystemObject(req, cfg = {}) {
         system_uploads: '',
         system_version: '5.1.0-grovia',
         system_theme_fonts: 'local',
+        system_theme_icons: 'svg',
         theme: 'nova',
         theme_mode_night: isDark,
         system_theme_mode_select: true,
@@ -358,7 +379,33 @@ function buildSystemObject(req, cfg = {}) {
         system_message: cfg.maintenanceMessage || '',
         system_public: true,
         newsfeed_public: true,
+        newsfeed_source: 'default',
+        newsfeed_location_filter_enabled: false,
+        stories_design: 'cards',
+        friends_enabled: true,
+        posts_views_enabled: true,
+        post_translation_enabled: true,
+        daytime_msg_enabled: true,
+        pwa_banner_enabled: true,
         fluid_design: false,
+        reactions: {
+            like: { reaction: 'like', title: 'Like', color: '#0f6fec', image_url: '/content/themes/nova/images/reactions/like.png' },
+            love: { reaction: 'love', title: 'Love', color: '#f25268', image_url: '/content/themes/nova/images/reactions/love.png' },
+            haha: { reaction: 'haha', title: 'Haha', color: '#f3b715', image_url: '/content/themes/nova/images/reactions/haha.png' },
+            yay: { reaction: 'yay', title: 'Yay', color: '#f3b715', image_url: '/content/themes/nova/images/reactions/yay.png' },
+            wow: { reaction: 'wow', title: 'Wow', color: '#f3b715', image_url: '/content/themes/nova/images/reactions/wow.png' },
+            sad: { reaction: 'sad', title: 'Sad', color: '#f3b715', image_url: '/content/themes/nova/images/reactions/sad.png' },
+            angry: { reaction: 'angry', title: 'Angry', color: '#e74c3c', image_url: '/content/themes/nova/images/reactions/angry.png' },
+        },
+        reactions_enabled: [
+            { reaction: 'like', title: 'Like', color: '#0f6fec', image_url: '/content/themes/nova/images/reactions/like.png' },
+            { reaction: 'love', title: 'Love', color: '#f25268', image_url: '/content/themes/nova/images/reactions/love.png' },
+            { reaction: 'haha', title: 'Haha', color: '#f3b715', image_url: '/content/themes/nova/images/reactions/haha.png' },
+            { reaction: 'yay', title: 'Yay', color: '#f3b715', image_url: '/content/themes/nova/images/reactions/yay.png' },
+            { reaction: 'wow', title: 'Wow', color: '#f3b715', image_url: '/content/themes/nova/images/reactions/wow.png' },
+            { reaction: 'sad', title: 'Sad', color: '#f3b715', image_url: '/content/themes/nova/images/reactions/sad.png' },
+            { reaction: 'angry', title: 'Angry', color: '#e74c3c', image_url: '/content/themes/nova/images/reactions/angry.png' },
+        ],
         landing: 'nova',
         landing_preview: false,
         DEBUGGING: false,
@@ -571,6 +618,7 @@ function mapUserToSngine(u) {
             user_birthdate: u.birthday || '',
             user_gender: u.gender || '',
             can_add_posts: true,
+            can_add_stories: true,
             can_add_articles: true,
             can_add_products: true,
             can_add_funding: true,
@@ -591,6 +639,17 @@ function mapUserToSngine(u) {
             can_use_dating: true,
             can_use_ai: true,
             can_monetize_content: true,
+            can_send_gifs: true,
+            can_upload_videos: true,
+            can_upload_audios: true,
+            can_upload_files: true,
+            can_create_polls: true,
+            can_create_activities: true,
+            can_add_colored_posts: true,
+            can_add_anonymous_posts: true,
+            can_add_rich_text_posts: true,
+            can_add_geolocation_posts: true,
+            can_add_gif_posts: true,
             ...u,
         },
     };
@@ -776,7 +835,7 @@ function buildSngineContext(req, res, extra = {}) {
             case 'sidebar_items': return navHelpers.sidebar_items(val, args[0], Boolean(args[1]));
             case 'explore_items': return navHelpers.explore_items(val, args[0], Boolean(args[1]));
             case 'settings_nav_items': return navHelpers.settings_nav_items(val);
-            case 'photo_layout': return navHelpers.photo_layout(val);
+            case 'photo_layout': return navHelpers.photo_layout(val, args[0]);
             case 'user_card_details': return navHelpers.user_card_details(val);
             default: return val;
         }
@@ -855,6 +914,9 @@ function buildSngineContext(req, res, extra = {}) {
         in_array: (needle, haystack) => Array.isArray(haystack) && haystack.includes(needle),
         isset: (v) => v !== undefined && v !== null,
         empty: (v) => !v || (Array.isArray(v) && v.length === 0) || (typeof v === 'object' && !(v instanceof Date) && Object.keys(v).length === 0),
+        is_empty: (v) => !v || (typeof v === 'string' && v.trim() === '') || (Array.isArray(v) && v.length === 0) || (typeof v === 'object' && !(v instanceof Date) && Object.keys(v).length === 0),
+        array_reverse: (arr) => (Array.isArray(arr) ? [...arr].reverse() : []),
+        split: (sep, str) => String(str ?? '').split(sep),
         count: (v) => (Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : 0)),
         strlen: (v) => String(v ?? '').length,
         substr: (v, start, len) => {
@@ -905,11 +967,42 @@ function buildSngineContext(req, res, extra = {}) {
 
     function makeInc(parentScope) {
         return function includePartial(tplFile, props = {}) {
-            const norm = normalizeIncludeName(tplFile);
+            const rawName = String(tplFile || '').trim().replace(/^['"]|['"]$/g, '');
+            // Support Smarty raw .svg includes such as `{include file='../images/svg/system/verified_badge.svg'}`
+            if (/\.svg$/i.test(rawName)) {
+                const svgRel = rawName.replace(/^\.\.\//, '').replace(/^\/+/, '');
+                const svgKey = `rawsvg:${svgRel}`;
+                if (!ICON_SVG_CACHE.has(svgKey)) {
+                    const absSvg = path.join(NOVA_PUBLIC_DIR, svgRel);
+                    if (fs.existsSync(absSvg)) {
+                        ICON_SVG_CACHE.set(svgKey, fs.readFileSync(absSvg, 'utf8').replace(/^[\s\S]*?(?=<svg\b)/i, '').trim());
+                    } else {
+                        ICON_SVG_CACHE.set(svgKey, '');
+                    }
+                }
+                return ICON_SVG_CACHE.get(svgKey) || '';
+            }
+
+            const norm = normalizeIncludeName(rawName);
             const fn = compileNovaTemplate(norm);
             if (!fn) return `<!-- missing nova partial: ${escapeHtml(norm)} -->`;
+            const localKeys = new Set(Object.keys(props || {}));
             const childRaw = Object.assign(Object.create(parentScope), props || {});
-            const childL = createSafeLocalsProxy(childRaw);
+            // Match Smarty `{include}` semantics: assignments to non-local variables (e.g. $_site_shell in _header.tpl)
+            // propagate to the shared page scope so sibling partials (_footer.tpl) observe them.
+            const childL = new Proxy(childRaw, {
+                get(target, prop) {
+                    if (prop in target) return target[prop];
+                    return undefined;
+                },
+                set(target, prop, value) {
+                    target[prop] = value;
+                    if (!localKeys.has(prop) && typeof prop === 'string' && !prop.startsWith('__loop_')) {
+                        baseData[prop] = value;
+                    }
+                    return true;
+                },
+            });
             const childHelpers = { ...helpers, L: childL };
             childHelpers._inc = makeInc(childRaw);
             try {

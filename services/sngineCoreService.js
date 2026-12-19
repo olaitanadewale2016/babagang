@@ -183,10 +183,35 @@ function toSnginePost(p, ctx = {}) {
         p.likesCount || 0,
         Object.values(reactionsSummary).reduce((a, b) => a + b, 0)
     );
+    const fmtNum = (n) => {
+        const v = Number(n) || 0;
+        if (v >= 1e6) return `${(v / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+        if (v >= 1e3) return `${(v / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
+        return String(v);
+    };
+    const safeHtmlText = String(displayText || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\r?\n/g, '<br>')
+        .replace(/#([a-zA-Z0-9_]{2,40})/g, '<a href="/search/hashtag/$1">#$1</a>');
+    const translatedHint = translatedFrom
+        ? `<div class="mt-1.5 text-xs text-base-content/50">${viewerLang === 'fr' ? (translatedFrom === 'en' ? 'Traduit de l’anglais' : '') : (translatedFrom === 'fr' ? 'Translated from French' : '')}</div>`
+        : '';
+
+    const hasStory = Boolean(ctx.storyUserSet && ctx.storyUserSet.has(authorIdStr));
+    const hasUnviewedStory = Boolean(ctx.unviewedStorySet && ctx.unviewedStorySet.has(authorIdStr));
+    const commentsTotal = Math.max(p.commentsCount || 0, postComments.length);
+    const sharesTotal = p.sharesCount || 0;
+    const viewsTotal = p.viewsCount || 0;
 
     const out = {
         post_id: pid,
         post_type: postType,
+        can_get_details: true,
+        needs_pro_package: false,
+        needs_permission: false,
+        needs_payment: false,
         user_id: authorIdStr,
         user_type: p.pageId ? 'page' : 'user',
         post_author_id: authorIdStr,
@@ -195,11 +220,15 @@ function toSnginePost(p, ctx = {}) {
         post_author_picture: p.sponsoredMeta?.sponsorLogoUrl || author?.avatarUrl || '/images/avatar/placeholder.jpg',
         post_author_verified: Boolean(author?.isVerifiedBadge || author?.planTier === 'pro'),
         post_author_online: Boolean(author?.lastActiveAt && (Date.now() - new Date(author.lastActiveAt).getTime()) < 600000),
-        text: displayText,
+        user_subscribed: Boolean(author?.planTier === 'pro'),
+        package_name: author?.planTier === 'pro' ? 'Grovia Pro' : '',
+        i_follow_author: Boolean(!viewerId || viewerId === authorIdStr || (ctx.followingSet && ctx.followingSet.has(authorIdStr))),
+        author_story: hasStory ? (hasUnviewedStory ? 'unseen' : 'seen') : '',
+        text: safeHtmlText + translatedHint,
         text_plain: p.content || '',
         translated_from: translatedFrom,
         time: p.createdAt ? new Date(p.createdAt).toISOString() : new Date().toISOString(),
-        privacy: p.audience || 'public',
+        privacy: p.audience === 'only_me' ? 'me' : (p.audience || 'public'),
         location: p.locationCheckIn || p.geo?.label || '',
         feeling_action: p.feelingActivity ? 'Feeling' : '',
         feeling_value: p.feelingActivity || '',
@@ -209,19 +238,22 @@ function toSnginePost(p, ctx = {}) {
         boosted: Boolean(p.isBoosted || p.type === 'sponsored'),
         is_sponsored: p.type === 'sponsored',
         sponsored_meta: p.sponsoredMeta || null,
+        photo_layout: 'classic',
         photos,
         photos_num: photos.length,
         video: firstVideo ? {
             video_id: pid,
             source: firstVideo.url,
             thumbnail: firstVideo.thumbUrl || '/images/post/3by2/01.jpg',
-            views: p.viewsCount || 0,
+            views: viewsTotal,
+            width: 1280,
+            height: 720,
         } : null,
         reel: (postType === 'reel' && firstVideo) ? {
             reel_id: pid,
             source: firstVideo.url,
             thumbnail: firstVideo.thumbUrl || '/images/post/3by2/01.jpg',
-            views: p.viewsCount || 0,
+            views: viewsTotal,
         } : null,
         poll: p.poll && p.poll.options && p.poll.options.length ? {
             poll_id: pid,
@@ -248,12 +280,16 @@ function toSnginePost(p, ctx = {}) {
         file: p.fileMeta && p.fileMeta.url ? { source: p.fileMeta.url, name: p.fileMeta.name || 'Attachment' } : null,
         reactions: reactionsSummary,
         reactions_total_count: totalReactions,
+        reactions_total_count_formatted: fmtNum(totalReactions),
         i_react: Boolean(myReaction),
         i_reaction: myReaction || '',
-        comments: p.commentsCount || postComments.length,
+        comments: commentsTotal,
+        comments_formatted: fmtNum(commentsTotal),
         post_comments: postComments,
-        shares: p.sharesCount || 0,
-        views: p.viewsCount || 0,
+        shares: sharesTotal,
+        shares_formatted: fmtNum(sharesTotal),
+        views: viewsTotal,
+        views_formatted: fmtNum(viewsTotal),
         comments_disabled: Boolean(p.commentsDisabled),
         i_save: isSaved,
         manage_post: Boolean(viewerId && (viewerId === authorIdStr || ctx.isAdmin)),
@@ -322,6 +358,7 @@ async function getActiveStories(viewerId) {
         .lean();
 
     const users = [];
+    let mine = null;
     const storyUserSet = new Set();
     const unviewedStorySet = new Set();
 
@@ -341,8 +378,9 @@ async function getActiveStories(viewerId) {
 
         const latest = activeItems[activeItems.length - 1];
         const fullName = [doc.authorId.firstName, doc.authorId.lastName].filter(Boolean).join(' ') || doc.authorId.username;
+        const previewSrc = latest.previewUrl || latest.url || '';
 
-        users.push({
+        const entry = {
             story_id: String(doc._id),
             user_id: uid,
             user_name: doc.authorId.username,
@@ -350,7 +388,9 @@ async function getActiveStories(viewerId) {
             user_firstname: doc.authorId.firstName || fullName,
             user_picture: doc.authorId.avatarUrl || '/images/avatar/placeholder.jpg',
             user_verified: Boolean(doc.authorId.isVerifiedBadge || doc.authorId.planTier === 'pro'),
-            photo: latest.previewUrl || latest.url,
+            photo: previewSrc,
+            preview: previewSrc,
+            type: latest.type || 'photo',
             is_video: latest.type === 'video',
             seen: allSeen,
             unviewed: !allSeen,
@@ -367,11 +407,13 @@ async function getActiveStories(viewerId) {
                 time: it.createdAt ? Math.floor(new Date(it.createdAt).getTime() / 1000) : Math.floor(Date.now() / 1000),
                 views_count: (it.views || []).length || (it.seenByUserIds || []).length,
             })),
-        });
+        };
+        if (viewerId && uid === String(viewerId)) mine = entry;
+        else users.push(entry);
     }
 
     return {
-        stories: { users, has_more: false },
+        stories: { mine, users, has_more: false },
         storyUserSet,
         unviewedStorySet,
     };
@@ -410,16 +452,19 @@ async function getNewsfeedPosts(req, opts = {}) {
     }
 
     const sort = view === 'popular' ? { engagementScore: -1, likesCount: -1, createdAt: -1 } : { createdAt: -1 };
-    const rawPosts = await Post.find(filter)
-        .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier lastActiveAt')
-        .populate({
-            path: 'repostOfId',
-            populate: { path: 'authorId', select: 'firstName lastName username avatarUrl isVerifiedBadge planTier' },
-        })
-        .sort(sort)
-        .skip(offset)
-        .limit(limit + 10)
-        .lean();
+    const [rawPosts, activeStoriesMeta] = await Promise.all([
+        Post.find(filter)
+            .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier lastActiveAt')
+            .populate({
+                path: 'repostOfId',
+                populate: { path: 'authorId', select: 'firstName lastName username avatarUrl isVerifiedBadge planTier' },
+            })
+            .sort(sort)
+            .skip(offset)
+            .limit(limit)
+            .lean(),
+        getActiveStories(viewerId),
+    ]);
 
     // Soft location-aware boost for Facebook-like relevance (never drops posts, just gently elevates local match when city matches)
     const viewerCity = (req.viewerGeo?.city || req.user?.geo?.city || '').toLowerCase();
@@ -427,7 +472,6 @@ async function getNewsfeedPosts(req, opts = {}) {
     if (view === 'newsfeed' && viewerCity && offset === 0) {
         const nowMs = Date.now();
         ordered = [...rawPosts].sort((a, b) => {
-            // Keep viewer's own brand-new post (< 2 min) strictly on top
             const aMineFresh = viewerId && String(a.authorId?._id) === viewerId && (nowMs - new Date(a.createdAt).getTime()) < 120000;
             const bMineFresh = viewerId && String(b.authorId?._id) === viewerId && (nowMs - new Date(b.createdAt).getTime()) < 120000;
             if (aMineFresh !== bMineFresh) return aMineFresh ? -1 : 1;
@@ -439,7 +483,7 @@ async function getNewsfeedPosts(req, opts = {}) {
         });
     }
 
-    // Interleave sponsored posts so ads never stack back-to-back (Facebook cadence)
+    // Interleave sponsored posts so ads never stack back-to-back without dropping any post
     const organic = ordered.filter((p) => p.type !== 'sponsored');
     const sponsored = ordered.filter((p) => p.type === 'sponsored');
     const interleaved = [];
@@ -450,7 +494,8 @@ async function getNewsfeedPosts(req, opts = {}) {
             interleaved.push(sponsored[sIdx++]);
         }
     }
-    const finalDocs = interleaved.slice(0, limit);
+    while (sIdx < sponsored.length) interleaved.push(sponsored[sIdx++]);
+    const finalDocs = interleaved;
     const postIds = finalDocs.map((p) => p._id);
 
     const [myReactions, recentComments] = await Promise.all([
@@ -478,6 +523,9 @@ async function getNewsfeedPosts(req, opts = {}) {
         viewerLang: req.viewerLang || 'en',
         reactionMap,
         savedSet: rels.savedSet,
+        followingSet: rels.followingSet,
+        storyUserSet: activeStoriesMeta.storyUserSet,
+        unviewedStorySet: activeStoriesMeta.unviewedStorySet,
         commentsMap,
         isAdmin,
         source: view,

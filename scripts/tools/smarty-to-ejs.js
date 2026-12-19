@@ -1035,15 +1035,17 @@ function convertTemplateSource(src, relPath) {
 
     // Post-process Grovia enhancements into head/header/js shells
     if (relPath === '_head.tpl') {
-        out = out.replace(
-            '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
-            '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">\n    <meta name="current-user-id" content="<%- L.user?._data?.user_id || \'\' %>">\n    <meta name="theme-color" id="pwaThemeColorMeta" content="<%- L.system?.theme_mode_night ? \'#0f0f10\' : \'#ffffff\' %>">\n    <meta name="apple-mobile-web-app-capable" content="yes">\n    <meta name="apple-mobile-web-app-title" content="Grovia">\n    <link rel="manifest" href="/manifest.webmanifest">\n    <link rel="apple-touch-icon" href="/images/pwa/apple-touch-icon.png">'
-        );
+        out = out
+            .replace('<link rel="manifest" href="<%- (L.system?.["system_url"]) ?? \'\' %>/manifest.php">', '')
+            .replace(
+                '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+                '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">\n    <meta name="current-user-id" content="<%- L.user?._data?.user_id || \'\' %>">\n    <meta name="theme-color" id="pwaThemeColorMeta" content="<%- L.system?.theme_mode_night ? \'#0f0f10\' : \'#ffffff\' %>">\n    <meta name="apple-mobile-web-app-capable" content="yes">\n    <meta name="apple-mobile-web-app-title" content="Grovia">\n    <link rel="manifest" href="/manifest.webmanifest">\n    <link rel="apple-touch-icon" href="/images/pwa/apple-touch-icon.png">\n    <script>(function(){var t=<%- JSON.stringify(L.csrfToken || "") %>;window.__GROVIA_CSRF__=t;if(!t)return;var oOpen=XMLHttpRequest.prototype.open,oSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__gm=m;this.__gu=u;return oOpen.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){try{if(this.__gm&&!/^(GET|HEAD|OPTIONS)$/i.test(this.__gm)&&(!this.__gu||this.__gu.indexOf("http")!==0||this.__gu.indexOf(location.origin)===0)){this.setRequestHeader("X-CSRF-Token",t);}}catch(e){}return oSend.apply(this,arguments);};})();</script>'
+            );
     }
     if (relPath === '_admin_head.tpl') {
         out = out.replace(
             '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
-            '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">\n    <script>(function(){var t=<%- JSON.stringify(L.csrfToken || "") %>;window.__GROVIA_CSRF__=t;if(!t)return;var oOpen=XMLHttpRequest.prototype.open,oSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__gm=m;this.__gu=u;return oOpen.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){try{if(this.__gm&&!/^(GET|HEAD|OPTIONS)$/i.test(this.__gm)&&(!this.__gu||this.__gu.indexOf("http")!==0||this.__gu.indexOf(location.origin)===0)){this.setRequestHeader("X-CSRF-Token",t);}}catch(e){}return oSend.apply(this,arguments);};})();</script>'
         );
     }
     if (relPath === '_header.topbar.tpl') {

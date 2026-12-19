@@ -140,7 +140,23 @@ async function main() {
         cookie = mergeCookies(cookie, authedHome.setCookies);
         csrf = extractCsrf(authedHome.text) || csrf;
         assert(authedHome.status === 200 && authedHome.text.includes('Olaitan'), 'Authenticated Nova home failed or missing Founder name');
-        console.log('[E2E] Admin AJAX login & authenticated Nova home verified.');
+        assert(authedHome.text.includes('</main>'), 'Nova home missing closing </main> (site_shell scope broken)');
+        assert(authedHome.text.includes('js_site-bottom-bar'), 'Nova home missing mobile bottom bar');
+        assert(authedHome.text.includes('lg:sticky lg:top-22'), 'Nova home missing sticky left sidebar');
+        assert(authedHome.text.includes('xl:sticky xl:bottom-4'), 'Nova home missing sticky right sidebar');
+        assert(authedHome.text.includes('class="post-actions'), 'Nova home missing post-actions (can_get_details)');
+        assert(!authedHome.text.includes('missing nova partial'), 'Nova home has missing partial(s)');
+
+        // Test infinite scroll load_more (data/load.php)
+        const loadMoreRes = await request(baseUrl, '/includes/ajax/data/load.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { get: 'newsfeed', filter: 'all', offset: 1 },
+        });
+        const loadMoreJson = JSON.parse(loadMoreRes.text || '{}');
+        assert(loadMoreRes.status === 200 && loadMoreJson.append === true && typeof loadMoreJson.data === 'string', `Infinite scroll data/load.php failed: ${loadMoreRes.text.slice(0, 180)}`);
+        console.log('[E2E] Admin AJAX login, authenticated Nova home parity, sticky shell, and infinite scroll verified.');
 
         // 4. Authenticated user & settings routes
         const userPages = [

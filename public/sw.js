@@ -1,5 +1,5 @@
 /* Grovia Service Worker — Offline Shell, Prefetch Warm Cache & Cache-First Static Assets */
-const CACHE_NAME = 'grovia-shell-v5';
+const CACHE_NAME = 'grovia-nova-v6';
 const PREFETCH_CACHE = 'babagang-prefetch-v1';
 const PREFETCH_TTL_MS = 15000;
 const OFFLINE_URL = '/offline';

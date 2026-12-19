@@ -101,14 +101,12 @@ app.get('/manifest.webmanifest', (req, res) => {
     return res.sendFile(path.join(staticRoot, 'manifest.webmanifest'));
 });
 
-// Mount Nova & Sngine-compatible static asset aliases
+// Mount Nova & Sngine-compatible static asset aliases (active in both local and Vercel runtimes)
+app.use('/nova', express.static(path.join(staticRoot, 'nova'), { maxAge: '7d' }));
 app.use('/content/themes/nova', express.static(path.join(staticRoot, 'nova'), { maxAge: '7d' }));
 app.use('/includes/assets', express.static(path.join(staticRoot, 'nova', 'assets'), { maxAge: '7d' }));
 app.use('/node_modules', express.static(path.join(staticRoot, 'nova', 'vendor'), { maxAge: '7d' }));
-
-if (!process.env.VERCEL) {
-    app.use(express.static(staticRoot));
-}
+app.use(express.static(staticRoot, { maxAge: '1d' }));
 
 // Ensure DB + RBAC initialization runs before session store lookup on serverless cold starts
 app.use(async (req, res, next) => {

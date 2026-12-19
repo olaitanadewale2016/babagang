@@ -60,7 +60,7 @@ async function renderNewsfeedView(req, res, next, viewName = '') {
             return res.renderNova('index.tpl', { page: 'index', view: '', page_title: 'Grovia — Pan-African Student & Professional Network' });
         }
         const [posts, sidebar] = await Promise.all([
-            getNewsfeedPosts(req, { view: viewName || 'newsfeed' }),
+            getNewsfeedPosts(req, { view: viewName || 'newsfeed', limit: 10, offset: 0 }),
             getNewsfeedSidebarContext(req),
         ]);
         return res.renderNova('index.tpl', {

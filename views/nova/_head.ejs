@@ -13,6 +13,7 @@
     <meta name="apple-mobile-web-app-title" content="Grovia">
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/images/pwa/apple-touch-icon.png">
+    <script>(function(){var t=<%- JSON.stringify(L.csrfToken || "") %>;window.__GROVIA_CSRF__=t;if(!t)return;var oOpen=XMLHttpRequest.prototype.open,oSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__gm=m;this.__gu=u;return oOpen.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){try{if(this.__gm&&!/^(GET|HEAD|OPTIONS)$/i.test(this.__gm)&&(!this.__gu||this.__gu.indexOf("http")!==0||this.__gu.indexOf(location.origin)===0)){this.setRequestHeader("X-CSRF-Token",t);}}catch(e){}return oSend.apply(this,arguments);};})();</script>
     <meta name="generator" content="Grovia">
     <meta name="version" content="<%- (L.system?.["system_version"]) ?? '' %>">
     <% if (L.system?.["landing_preview"]) { %>
@@ -85,7 +86,7 @@
     <!-- PWA -->
     <% if (L.system?.["pwa_enabled"] || (L.system?.["firebase_enabled"] && L.system?.["push_provider_web"] == "firebase")) { %>
       <% if (L.system?.["pwa_enabled"]) { %>
-        <link rel="manifest" href="<%- (L.system?.["system_url"]) ?? '' %>/manifest.php">
+        
       <% } %>
       <!-- register service worker -->
       <script>
