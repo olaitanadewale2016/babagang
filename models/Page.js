@@ -10,24 +10,27 @@ const pageSchema = new Schema({
     pageName: { type: String, required: true, trim: true, maxlength: 140 },
     slug: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
     displayName: { type: String, required: true, trim: true, maxlength: 140 },
-    email: { type: String, required: true, lowercase: true, trim: true },
-    category: { type: String, required: true, trim: true, index: true },
+    email: { type: String, default: 'contact@mygrovia.com', lowercase: true, trim: true },
+    category: { type: String, default: 'General', trim: true, index: true },
+    country: { type: String, default: '' },
+    locale: { type: String, default: 'English' },
+    location: { type: String, default: 'Lagos, Nigeria' },
     websiteUrl: { type: String, default: '' },
     phone: { type: String, default: '' },
-    about: { type: String, default: '', maxlength: 300 },
+    about: { type: String, default: '', maxlength: 2000 },
     socialLinks: {
         facebook: { type: String, default: '' },
         twitter: { type: String, default: '' },
         instagram: { type: String, default: '' },
         pinterest: { type: String, default: '' },
     },
-    avatarUrl: { type: String, default: '/images/logo/04.svg' },
-    coverUrl: { type: String, default: '/images/bg/01.jpg' },
+    avatarUrl: { type: String, default: '/nova/images/blank/blank_page.png' },
+    coverUrl: { type: String, default: '/images/bg/02.jpg' },
     isVerified: { type: Boolean, default: false },
     isSuspended: { type: Boolean, default: false },
     followersCount: { type: Number, default: 0, min: 0 },
 }, { timestamps: true });
 
-pageSchema.index({ pageName: 'text', displayName: 'text', category: 'text', about: 'text' });
+pageSchema.index({ pageName: 'text', displayName: 'text', category: 'text', about: 'text' }, { language_override: 'mongoTextLang' });
 
 module.exports = mongoose.model('Page', pageSchema);

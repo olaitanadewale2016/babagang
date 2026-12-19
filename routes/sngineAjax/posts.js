@@ -7,6 +7,9 @@ const {
     SavedPost,
     HiddenPost,
     User,
+    Page,
+    Group,
+    Event,
     BlogPost,
     MarketProduct,
     JobListing,
@@ -14,12 +17,15 @@ const {
     FundingCampaign,
     OfferListing,
     Notification,
+    SystemCatalog,
 } = require('../../models');
 const {
     isOid,
     toSnginePost,
     toSngineComment,
     getNewsfeedPosts,
+    formatCategory,
+    formatCountry,
 } = require('../../services/sngineCoreService');
 const { translateBiDirectional } = require('../../services/translationService');
 
@@ -31,6 +37,68 @@ function extractHashtags(text) {
 function parseJsonSafe(raw, fallback) {
     if (typeof raw === 'object' && raw !== null) return raw;
     try { return JSON.parse(String(raw || '')); } catch { return fallback; }
+}
+
+function extractPhotoUrls(raw) {
+    const parsed = parseJsonSafe(raw, null);
+    const urls = [];
+    if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+            const u = typeof item === 'string' ? item : (item && (item.source || item.url));
+            if (u) urls.push(u);
+        }
+    } else if (parsed && typeof parsed === 'object') {
+        for (const val of Object.values(parsed)) {
+            const u = typeof val === 'string' ? val : (val && (val.source || val.url));
+            if (u) urls.push(u);
+        }
+    } else if (typeof raw === 'string' && raw.trim() && !raw.trim().startsWith('{') && !raw.trim().startsWith('[')) {
+        urls.push(raw.trim());
+    }
+    return urls;
+}
+
+async function resolveCategoryName(catVal, domain, fallback = 'General') {
+    const raw = String(catVal || '').trim();
+    if (!raw || raw.toLowerCase() === 'select category') return fallback;
+    if (isOid(raw)) {
+        const doc = await SystemCatalog.findById(raw).select('name').lean();
+        if (doc && doc.name) return doc.name;
+    }
+    return raw;
+}
+
+async function getDomainCategories(domain) {
+    const docs = await SystemCatalog.find({ catalogType: 'category', domain }).sort({ order: 1, name: 1 }).lean();
+    return docs.map((c) => formatCategory(c));
+}
+
+async function getCurrenciesList() {
+    const docs = await SystemCatalog.find({ catalogType: 'currency', enabled: true }).sort({ order: 1 }).lean();
+    if (docs.length) {
+        return docs.map((c) => ({
+            currency_id: String(c._id),
+            name: c.name,
+            code: c.code || 'NGN',
+            symbol: c.symbol || '₦',
+        }));
+    }
+    return [
+        { currency_id: 'NGN', name: 'Nigerian Naira', code: 'NGN', symbol: '₦' },
+        { currency_id: 'USD', name: 'US Dollar', code: 'USD', symbol: '$' },
+        { currency_id: 'EUR', name: 'Euro', code: 'EUR', symbol: '€' },
+        { currency_id: 'GBP', name: 'British Pound', code: 'GBP', symbol: '£' },
+        { currency_id: 'KES', name: 'Kenyan Shilling', code: 'KES', symbol: 'KSh' },
+        { currency_id: 'GHS', name: 'Ghanaian Cedi', code: 'GHS', symbol: '₵' },
+        { currency_id: 'ZAR', name: 'South African Rand', code: 'ZAR', symbol: 'R' },
+    ];
+}
+
+function getShareTarget(body) {
+    if (body.page || body.handle === 'page') return { share_to: 'page', share_to_id: String(body.page || body.id || '') };
+    if (body.group || body.handle === 'group') return { share_to: 'group', share_to_id: String(body.group || body.id || '') };
+    if (body.event || body.handle === 'event') return { share_to: 'event', share_to_id: String(body.event || body.id || '') };
+    return { share_to: 'timeline', share_to_id: '' };
 }
 
 /**
@@ -159,11 +227,22 @@ async function handlePostsAjax(req, res) {
                     return res.json({ ok: true, hidden: false });
                 }
                 if (doAct === 'delete_post') {
-                    const filter = ['admin', 'super_admin', 'moderator'].includes(viewer.role)
-                        ? { _id: pid }
-                        : { _id: pid, authorId: viewer._id };
-                    await Post.deleteOne(filter);
-                    return res.json({ ok: true, deleted: true });
+                    const isStaff = ['admin', 'super_admin', 'moderator'].includes(viewer.role);
+                    const postFilter = isStaff ? { _id: pid } : { _id: pid, authorId: viewer._id };
+                    const delPost = await Post.deleteOne(postFilter);
+                    if (!delPost.deletedCount) {
+                        // Also allow deleting universal listings (Blog, Job, Course, Funding, Offer, Product)
+                        const sellerFilter = isStaff ? { _id: pid } : { _id: pid, sellerId: viewer._id };
+                        await Promise.all([
+                            BlogPost.deleteOne(postFilter),
+                            JobListing.deleteOne(postFilter),
+                            CourseListing.deleteOne(postFilter),
+                            FundingCampaign.deleteOne(postFilter),
+                            OfferListing.deleteOne(postFilter),
+                            MarketProduct.deleteOne(sellerFilter),
+                        ]);
+                    }
+                    return res.json({ ok: true, deleted: true, refresh: false });
                 }
                 if (doAct === 'pin_post' || doAct === 'unpin_post') {
                     await Post.updateOne({ _id: pid, authorId: viewer._id }, { $set: { isPinned: doAct === 'pin_post' } });
@@ -204,7 +283,15 @@ async function handlePostsAjax(req, res) {
                     return res.json({ ok: true });
                 }
                 if (doAct === 'delete_comment') {
-                    await Comment.deleteOne({ _id: pid, authorId: viewer._id });
+                    const isStaff = ['admin', 'super_admin', 'moderator'].includes(viewer.role);
+                    const cFilter = isStaff ? { _id: pid } : { _id: pid, authorId: viewer._id };
+                    const existing = await Comment.findOne(cFilter).select('targetId targetType').lean();
+                    if (existing) {
+                        await Comment.deleteOne({ _id: pid });
+                        if (existing.targetType === 'post') {
+                            await Post.updateOne({ _id: existing.targetId, commentsCount: { $gt: 0 } }, { $inc: { commentsCount: -1 } }).catch(() => {});
+                        }
+                    }
                     return res.json({ ok: true });
                 }
                 return res.json({ ok: true });
@@ -215,23 +302,24 @@ async function handlePostsAjax(req, res) {
                 const targetId = String(body.id || '');
                 const message = String(body.message || '').trim();
                 const photo = parseJsonSafe(body.photo, null);
-                if (!isOid(targetId) || (!message && !photo)) {
+                const voiceNote = parseJsonSafe(body.voice_note, null);
+                const isReply = body.handle === 'comment';
+                if (!isOid(targetId) || (!message && !photo && !voiceNote)) {
                     return res.json({ error: true, message: 'Comment cannot be empty.' });
                 }
                 const c = await Comment.create({
-                    targetType: body.handle === 'comment' ? 'comment' : 'post',
+                    targetType: isReply ? 'comment' : 'post',
                     targetId,
                     authorId: viewer._id,
-                    parentCommentId: body.handle === 'comment' ? targetId : null,
+                    parentCommentId: isReply ? targetId : null,
                     content: message,
-                    mediaUrl: photo && photo.source ? photo.source : '',
+                    mediaUrl: (photo && photo.source) ? photo.source : (voiceNote && voiceNote.source ? voiceNote.source : ''),
                 });
-                if (body.handle !== 'comment') {
-                    await Post.updateOne({ _id: targetId }, { $inc: { commentsCount: 1 } });
-                    const p = await Post.findById(targetId).select('authorId').lean();
-                    if (p && String(p.authorId) !== String(viewer._id)) {
+                if (!isReply) {
+                    const postUpdated = await Post.findByIdAndUpdate(targetId, { $inc: { commentsCount: 1 } }).select('authorId').lean();
+                    if (postUpdated && String(postUpdated.authorId) !== String(viewer._id)) {
                         await Notification.create({
-                            recipientId: p.authorId,
+                            recipientId: postUpdated.authorId,
                             latestActorId: viewer._id,
                             actorIds: [viewer._id],
                             type: 'comment',
@@ -244,24 +332,26 @@ async function handlePostsAjax(req, res) {
                 }
                 const pop = await Comment.findById(c._id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean();
                 const commentObj = toSngineComment(pop, viewer._id);
-                const html = res.renderNovaHtml('__feeds_comment.tpl', { _comment: commentObj, _is_reply: body.handle === 'comment' });
-                return res.json({ comment: html });
+                const html = res.renderNovaHtml('__feeds_comment.tpl', { _comment: commentObj, _is_reply: isReply });
+                return res.json({ comment: html, comment_id: String(c._id) });
             }
 
             case 'edit': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
                 const pid = String(body.id || '');
                 const text = String(body.message || body.text || '').trim();
+                const isStaff = ['admin', 'super_admin', 'moderator'].includes(viewer.role);
+                const ownerFilter = isStaff ? { _id: pid } : { _id: pid, authorId: viewer._id };
                 if (body.do === 'edit_post' && isOid(pid)) {
-                    await Post.updateOne({ _id: pid, authorId: viewer._id }, { $set: { content: text, hashtags: extractHashtags(text) } });
+                    await Post.updateOne(ownerFilter, { $set: { content: text, hashtags: extractHashtags(text) } });
                     return res.json({ post: text });
                 }
                 if (body.do === 'edit_comment' && isOid(pid)) {
-                    await Comment.updateOne({ _id: pid, authorId: viewer._id }, { $set: { content: text } });
+                    await Comment.updateOne(ownerFilter, { $set: { content: text } });
                     return res.json({ comment: text });
                 }
                 if (body.do === 'edit_privacy' && isOid(pid)) {
-                    await Post.updateOne({ _id: pid, authorId: viewer._id }, { $set: { audience: body.privacy || 'public' } });
+                    await Post.updateOne(ownerFilter, { $set: { audience: body.privacy || 'public' } });
                     return res.json({ ok: true });
                 }
                 return res.json({ ok: true });
@@ -282,12 +372,17 @@ async function handlePostsAjax(req, res) {
                     await Post.updateOne({ _id: pid }, { $inc: { sharesCount: 1 } });
                     return res.json({ success: true, message: 'Shared to your timeline!', post_id: String(created._id) });
                 }
-                const post = isOid(pid) ? await Post.findById(pid).populate('authorId', 'firstName lastName username avatarUrl').lean() : null;
+                const [post, myPages, myGroups, myEvents] = await Promise.all([
+                    isOid(pid) ? Post.findById(pid).populate('authorId', 'firstName lastName username avatarUrl').lean() : null,
+                    Page.find({ ownerId: viewer._id }).limit(20).lean(),
+                    Group.find({ creatorId: viewer._id }).limit(20).lean(),
+                    Event.find({ creatorId: viewer._id }).limit(20).lean(),
+                ]);
                 const modalHtml = res.renderNovaHtml('ajax.share.publisher.tpl', {
                     post: post ? toSnginePost(post, { viewerId: String(viewer._id) }) : { post_id: pid },
-                    pages: [],
-                    groups: [],
-                    events: [],
+                    pages: myPages.map((p) => ({ page_id: String(p._id), page_title: p.displayName || p.pageName || p.name })),
+                    groups: myGroups.map((g) => ({ group_id: String(g._id), group_title: g.name })),
+                    events: myEvents.map((e) => ({ event_id: String(e._id), event_title: e.title })),
                 });
                 return res.json({ modal: modalHtml });
             }
@@ -306,7 +401,7 @@ async function handlePostsAjax(req, res) {
             }
 
             case 'hashtags': {
-                const q = String(body.query || '').replace(/^#/, '').toLowerCase();
+                const q = String(body.query || body.term || '').replace(/^#/, '').toLowerCase();
                 const posts = await Post.find(q ? { hashtags: { $regex: `^${q}` } } : { hashtags: { $exists: true, $ne: [] } }).select('hashtags').limit(50).lean();
                 const set = new Set();
                 for (const p of posts) for (const h of p.hashtags || []) if (!q || h.startsWith(q)) set.add(h);
@@ -335,36 +430,79 @@ async function handlePostsAjax(req, res) {
             }
 
             case 'product': {
-                if (body.do === 'create' && viewer) {
+                if (body.do === 'publish' && viewer) {
+                    const prodObj = parseJsonSafe(body.product, body);
+                    const name = String(prodObj.name || body.name || '').trim();
+                    if (!name) return res.json({ error: true, message: 'Please enter a product name.' });
+                    const category = await resolveCategoryName(prodObj.category || body.category, 'market', 'General');
+                    const photos = extractPhotoUrls(body.photos || prodObj.photos);
                     const p = await MarketProduct.create({
                         sellerId: viewer._id,
-                        name: String(body.name || 'Product').trim(),
-                        description: String(body.message || body.description || ''),
-                        price: Number(body.price || 0),
-                        quantity: Number(body.quantity || 1),
-                        category: String(body.category || 'General'),
-                        location: String(body.location || 'Lagos, Nigeria'),
-                        isDigital: body.is_digital === 'on' || body.is_digital === 'true',
+                        name,
+                        description: String(body.message || prodObj.message || body.description || '').trim(),
+                        price: Math.max(0, Number(prodObj.price ?? body.price ?? 0)),
+                        quantity: Math.max(1, Number(prodObj.quantity ?? body.quantity ?? 1)),
+                        category,
+                        condition: prodObj.status === 'old' || prodObj.status === 'used' ? 'used' : 'new',
+                        status: 'available',
+                        location: String(prodObj.location || body.location || viewer.location || 'Lagos, Nigeria').trim(),
+                        photos: photos.length ? photos : ['/images/post/3by2/02.jpg'],
+                        isDigital: Boolean(Number(prodObj.is_digital) === 1 || prodObj.is_digital === 'on' || prodObj.is_digital === 'true'),
+                        digitalUrl: String(prodObj.product_url || ''),
+                        digitalFile: String(prodObj.product_file || ''),
                     });
-                    return res.json({ callback: `window.location.href = "/market";`, product_id: String(p._id) });
+                    return res.json({ callback: `window.location.href = "/posts/${p._id}";`, product_id: String(p._id) });
                 }
-                const modal = res.renderNovaHtml('ajax.product.publisher.tpl', { market_categories: [] });
+                if (body.do === 'edit' && viewer && isOid(body.post_id || body.id)) {
+                    const prod = await MarketProduct.findById(body.post_id || body.id).lean();
+                    const market_categories = await getDomainCategories('market');
+                    return res.json({
+                        modal: res.renderNovaHtml('ajax.product.editor.tpl', {
+                            post: prod ? { post_id: String(prod._id), text_plain: prod.description, product: { name: prod.name, price: prod.price, quantity: prod.quantity, location: prod.location, status: prod.status, is_digital: prod.isDigital } } : { product: {} },
+                            market_categories,
+                        }),
+                    });
+                }
+                // do === 'create' (or GET) -> render publisher modal!
+                const market_categories = await getDomainCategories('market');
+                const modal = res.renderNovaHtml('ajax.product.publisher.tpl', {
+                    market_categories,
+                    ...getShareTarget(body),
+                });
                 return res.json({ modal });
             }
 
             case 'job': {
-                if (body.do === 'create' && viewer) {
+                if (body.do === 'publish' && viewer) {
+                    const title = String(body.title || '').trim();
+                    if (!title) return res.json({ error: true, message: 'Please enter a job title.' });
+                    const category = await resolveCategoryName(body.category, 'jobs', 'Technology');
+                    const questions = [];
+                    for (let i = 1; i <= 3; i++) {
+                        const qt = String(body[`question_${i}_title`] || '').trim();
+                        if (qt) {
+                            questions.push({
+                                type: String(body[`question_${i}_type`] || 'free_text'),
+                                title: qt,
+                                choices: String(body[`question_${i}_choices`] || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
+                            });
+                        }
+                    }
                     const j = await JobListing.create({
                         authorId: viewer._id,
-                        title: String(body.title || 'Job Opening').trim(),
-                        description: String(body.description || ''),
-                        category: String(body.category || 'Technology'),
-                        location: String(body.location || 'Lagos, Nigeria'),
-                        salaryMinimum: Number(body.salary_minimum || 0),
-                        salaryMaximum: Number(body.salary_maximum || 0),
+                        pageId: body.handle === 'page' && isOid(body.id) ? body.id : null,
+                        title,
+                        description: String(body.description || '').trim(),
+                        category,
+                        location: String(body.location || viewer.location || 'Lagos, Nigeria').trim(),
+                        salaryMinimum: Math.max(0, Number(body.salary_minimum || 0)),
+                        salaryMaximum: Math.max(0, Number(body.salary_maximum || 0)),
+                        paySalaryPer: body.pay_salary_per || 'per_month',
                         jobType: body.type || 'full_time',
+                        coverUrl: String(body.cover_image || body.cover || '/images/post/3by2/01.jpg'),
+                        questions,
                     });
-                    return res.json({ callback: 'window.location.href = "/jobs";', job_id: String(j._id) });
+                    return res.json({ callback: `window.location.href = "/posts/${j._id}";`, job_id: String(j._id) });
                 }
                 if (body.do === 'apply' && viewer && isOid(body.post_id || body.id)) {
                     await JobListing.updateOne(
@@ -373,7 +511,7 @@ async function handlePostsAjax(req, res) {
                             $push: {
                                 applications: {
                                     userId: viewer._id,
-                                    name: body.name || viewer.fullName,
+                                    name: body.name || viewer.fullName || `${viewer.firstName} ${viewer.lastName}`.trim(),
                                     email: body.email || viewer.email,
                                     phone: body.phone || '',
                                     location: body.location || viewer.location || '',
@@ -385,74 +523,244 @@ async function handlePostsAjax(req, res) {
                     );
                     return res.json({ success: true, message: 'Application submitted successfully!' });
                 }
-                const tpl = body.do === 'application' ? 'ajax.job.apply.tpl' : 'ajax.job.publisher.tpl';
-                return res.json({ modal: res.renderNovaHtml(tpl, { post: { job: {} }, jobs_categories: [] }) });
+                if (body.do === 'application' && isOid(body.post_id || body.id)) {
+                    const job = await JobListing.findById(body.post_id || body.id).lean();
+                    return res.json({
+                        modal: res.renderNovaHtml('ajax.job.apply.tpl', {
+                            post: { post_id: String(job?._id || body.post_id || body.id), job: job ? { title: job.title, location: job.location, question_1_title: job.questions?.[0]?.title || '', question_2_title: job.questions?.[1]?.title || '', question_3_title: job.questions?.[2]?.title || '' } : {} },
+                        }),
+                    });
+                }
+                if (body.do === 'candidates' && isOid(body.post_id || body.id)) {
+                    const job = await JobListing.findById(body.post_id || body.id).lean();
+                    return res.json({
+                        modal: res.renderNovaHtml('ajax.job.candidates.tpl', {
+                            post_id: String(job?._id || ''),
+                            candidates: (job?.applications || []).map((a) => ({
+                                candidate_id: String(a._id),
+                                name: a.name,
+                                email: a.email,
+                                phone: a.phone,
+                                location: a.location,
+                                work_place: a.workPlace,
+                                work_position: a.workPosition,
+                                applied_time: a.appliedAt ? new Date(a.appliedAt).toISOString() : '',
+                            })),
+                        }),
+                    });
+                }
+                // do === 'create' -> render modal!
+                const [jobs_categories, currencies] = await Promise.all([
+                    getDomainCategories('jobs'),
+                    getCurrenciesList(),
+                ]);
+                return res.json({
+                    modal: res.renderNovaHtml('ajax.job.publisher.tpl', {
+                        jobs_categories,
+                        currencies,
+                        ...getShareTarget(body),
+                    }),
+                });
             }
 
             case 'course': {
-                if (body.do === 'create' && viewer) {
+                if (body.do === 'publish' && viewer) {
+                    const title = String(body.title || '').trim();
+                    if (!title) return res.json({ error: true, message: 'Please enter a course title.' });
+                    const category = await resolveCategoryName(body.category, 'courses', 'Technology');
                     const c = await CourseListing.create({
                         authorId: viewer._id,
-                        title: String(body.title || 'Course').trim(),
-                        description: String(body.description || ''),
-                        category: String(body.category || 'Technology'),
-                        location: String(body.location || 'Online / Lagos, Nigeria'),
-                        fees: Number(body.fees || 0),
+                        pageId: body.handle === 'page' && isOid(body.id) ? body.id : null,
+                        title,
+                        description: String(body.description || '').trim(),
+                        category,
+                        location: String(body.location || viewer.location || 'Online / Lagos, Nigeria').trim(),
+                        fees: Math.max(0, Number(body.fees || 0)),
+                        startDate: body.start_date ? new Date(body.start_date) : undefined,
+                        endDate: body.end_date ? new Date(body.end_date) : undefined,
+                        coverUrl: String(body.cover_image || body.cover || '/images/post/3by2/02.jpg'),
                     });
-                    return res.json({ callback: 'window.location.href = "/courses";', course_id: String(c._id) });
+                    return res.json({ callback: `window.location.href = "/posts/${c._id}";`, course_id: String(c._id) });
                 }
                 if (body.do === 'apply' && viewer && isOid(body.post_id || body.id)) {
                     await CourseListing.updateOne(
                         { _id: body.post_id || body.id },
-                        { $push: { applications: { userId: viewer._id, name: body.name || viewer.fullName, email: body.email || viewer.email, phone: body.phone || '' } } }
+                        { $push: { applications: { userId: viewer._id, name: body.name || viewer.fullName || `${viewer.firstName} ${viewer.lastName}`.trim(), email: body.email || viewer.email, phone: body.phone || '' } } }
                     );
                     return res.json({ success: true, message: 'Course enrollment submitted!' });
                 }
-                return res.json({ modal: res.renderNovaHtml('ajax.course.publisher.tpl', { courses_categories: [] }) });
+                if (body.do === 'application' && isOid(body.post_id || body.id)) {
+                    const course = await CourseListing.findById(body.post_id || body.id).lean();
+                    return res.json({
+                        modal: res.renderNovaHtml('ajax.course.apply.tpl', {
+                            post: { post_id: String(course?._id || body.post_id || body.id), course: course ? { title: course.title, location: course.location, fees: course.fees } : {} },
+                        }),
+                    });
+                }
+                const [courses_categories, currencies] = await Promise.all([
+                    getDomainCategories('courses'),
+                    getCurrenciesList(),
+                ]);
+                return res.json({
+                    modal: res.renderNovaHtml('ajax.course.publisher.tpl', {
+                        courses_categories,
+                        currencies,
+                        ...getShareTarget(body),
+                    }),
+                });
             }
 
             case 'funding': {
-                if (body.do === 'create' && viewer) {
-                    await FundingCampaign.create({
+                if (body.do === 'publish' && viewer) {
+                    const title = String(body.title || '').trim();
+                    const amount = Number(body.amount || 0);
+                    if (!title) return res.json({ error: true, message: 'Please enter a campaign title.' });
+                    if (amount <= 0) return res.json({ error: true, message: 'Please enter a valid target funding amount.' });
+                    const category = await resolveCategoryName(body.category, 'funding', 'Community');
+                    const f = await FundingCampaign.create({
                         authorId: viewer._id,
-                        title: String(body.title || 'Campaign').trim(),
-                        description: String(body.description || ''),
-                        amount: Number(body.amount || 10000),
+                        title,
+                        description: String(body.description || '').trim(),
+                        category,
+                        amount,
+                        coverUrl: String(body.cover_image || body.cover || '/images/post/3by2/03.jpg'),
                     });
-                    return res.json({ callback: 'window.location.href = "/funding";' });
+                    return res.json({ callback: `window.location.href = "/posts/${f._id}";`, funding_id: String(f._id) });
                 }
-                return res.json({ modal: res.renderNovaHtml('ajax.funding.publisher.tpl', {}) });
+                const funding_categories = await getDomainCategories('funding');
+                return res.json({
+                    modal: res.renderNovaHtml('ajax.funding.publisher.tpl', {
+                        funding_categories,
+                        ...getShareTarget(body),
+                    }),
+                });
             }
 
             case 'offer': {
-                if (body.do === 'create' && viewer) {
-                    await OfferListing.create({
+                if (body.do === 'publish' && viewer) {
+                    const title = String(body.title || '').trim();
+                    if (!title) return res.json({ error: true, message: 'Please enter the discounted items or services.' });
+                    const category = await resolveCategoryName(body.category, 'offers', 'General');
+                    const photos = extractPhotoUrls(body.photos);
+                    const o = await OfferListing.create({
                         authorId: viewer._id,
-                        title: String(body.title || 'Special Offer').trim(),
-                        description: String(body.description || ''),
+                        pageId: body.handle === 'page' && isOid(body.id) ? body.id : null,
+                        title,
+                        description: String(body.description || '').trim(),
+                        category,
+                        discountType: body.discount_type || 'discount_percent',
                         discountPercent: Number(body.discount_percent || 10),
+                        discountAmount: Number(body.discount_amount || 0),
+                        buyX: Number(body.buy_x || 0),
+                        getY: Number(body.get_y || 0),
+                        spendX: Number(body.spend_x || 0),
+                        amountY: Number(body.amount_y || 0),
+                        price: Number(body.price || 0),
+                        endDate: body.end_date ? new Date(body.end_date) : undefined,
+                        thumbnailUrl: photos[0] || '/images/post/3by2/01.jpg',
                     });
-                    return res.json({ callback: 'window.location.href = "/offers";' });
+                    return res.json({ callback: `window.location.href = "/posts/${o._id}";`, offer_id: String(o._id) });
                 }
-                return res.json({ modal: res.renderNovaHtml('ajax.offer.publisher.tpl', { offers_categories: [] }) });
+                const offers_categories = await getDomainCategories('offers');
+                return res.json({
+                    modal: res.renderNovaHtml('ajax.offer.publisher.tpl', {
+                        offers_categories,
+                        ...getShareTarget(body),
+                    }),
+                });
+            }
+
+            case 'rich_text': {
+                if (body.do === 'publish' && viewer) {
+                    const text = String(body.text || body.message || '').trim();
+                    if (!text) return res.json({ error: true, message: 'Please write your post content.' });
+                    const created = await Post.create({
+                        authorId: viewer._id,
+                        pageId: body.handle === 'page' && isOid(body.id) ? body.id : null,
+                        groupId: body.handle === 'group' && isOid(body.id) ? body.id : null,
+                        eventId: body.handle === 'event' && isOid(body.id) ? body.id : null,
+                        type: 'text',
+                        content: text,
+                        hashtags: extractHashtags(text),
+                        audience: ['public', 'friends', 'only_me'].includes(body.privacy) ? body.privacy : 'public',
+                    });
+                    await User.updateOne({ _id: viewer._id }, { $inc: { postsCount: 1 } });
+                    return res.json({ callback: `window.location.href = "/posts/${created._id}";`, post_id: String(created._id) });
+                }
+                if (body.do === 'update' && viewer && isOid(body.post_id || body.id)) {
+                    const text = String(body.text || body.message || '').trim();
+                    await Post.updateOne({ _id: body.post_id || body.id, authorId: viewer._id }, { $set: { content: text } });
+                    return res.json({ callback: `window.location.href = "/posts/${body.post_id || body.id}";` });
+                }
+                if (body.do === 'edit' && isOid(body.post_id || body.id)) {
+                    const p = await Post.findById(body.post_id || body.id).lean();
+                    return res.json({
+                        modal: res.renderNovaHtml('ajax.rich_text.editor.tpl', {
+                            post: p ? { post_id: String(p._id), text_plain: p.content } : { post_id: '', text_plain: '' },
+                        }),
+                    });
+                }
+                return res.json({
+                    modal: res.renderNovaHtml('ajax.rich_text.publisher.tpl', {
+                        ...getShareTarget(body),
+                    }),
+                });
             }
 
             case 'blog': {
-                if (body.do === 'create' && viewer) {
-                    const title = String(body.title || 'Article').trim();
-                    const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
-                    const b = await BlogPost.create({
-                        authorId: viewer._id,
+                if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
+                if (body.do === 'edit' && isOid(body.id)) {
+                    const title = String(body.title || '').trim();
+                    const htmlBody = String(body.text || body.body || '').trim();
+                    if (!title) return res.json({ error: true, message: 'Please enter a blog title.' });
+                    const category = await resolveCategoryName(body.category, 'blogs', 'Technology');
+                    const tagsRaw = parseJsonSafe(body.tags, null);
+                    const tags = Array.isArray(tagsRaw)
+                        ? tagsRaw.map((t) => (typeof t === 'string' ? t : t.value)).filter(Boolean)
+                        : String(body.tags || '').split(',').map((s) => s.trim()).filter(Boolean);
+                    const updateData = {
                         title,
-                        slug,
-                        body: String(body.text || ''),
-                        excerpt: String(body.text || '').replace(/<[^>]+>/g, '').slice(0, 180),
-                        category: String(body.category || 'Technology'),
-                        coverUrl: body.cover || '/images/post/3by2/01.jpg',
-                    });
-                    return res.json({ callback: `window.location.href = "/blogs/${b.slug}";` });
+                        bodyHtml: htmlBody,
+                        excerpt: htmlBody.replace(/<[^>]+>/g, '').slice(0, 180),
+                        category,
+                        tags,
+                    };
+                    if (body.cover) updateData.coverUrl = String(body.cover);
+                    const updated = await BlogPost.findOneAndUpdate(
+                        ['admin', 'super_admin', 'moderator'].includes(viewer.role) ? { _id: body.id } : { _id: body.id, authorId: viewer._id },
+                        { $set: updateData },
+                        { new: true }
+                    );
+                    if (!updated) return res.json({ error: true, message: 'Blog article not found.' });
+                    return res.json({ callback: `window.location.href = "/blogs/${updated._id}/${updated.slug}";` });
                 }
-                return res.json({ success: true });
+                if (body.do === 'delete' && isOid(body.id)) {
+                    const filter = ['admin', 'super_admin', 'moderator'].includes(viewer.role) ? { _id: body.id } : { _id: body.id, authorId: viewer._id };
+                    await BlogPost.deleteOne(filter);
+                    return res.json({ callback: 'window.location.href = "/blogs";' });
+                }
+                // create (blogs.form.ejs submits to posts/blog.php?do=create)
+                const title = String(body.title || '').trim();
+                const htmlBody = String(body.text || body.body || '').trim();
+                if (!title) return res.json({ error: true, message: 'Please enter a title for your blog article.' });
+                if (!htmlBody) return res.json({ error: true, message: 'Please write the content of your blog article.' });
+                const category = await resolveCategoryName(body.category, 'blogs', 'Technology');
+                const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'article'}-${Date.now().toString(36)}`;
+                const tagsRaw = parseJsonSafe(body.tags, null);
+                const tags = Array.isArray(tagsRaw)
+                    ? tagsRaw.map((t) => (typeof t === 'string' ? t : t.value)).filter(Boolean)
+                    : String(body.tags || '').split(',').map((s) => s.trim()).filter(Boolean);
+                const b = await BlogPost.create({
+                    authorId: viewer._id,
+                    title,
+                    slug,
+                    bodyHtml: htmlBody,
+                    excerpt: htmlBody.replace(/<[^>]+>/g, '').slice(0, 180),
+                    category,
+                    tags,
+                    coverUrl: String(body.cover || '/images/post/3by2/01.jpg'),
+                });
+                return res.json({ callback: `window.location.href = "/blogs/${b._id}/${b.slug}";`, blog_id: String(b._id) });
             }
 
             case 'who_reacts':
@@ -460,14 +768,16 @@ async function handlePostsAjax(req, res) {
             case 'who_votes':
             case 'who_donates':
             case 'who_reviews': {
-                const pid = String(body.post_id || body.id || '');
+                const pid = String(body.post_id || body.comment_id || body.message_id || body.id || '');
                 const rxDocs = isOid(pid)
-                    ? await Reaction.find({ targetType: 'post', targetId: pid }).populate('userId', 'firstName lastName username avatarUrl isVerifiedBadge').limit(50).lean()
+                    ? await Reaction.find({ targetId: pid }).populate('userId', 'firstName lastName username avatarUrl isVerifiedBadge').limit(50).lean()
                     : [];
                 const users = rxDocs.filter((r) => r.userId).map((r) => ({
                     user_id: String(r.userId._id),
                     user_name: r.userId.username,
-                    user_fullname: `${r.userId.firstName} ${r.userId.lastName}`.trim(),
+                    user_firstname: r.userId.firstName || '',
+                    user_lastname: r.userId.lastName || '',
+                    user_fullname: `${r.userId.firstName || ''} ${r.userId.lastName || ''}`.trim() || r.userId.username,
                     user_picture: r.userId.avatarUrl || '/images/avatar/placeholder.jpg',
                     user_verified: Boolean(r.userId.isVerifiedBadge),
                     reaction: r.type || 'like',
@@ -484,7 +794,6 @@ async function handlePostsAjax(req, res) {
             }
 
             case 'reel':
-            case 'rich_text':
                 return res.json({ ok: true });
 
             default:

@@ -7,9 +7,12 @@ const walletTransactionSchema = new Schema({
     nodeType: {
         type: String,
         enum: [
-            'recharge', 'transfer', 'withdraw', 'package', 'ad', 'market', 'order',
-            'funding', 'monetization', 'tip', 'paid_post', 'paid_chat', 'movie',
-            'dating', 'commission', 'points', 'affiliate', 'bank_transfer', 'refund', 'admin',
+            'wallet', 'recharge', 'transfer', 'transfer_in', 'transfer_out', 'withdraw',
+            'package', 'packages', 'pro', 'ad', 'ads', 'market', 'marketplace', 'order',
+            'funding', 'donate', 'monetization', 'subscribe', 'tip', 'tips', 'gift', 'gifts',
+            'paid_post', 'post', 'paid_chat', 'movie', 'movies', 'course',
+            'dating', 'commission', 'points', 'affiliate', 'affiliates',
+            'bank_transfer', 'ai_credit', 'refund', 'admin',
         ],
         default: 'recharge',
         index: true,

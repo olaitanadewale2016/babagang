@@ -7,7 +7,7 @@ const systemCatalogSchema = new Schema({
         enum: [
             'country', 'currency', 'gender', 'language', 'reaction', 'social_link',
             'theme', 'theme_landing', 'plugin', 'extension_license', 'update_record',
-            'translation_cache', 'auto_connect', 'hashtag', 'category',
+            'translation_cache', 'auto_connect', 'hashtag', 'category', 'dating_interest',
         ],
         required: true,
         index: true,

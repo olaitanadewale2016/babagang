@@ -1041,18 +1041,19 @@ function convertTemplateSource(src, relPath) {
 
     // Post-process Grovia enhancements into head/header/js shells
     const XHR_CSRF_SNIPPET = '<script>(function(){var t=<%- JSON.stringify(L.csrfToken || "") %>;window.__GROVIA_CSRF__=t;if(!t)return;var oOpen=XMLHttpRequest.prototype.open,oSet=XMLHttpRequest.prototype.setRequestHeader,oSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__gm=m;this.__gu=u;this.__ghCsrf=false;return oOpen.apply(this,arguments);};XMLHttpRequest.prototype.setRequestHeader=function(k,v){if(String(k||"").toLowerCase()==="x-csrf-token"){if(this.__ghCsrf)return;this.__ghCsrf=true;}return oSet.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){try{if(!this.__ghCsrf&&this.__gm&&!/^(GET|HEAD|OPTIONS)$/i.test(this.__gm)&&(!this.__gu||this.__gu.indexOf("http")!==0||this.__gu.indexOf(location.origin)===0)){this.setRequestHeader("X-CSRF-Token",t);}}catch(e){}return oSend.apply(this,arguments);};})();</script>';
+    const SELECT_CONTRAST_STYLE = '<style>select,select option,select optgroup{background-color:var(--color-base-100,#ffffff);color:var(--color-base-content,#18181b);} .dropdown-menu{background-color:var(--color-base-100,#ffffff);color:var(--color-base-content,#18181b);}</style>';
     if (relPath === '_head.tpl') {
         out = out
             .replace('<link rel="manifest" href="<%- (L.system?.["system_url"]) ?? \'\' %>/manifest.php">', '')
             .replace(
                 '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
-                '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">\n    <meta name="current-user-id" content="<%- L.user?._data?.user_id || \'\' %>">\n    <meta name="theme-color" id="pwaThemeColorMeta" content="<%- L.system?.theme_mode_night ? \'#0f0f10\' : \'#ffffff\' %>">\n    <meta name="mobile-web-app-capable" content="yes">\n    <meta name="apple-mobile-web-app-capable" content="yes">\n    <meta name="apple-mobile-web-app-title" content="Grovia">\n    <link rel="manifest" href="/manifest.webmanifest">\n    <link rel="apple-touch-icon" href="/images/pwa/apple-touch-icon.png">\n    ' + XHR_CSRF_SNIPPET
+                '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">\n    <meta name="current-user-id" content="<%- L.user?._data?.user_id || \'\' %>">\n    <meta name="theme-color" id="pwaThemeColorMeta" content="<%- L.system?.theme_mode_night ? \'#0f0f10\' : \'#ffffff\' %>">\n    <meta name="mobile-web-app-capable" content="yes">\n    <meta name="apple-mobile-web-app-capable" content="yes">\n    <meta name="apple-mobile-web-app-title" content="Grovia">\n    <link rel="manifest" href="/manifest.webmanifest">\n    <link rel="apple-touch-icon" href="/images/pwa/apple-touch-icon.png">\n    ' + SELECT_CONTRAST_STYLE + '\n    ' + XHR_CSRF_SNIPPET
             );
     }
     if (relPath === '_admin_head.tpl') {
         out = out.replace(
             '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
-            '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">\n    ' + XHR_CSRF_SNIPPET
+            '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n    <meta name="csrf-token" content="<%- L.csrfToken || \'\' %>">\n    ' + SELECT_CONTRAST_STYLE + '\n    ' + XHR_CSRF_SNIPPET
         );
     }
     if (relPath === 'index.newsfeed.tpl') {
@@ -1114,11 +1115,26 @@ function main() {
     let okCount = 0;
     const compileErrors = [];
 
+    const PRESERVE_CUSTOM_TPLS = new Set([
+        'admin.affiliates.tpl',
+        'admin.points.tpl',
+        'admin.ads.tpl',
+    ]);
+
     for (const rel of tpls) {
-        const src = fs.readFileSync(path.join(TPL_ROOT, rel), 'utf8');
-        const ejsCode = convertTemplateSource(src, rel);
         const outRel = rel.replace(/\.tpl$/i, '.ejs');
         const outAbs = path.join(OUT_ROOT, outRel);
+        if (PRESERVE_CUSTOM_TPLS.has(rel) && fs.existsSync(outAbs)) {
+            try {
+                ejs.compile(fs.readFileSync(outAbs, 'utf8'), { filename: outAbs, async: false });
+                okCount += 1;
+            } catch (err) {
+                compileErrors.push({ file: outRel, error: err.message.split('\n').slice(0, 4).join(' | ') });
+            }
+            continue;
+        }
+        const src = fs.readFileSync(path.join(TPL_ROOT, rel), 'utf8');
+        const ejsCode = convertTemplateSource(src, rel);
         fs.mkdirSync(path.dirname(outAbs), { recursive: true });
         fs.writeFileSync(outAbs, ejsCode, 'utf8');
 

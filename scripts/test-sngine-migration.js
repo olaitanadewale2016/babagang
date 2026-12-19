@@ -446,7 +446,163 @@ async function main() {
         const mobileJson = JSON.parse(mobileRes.text || '{}');
         assert(mobileRes.status === 200 && mobileJson.app_name === 'Grovia', `Mobile API /api/v1/app/settings failed: ${mobileRes.text}`);
 
-        console.log('[E2E] All AJAX CRUD, Translation, Payments, Monetization, AdminCP CRUD, RBAC & Mobile API checks completed.');
+        // 7. Comprehensive Sngine 5.1 Deep Parity Verification (all reported bugs!)
+        console.log('[E2E] Running deep parity assertions for all reported user & AdminCP bugs...');
+
+        // 7a. Comment box visible on feed (can_comment=true) & Profile page renders name + cover + story
+        assert(authedHome.text.includes('js_comment-form'), 'Feed missing comment form (can_comment broken!)');
+        assert(authedHome.text.includes('js_chat-new') && authedHome.text.includes('chat-sidebar'), 'Desktop right-side chat sidebar / New Message icon missing');
+        const profileRes = await request(baseUrl, '/olaitanemmanuel', { cookie });
+        assert(profileRes.status === 200 && profileRes.text.includes('Olaitan Emmanuel') && profileRes.text.includes('/images/bg/05.jpg'), 'Profile page missing name or cover');
+
+        // 7b. Header SVG vectors on sidebar pages & zero 404s on rendered SVGs
+        const headerSvgPages = [
+            { path: '/jobs', svg: 'jobs.svg' },
+            { path: '/courses', svg: 'courses.svg' },
+            { path: '/funding', svg: 'funding.svg' },
+            { path: '/offers', svg: 'offers.svg' },
+            { path: '/market', svg: 'market.svg' },
+            { path: '/blogs', svg: 'blogs.svg' },
+            { path: '/games', svg: 'games.svg' },
+            { path: '/movies', svg: 'movies.svg' },
+            { path: '/merits', svg: 'merits.svg' },
+            { path: '/dating', svg: 'dating.svg' },
+            { path: '/live', svg: 'live.svg' },
+            { path: '/people', svg: 'people.svg' },
+            { path: '/pages', svg: 'pages.svg' },
+            { path: '/groups', svg: 'groups.svg' },
+            { path: '/events', svg: 'events.svg' },
+            { path: '/forums', svg: 'forums.svg' },
+            { path: '/developers', svg: 'developers.svg' },
+            { path: '/directory', svg: 'directory.svg' },
+        ];
+        for (const hp of headerSvgPages) {
+            const r = await request(baseUrl, hp.path, { cookie });
+            assert(r.status === 200, `Sidebar page ${hp.path} returned ${r.status}`);
+            assert(r.text.includes(`/images/svg/headers/${hp.svg}`), `Page ${hp.path} missing header vector ${hp.svg}`);
+            const svgAsset = await request(baseUrl, `/content/themes/nova/images/svg/headers/${hp.svg}`);
+            assert(svgAsset.status === 200 && svgAsset.text.includes('<svg'), `Header SVG ${hp.svg} returned HTTP ${svgAsset.status}`);
+        }
+
+        // 7c. People page: 245 countries with flags + genders + filters working
+        const peopleRes = await request(baseUrl, '/people', { cookie });
+        assert(peopleRes.text.includes('Nigeria') && peopleRes.text.includes('Male') && peopleRes.text.includes('Female'), '/people missing countries or gender options');
+        const peopleFiltered = await request(baseUrl, '/people?query=Adaeze', { cookie });
+        assert(peopleFiltered.status === 200 && peopleFiltered.text.includes('Adaeze'), '/people search filter failed');
+
+        // 7d. Create Modals MUST open modal on ?do=create (NOT create junk!) & create real item on ?do=publish, then /posts/:id returns 200
+        const { JobListing, CourseListing, FundingCampaign, OfferListing, MarketProduct, BlogPost, Page, Group, WalletTransaction } = require('../models');
+        const beforeJobCount = await JobListing.countDocuments();
+        for (const kind of ['job', 'course', 'funding', 'offer', 'product', 'rich_text']) {
+            const mRes = await request(baseUrl, `/includes/ajax/posts/${kind}.php?do=create`, { cookie });
+            const mJson = JSON.parse(mRes.text || '{}');
+            assert(mRes.status === 200 && typeof mJson.modal === 'string' && mJson.modal.length > 80, `posts/${kind}.php?do=create did not return modal HTML`);
+        }
+        assert((await JobListing.countDocuments()) === beforeJobCount, 'posts/job.php?do=create wrongly created a DB row instead of opening modal!');
+
+        const pubJob = JSON.parse((await request(baseUrl, '/includes/ajax/posts/job.php?do=publish', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { title: 'Senior Backend Engineer', location: 'Lagos', salary_minimum: 500000, salary_maximum: 900000, description: 'Build Grovia' } })).text || '{}');
+        assert(Boolean(pubJob.job_id), `Job publish failed: ${JSON.stringify(pubJob)}`);
+        const pubCourse = JSON.parse((await request(baseUrl, '/includes/ajax/posts/course.php?do=publish', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { title: 'Fullstack JS Bootcamp', location: 'Online', fees: 25000, description: 'Learn Node & MongoDB' } })).text || '{}');
+        assert(Boolean(pubCourse.course_id), `Course publish failed: ${JSON.stringify(pubCourse)}`);
+        const pubFund = JSON.parse((await request(baseUrl, '/includes/ajax/posts/funding.php?do=publish', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { title: 'Campus Solar Lab', amount: 500000, description: 'Clean power for students' } })).text || '{}');
+        assert(Boolean(pubFund.funding_id), `Funding publish failed: ${JSON.stringify(pubFund)}`);
+        const pubOffer = JSON.parse((await request(baseUrl, '/includes/ajax/posts/offer.php?do=publish', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { title: 'Student Laptop Discount', discount_percent: 20, description: '20% off' } })).text || '{}');
+        assert(Boolean(pubOffer.offer_id), `Offer publish failed: ${JSON.stringify(pubOffer)}`);
+        const pubProd = JSON.parse((await request(baseUrl, '/includes/ajax/posts/product.php?do=publish', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { do: 'publish', product: JSON.stringify({ name: 'Grovia Mechanical Keyboard', price: 45000, quantity: 5, status: 'new', location: 'Abuja' }), message: 'Brand new' } })).text || '{}');
+        assert(Boolean(pubProd.product_id), `Product publish failed: ${JSON.stringify(pubProd)}`);
+
+        // Universal /posts/:id MUST resolve EVERY listing type with HTTP 200 (zero 404s!)
+        for (const [label, lid] of [['Job', pubJob.job_id], ['Course', pubCourse.course_id], ['Funding', pubFund.funding_id], ['Offer', pubOffer.offer_id], ['Product', pubProd.product_id]]) {
+            const viewRes = await request(baseUrl, `/posts/${lid}`, { cookie });
+            assert(viewRes.status === 200 && !viewRes.text.includes('nova partial error'), `Viewing ${label} at /posts/${lid} returned ${viewRes.status}`);
+        }
+
+        // 7e. Blogs create + view + image check
+        const pubBlog = JSON.parse((await request(baseUrl, '/includes/ajax/posts/blog.php?do=create', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { title: 'African Builders Guide', text: '<p>Real blog body HTML content.</p>', cover: '/images/post/3by2/01.jpg' } })).text || '{}');
+        assert(Boolean(pubBlog.blog_id), `Blog create failed: ${JSON.stringify(pubBlog)}`);
+        const createdBlog = await BlogPost.findById(pubBlog.blog_id).lean();
+        const blogViewRes = await request(baseUrl, `/blogs/${createdBlog._id}/${createdBlog.slug}`, { cookie });
+        assert(blogViewRes.status === 200 && blogViewRes.text.includes('Real blog body HTML content.'), `Single blog view failed: ${blogViewRes.status}`);
+
+        // 7f. Singular /movie/:id/:slug & 10 realistic HTML5 games
+        const singularMovieRes = await request(baseUrl, `/movie/${firstMovie._id}/${firstMovie.slug}`, { cookie });
+        assert(singularMovieRes.status === 200 && singularMovieRes.text.includes(firstMovie.title), `Singular /movie/:id/:slug failed: ${singularMovieRes.status}`);
+        const gamesTotal = await Game.countDocuments();
+        assert(gamesTotal >= 10, `Expected >=10 seeded HTML5 games, got ${gamesTotal}`);
+
+        // 7g. Pages & Groups creation (group chatbox enabled by default, page displayName populated)
+        const pgCreate = JSON.parse((await request(baseUrl, '/includes/ajax/modules/create.php?type=page&do=create', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { title: 'Grovia Builders Hub', description: 'Tech community' } })).text || '{}');
+        assert(Boolean(pgCreate.page_id), `Page create failed: ${JSON.stringify(pgCreate)}`);
+        const gpCreate = JSON.parse((await request(baseUrl, '/includes/ajax/modules/create.php?type=group&do=create', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { title: 'Lagos Founders Circle', privacy: 'public', description: 'Founders group' } })).text || '{}');
+        assert(Boolean(gpCreate.group_id), `Group create failed: ${JSON.stringify(gpCreate)}`);
+        const createdGp = await Group.findById(gpCreate.group_id).lean();
+        assert(createdGp && createdGp.chatboxEnabled === true, 'Newly created group must have chatboxEnabled=true by default');
+        const createdPg = await Page.findById(pgCreate.page_id).lean();
+        assert(createdPg && (createdPg.displayName || createdPg.pageName) === 'Grovia Builders Hub', 'Newly created page missing displayName/pageName');
+        assert((await request(baseUrl, `/pages/${createdPg.slug}`, { cookie })).status === 200, 'Created page route failed');
+        assert((await request(baseUrl, `/groups/${createdGp.slug}`, { cookie })).status === 200, 'Created group route failed');
+
+        // 7h. Live create + start + moderation settings modal
+        assert((await request(baseUrl, '/live/create', { cookie })).status === 200, '/live/create failed');
+        const liveStart = JSON.parse((await request(baseUrl, '/includes/ajax/live/reaction.php', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { do: 'start', title: 'Grovia Townhall Live' } })).text || '{}');
+        assert(Boolean(liveStart.post_id && liveStart.live_id), `live/reaction.php start failed: ${JSON.stringify(liveStart)}`);
+        const liveMod = JSON.parse((await request(baseUrl, '/includes/ajax/live/moderate.php?do=settings', { cookie })).text || '{}');
+        assert(typeof liveMod.modal === 'string' && liveMod.modal.includes('Slow Mode'), 'live/moderate.php?do=settings modal failed');
+
+        // 7i. Merits, Dating (15 PHP interests), Autocomplete, Tagify, Chat new message, WalletTransaction('wallet')
+        const otherUser = allUsers.find((u) => String(u._id) !== founderUid);
+        const meritModal = JSON.parse((await request(baseUrl, '/includes/ajax/users/merits.php?do=publish', { cookie })).text || '{}');
+        assert(typeof meritModal.modal === 'string' && meritModal.modal.includes('Send Merit'), 'users/merits.php?do=publish modal failed');
+        const meritSend = JSON.parse((await request(baseUrl, '/includes/ajax/users/merits.php?do=send', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { recepients: JSON.stringify([{ id: String(otherUser._id), value: otherUser.firstName }]), category: 'Helpful Mentor', message: 'Great work!' } })).text || '{}');
+        assert(meritSend.success === true, `users/merits.php?do=send failed: ${JSON.stringify(meritSend)}`);
+
+        const datingInterestsCount = await SystemCatalog.countDocuments({ catalogType: 'dating_interest' });
+        assert(datingInterestsCount >= 15, `Expected >=15 seeded PHP dating interests, got ${datingInterestsCount}`);
+        const deckRes = JSON.parse((await request(baseUrl, '/includes/ajax/dating/swipe.php?do=deck', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: {} })).text || '{}');
+        assert(typeof deckRes.cards === 'string', 'dating/swipe.php?do=deck failed');
+
+        const autoRes = JSON.parse((await request(baseUrl, '/includes/ajax/users/autocomplete.php', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { type: 'tags', query: otherUser.firstName } })).text || '{}');
+        assert(typeof autoRes.autocomplete === 'string' && autoRes.autocomplete.includes(otherUser.firstName), 'users/autocomplete.php missing HTML');
+        const tagRes = JSON.parse((await request(baseUrl, '/includes/ajax/users/tagify.php', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { query: otherUser.firstName } })).text || '{}');
+        assert(typeof tagRes.list === 'string' && JSON.parse(tagRes.list).length > 0, 'users/tagify.php must return JSON string list');
+
+        const chatSend = JSON.parse((await request(baseUrl, '/includes/ajax/chat/post.php', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { recipients: JSON.stringify([String(otherUser._id)]), message: 'Hi from Grovia desktop chat!' } })).text || '{}');
+        assert(Boolean(chatSend.conversation_id && chatSend.last_message_html), `chat/post.php failed: ${JSON.stringify(chatSend)}`);
+        const chatConv = JSON.parse((await request(baseUrl, `/includes/ajax/chat/conversation.php?do=get&conversation_id=${chatSend.conversation_id}`, { cookie })).text || '{}');
+        assert(typeof chatConv.conversation_html === 'string' && chatConv.conversation_html.includes('Hi from Grovia desktop chat!'), 'chat/conversation.php?do=get failed');
+
+        const wTx = await WalletTransaction.create({ userId: founderUid, nodeType: 'wallet', type: 'in', amount: 1000, status: 'completed' });
+        assert(Boolean(wTx && wTx._id), 'WalletTransaction nodeType="wallet" failed');
+
+        // 7j. Static legal pages
+        for (const sp of ['about', 'terms', 'privacy', 'cookies']) {
+            const sr = await request(baseUrl, `/static/${sp}`, { cookie });
+            assert(sr.status === 200 && sr.text.includes('Grovia'), `Static page /static/${sp} failed`);
+        }
+
+        // 7k. AdminCP deep parity checks (245 countries, verified license, user edit_profile, posts_count, groups/pages/blogs/games/dating interests)
+        const countriesCount = await SystemCatalog.countDocuments({ catalogType: 'country' });
+        assert(countriesCount >= 240, `Expected >=240 seeded countries, got ${countriesCount}`);
+        const adminLic = await request(baseUrl, '/admincp/license', { cookie });
+        assert(adminLic.status === 200 && adminLic.text.includes('GRV-5100-EXTD'), '/admincp/license not showing verified license');
+        const adminCountries = await request(baseUrl, '/admincp/countries', { cookie });
+        assert(adminCountries.status === 200 && adminCountries.text.includes('Nigeria') && adminCountries.text.includes('Ghana'), '/admincp/countries missing countries');
+        const adminEditUser = await request(baseUrl, `/admincp/users/edit/${otherUser._id}`, { cookie });
+        assert(adminEditUser.status === 200 && adminEditUser.text.includes(otherUser.firstName) && adminEditUser.text.includes('Nigeria'), '/admincp/users/edit failed');
+        const adminSaveProfile = JSON.parse((await request(baseUrl, `/includes/ajax/admin/users.php?id=${otherUser._id}&do=edit_profile`, { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { user_firstname: otherUser.firstName, user_lastname: otherUser.lastName, user_biography: 'Updated by AdminCP E2E', user_current_city: 'Lagos, Nigeria' } })).text || '{}');
+        assert(adminSaveProfile.success === true, `Admin edit_profile failed: ${JSON.stringify(adminSaveProfile)}`);
+        const adminPages = await request(baseUrl, '/admincp/pages', { cookie });
+        assert(adminPages.status === 200 && adminPages.text.includes('Grovia Builders Hub'), '/admincp/pages missing real page title');
+        const adminGroups = await request(baseUrl, '/admincp/groups', { cookie });
+        assert(adminGroups.status === 200 && adminGroups.text.includes('Lagos Founders Circle') && adminGroups.text.includes('blank_group.png'), '/admincp/groups missing real group title or avatar');
+        const adminEditGroup = await request(baseUrl, `/admincp/groups/edit_group/${createdGp._id}`, { cookie });
+        assert(adminEditGroup.status === 200 && adminEditGroup.text.includes('Lagos Founders Circle'), '/admincp/groups/edit_group failed');
+        const adminEditPage = await request(baseUrl, `/admincp/pages/edit_page/${createdPg._id}`, { cookie });
+        assert(adminEditPage.status === 200 && adminEditPage.text.includes('Grovia Builders Hub'), '/admincp/pages/edit_page failed');
+        const adminDatingInt = await request(baseUrl, '/admincp/dating/interests', { cookie });
+        assert(adminDatingInt.status === 200 && adminDatingInt.text.includes('Travel'), '/admincp/dating/interests missing seeded interests');
+
+        console.log('[E2E] All AJAX CRUD, Translation, Payments, Monetization, AdminCP CRUD, RBAC, Deep Parity & Mobile API checks completed.');
     } finally {
         server.close();
         const { disconnectDB } = require('../config/db');

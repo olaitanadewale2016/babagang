@@ -64,35 +64,122 @@ function isOid(v) {
     return mongoose.Types.ObjectId.isValid(String(v || ''));
 }
 
+function fmtNumShort(n) {
+    const v = Number(n) || 0;
+    if (v >= 1e6) return `${(v / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+    if (v >= 1e3) return `${(v / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
+    return String(v);
+}
+
+function formatCountry(c, idx = 0) {
+    const flag = c.icon || '';
+    const name = c.name || 'Nigeria';
+    return {
+        country_id: String(c._id),
+        country_code: c.code || '',
+        country_name: name,
+        country_name_native: name,
+        country_flag: flag,
+        country_name_with_flag: flag ? `${flag} ${name}` : name,
+        phone_code: c.phoneCode || '',
+        country_vat: Number(c.vatPercent || 0),
+        country_order: c.order || idx + 1,
+        default: Boolean(c.isDefault),
+        enabled: c.enabled !== false,
+    };
+}
+
+function formatGender(g, idx = 0) {
+    return {
+        gender_id: String(g._id),
+        gender_code: g.code || String(g.name || '').toLowerCase(),
+        gender_name: g.name || 'Other',
+        gender_order: g.order || idx + 1,
+    };
+}
+
+function formatCategory(c, idx = 0) {
+    return {
+        category_id: String(c._id),
+        category_name: c.name || 'General',
+        category_url: c.code || String(c.name || 'general').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        category_description: c.description || '',
+        category_image: c.image || '',
+        category_parent_id: c.parentId ? String(c.parentId) : '0',
+        category_order: c.order || idx + 1,
+        sub_categories: null,
+    };
+}
+
 function toSngineUser(u, opts = {}) {
     if (!u) return null;
     const fullName = [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member';
     const uid = String(u._id);
     const onlineCutoff = Date.now() - 10 * 60 * 1000;
+    const avatar = u.avatarUrl || '/images/avatar/placeholder.jpg';
+    const cover = u.coverUrl || '/images/bg/01.jpg';
+    const hasStory = Boolean(opts.storyUserSet && opts.storyUserSet.has(uid));
+    const hasUnviewedStory = Boolean(opts.unviewedStorySet && opts.unviewedStorySet.has(uid));
+    const followersCnt = Number(u.followersCount || 0);
+    const followingCnt = Number(u.followingCount || 0);
+    const friendsCnt = Number(u.connectionsCount || 0);
+    const edu = (u.educations && u.educations[0]) || {};
+    const work = (u.workplaces && u.workplaces[0]) || {};
     return {
+        id: uid,
         user_id: uid,
         user_name: u.username,
+        name: fullName,
         user_firstname: u.firstName || '',
         user_lastname: u.lastName || '',
         user_fullname: fullName,
-        user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
-        user_cover: u.coverUrl || '',
+        user_picture: avatar,
+        user_picture_full: avatar,
+        user_picture_default: avatar.includes('placeholder'),
+        user_picture_id: uid,
+        user_picture_lightbox: true,
+        user_cover: cover,
+        user_cover_full: cover,
+        user_cover_id: uid,
+        user_cover_position: '50% 50%',
+        user_cover_lightbox: true,
         user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
+        user_email_verified: u.emailVerified !== false,
         user_subscribed: u.planTier === 'pro',
+        package_name: u.planTier === 'pro' ? 'Grovia Pro' : '',
         user_is_online: Boolean(u.lastActiveAt && new Date(u.lastActiveAt).getTime() >= onlineCutoff),
         user_biography: u.bio || '',
-        user_work_title: u.designation || u.headline || '',
-        user_work_place: (u.workplaces && u.workplaces[0] && u.workplaces[0].company) || '',
+        user_work_title: u.designation || u.headline || work.title || '',
+        user_work_place: work.company || '',
+        user_work_url: '',
+        user_edu_school: edu.school || '',
+        user_edu_major: edu.degree || '',
         user_current_city: u.location || '',
         user_hometown: u.hometown || '',
         user_country: u.geo?.country || 'Nigeria',
         user_gender: u.gender || '',
         user_birthdate: u.privacyPrefs?.hideBirthday ? '' : (u.birthday ? new Date(u.birthday).toISOString().slice(0, 10) : ''),
         user_website: u.website || '',
-        user_followers_count: u.followersCount || 0,
-        user_following_count: u.followingCount || 0,
-        user_friends_count: u.connectionsCount || 0,
+        user_privacy_work: 'public',
+        user_privacy_location: 'public',
+        user_privacy_education: 'public',
+        user_privacy_wall: 'public',
+        user_privacy_chat: u.privacy?.whoCanMessage || 'public',
+        user_privacy_gifts: 'public',
+        user_privacy_poke: 'public',
+        user_profile_locked: Boolean(u.isProfileLocked),
+        profile_lock_active: Boolean(u.isProfileLocked),
+        locked_to_me: false,
+        user_tips_enabled: true,
+        can_receive_tips: true,
+        followers_count: followersCnt,
+        followings_count: followingCnt,
+        friends_count: friendsCnt,
+        user_followers_count: followersCnt,
+        user_following_count: followingCnt,
+        user_friends_count: friendsCnt,
         user_posts_count: u.postsCount || 0,
+        posts_count: u.postsCount || 0,
         user_is_founder: Boolean(u.isFounder),
         i_follow: Boolean(opts.followingSet && opts.followingSet.has(uid)),
         follows_me: Boolean(opts.followersSet && opts.followersSet.has(uid)),
@@ -101,9 +188,198 @@ function toSngineUser(u, opts = {}) {
         he_request: Boolean(opts.recvReqSet && opts.recvReqSet.has(uid)),
         connection: opts.friendsSet?.has(uid) ? 'friend' : (opts.sentReqSet?.has(uid) ? 'cancel' : (opts.recvReqSet?.has(uid) ? 'request' : 'add')),
         mutual_friends_count: 0,
-        has_story: Boolean(opts.storyUserSet && opts.storyUserSet.has(uid)),
-        has_unviewed_story: Boolean(opts.unviewedStorySet && opts.unviewedStorySet.has(uid)),
+        mutual_friends: [],
+        has_story: hasStory,
+        has_unviewed_story: hasUnviewedStory,
+        stories: hasStory ? (hasUnviewedStory ? 'unseen' : 'seen') : '',
     };
+}
+
+function buildAuthorBase(author, docId, createdAt, extra = {}) {
+    const auth = author && typeof author === 'object' ? author : null;
+    const authName = auth ? ([auth.firstName, auth.lastName].filter(Boolean).join(' ') || auth.username) : 'Grovia Member';
+    return {
+        post_id: String(docId),
+        can_get_details: true,
+        needs_payment: false,
+        needs_subscription: false,
+        needs_pro_package: false,
+        needs_age_verification: false,
+        user_type: 'user',
+        user_id: auth ? String(auth._id) : '',
+        author_id: auth ? String(auth._id) : '',
+        post_author_id: auth ? String(auth._id) : '',
+        post_author_name: authName,
+        post_author_url: auth ? `/${auth.username}` : '/',
+        post_author_picture: auth?.avatarUrl || '/images/avatar/placeholder.jpg',
+        post_author_verified: Boolean(auth?.isVerifiedBadge || auth?.planTier === 'pro'),
+        time: createdAt ? new Date(createdAt).toISOString() : new Date().toISOString(),
+        privacy: 'public',
+        reactions: { like: 0, love: 0, haha: 0, yay: 0, wow: 0, sad: 0, angry: 0 },
+        reactions_total_count: 0,
+        reactions_total_count_formatted: '0',
+        i_react: false,
+        i_reaction: '',
+        comments: 0,
+        comments_count: 0,
+        comments_formatted: '0',
+        post_comments: [],
+        shares: 0,
+        shares_formatted: '0',
+        views: 0,
+        views_count: 0,
+        views_formatted: '0',
+        comments_disabled: false,
+        i_save: false,
+        tips_enabled: true,
+        ...extra,
+    };
+}
+
+function formatBlogAsSnginePost(b) {
+    const cat = String(b.category || 'General');
+    const catSlug = encodeURIComponent(cat.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+    const bodyHtml = b.bodyHtml || b.body || b.excerpt || '';
+    const snippet = b.excerpt || String(bodyHtml).replace(/<[^>]*>/g, '').trim().slice(0, 180);
+    const cover = b.coverUrl || '/images/post/16by9/big/03.jpg';
+    return buildAuthorBase(b.authorId, b._id, b.createdAt, {
+        post_type: 'article',
+        text: snippet,
+        text_plain: snippet,
+        views: Number(b.viewsCount || 12),
+        views_count: Number(b.viewsCount || 12),
+        views_formatted: fmtNumShort(b.viewsCount || 12),
+        blog: {
+            article_id: String(b._id),
+            title: b.title || 'Article',
+            title_url: b.slug || String(b._id),
+            cover,
+            parsed_cover: cover,
+            text: bodyHtml,
+            text_snippet: snippet,
+            category_id: catSlug,
+            category_url: catSlug,
+            category_name: cat,
+            tags: Array.isArray(b.tags) ? b.tags : [],
+            views: Number(b.viewsCount || 12),
+        },
+    });
+}
+
+function formatJobAsSnginePost(j) {
+    return buildAuthorBase(j.authorId, j._id, j.createdAt, {
+        post_type: 'job',
+        text: j.description || '',
+        text_plain: j.description || '',
+        job: {
+            job_id: String(j._id),
+            title: j.title || 'Job Opening',
+            location: j.location || 'Lagos, Nigeria',
+            salary_minimum: Number(j.salaryMinimum || 0),
+            salary_minimum_currency: { symbol: j.currency === 'USD' ? '$' : '₦', code: j.currency || 'NGN' },
+            salary_maximum: Number(j.salaryMaximum || 0),
+            salary_maximum_currency: { symbol: j.currency === 'USD' ? '$' : '₦', code: j.currency || 'NGN' },
+            pay_salary_per_meta: String(j.paySalaryPer || 'per_month').replace(/_/g, ' '),
+            type_meta: String(j.jobType || 'full_time').replace(/_/g, ' '),
+            cover_image: j.coverImage || '/images/post/3by2/01.jpg',
+            category_name: j.category || 'Technology',
+            available: j.available !== false,
+            candidates_count: (j.applications || []).length,
+        },
+    });
+}
+
+function formatCourseAsSnginePost(c) {
+    return buildAuthorBase(c.authorId, c._id, c.createdAt, {
+        post_type: 'course',
+        text: c.description || '',
+        text_plain: c.description || '',
+        course: {
+            course_id: String(c._id),
+            title: c.title || 'Course',
+            location: c.location || 'Online',
+            fees: Number(c.fees || 0),
+            fees_currency: { symbol: c.currency === 'USD' ? '$' : '₦', code: c.currency || 'NGN' },
+            cover_image: c.coverImage || '/images/events/01.jpg',
+            category_name: c.category || 'Education',
+            available: c.available !== false,
+            candidates_count: (c.applications || []).length,
+        },
+    });
+}
+
+function formatFundingAsSnginePost(f) {
+    const goal = Math.max(1, Number(f.amount || 1));
+    const raised = Number(f.raisedAmount || 0);
+    const cat = String(f.category || 'Community Projects');
+    const catSlug = encodeURIComponent(cat.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+    return buildAuthorBase(f.authorId, f._id, f.createdAt, {
+        post_type: 'funding',
+        text: f.description || '',
+        text_plain: f.description || '',
+        funding: {
+            funding_id: String(f._id),
+            title: f.title || 'Funding Campaign',
+            amount: goal,
+            raised_amount: raised,
+            funding_completion: Math.min(100, Math.round((raised / goal) * 100)),
+            total_donations: (f.donors || []).length,
+            cover_image: f.coverImage || '/images/events/03.jpg',
+            category_id: catSlug,
+            category_url: catSlug,
+            category_name: cat,
+        },
+    });
+}
+
+function formatOfferAsSnginePost(o) {
+    const discountPct = Number(o.discountPercent || 0);
+    const metaTitle = discountPct > 0 ? `${discountPct}% Off — ${o.title}` : (o.title || 'Special Offer');
+    return buildAuthorBase(o.authorId, o._id, o.createdAt, {
+        post_type: 'offer',
+        text: o.description || '',
+        text_plain: o.description || '',
+        offer: {
+            offer_id: String(o._id),
+            title: o.title || 'Special Offer',
+            meta_title: metaTitle,
+            thumbnail: o.thumbnail || '/images/events/04.jpg',
+            discount_type: o.discountType || 'discount_percent',
+            discount_percent: discountPct,
+            price: Number(o.price || 0),
+            end_date: o.endDate ? new Date(o.endDate).toISOString().slice(0, 10) : '',
+            category_name: o.category || 'Student Discounts',
+        },
+    });
+}
+
+function formatProductAsSnginePost(p) {
+    const photos = (Array.isArray(p.photos) && p.photos.length ? p.photos : ['/images/post/4by3/01.jpg']).map((s, idx) => ({
+        photo_id: `${p._id}_${idx}`,
+        source: s,
+    }));
+    const price = Number(p.price || 0);
+    const sym = p.currency === 'USD' ? '$' : '₦';
+    return buildAuthorBase(p.sellerId, p._id, p.createdAt, {
+        post_type: 'product',
+        text: p.description || '',
+        text_plain: p.description || '',
+        photos,
+        photos_num: photos.length,
+        product: {
+            product_id: String(p._id),
+            name: p.name || 'Product',
+            price,
+            price_formatted: `${sym}${price.toLocaleString('en-US')}`,
+            quantity: Number(p.quantity || 1),
+            location: p.location || 'Lagos, Nigeria',
+            status: p.condition === 'used' ? 'old' : 'new',
+            is_digital: Boolean(p.isDigital),
+            available: Number(p.quantity || 0) > 0,
+            category_name: p.category || 'General',
+            photos,
+        },
+    });
 }
 
 function toSngineComment(c, viewerId) {
@@ -612,24 +888,27 @@ async function getNewsfeedSidebarContext(req) {
         })
         .map((u) => toSngineUser(u, relOpts));
 
-    const formattedPages = pagesDocs.map((p) => ({
-        page_id: String(p._id),
-        page_name: p.slug,
-        page_title: p.name,
-        page_picture: p.avatarUrl || '/images/logo/08.svg',
-        page_cover: p.coverUrl || '',
-        page_description: p.description || p.about || '',
-        page_likes: p.followersCount || 0,
-        page_verified: Boolean(p.isVerified),
-        i_like: false,
-    }));
+    const formattedPages = pagesDocs.map((p) => {
+        const title = p.displayName || p.pageName || p.name || 'Page';
+        return {
+            page_id: String(p._id),
+            page_name: p.slug,
+            page_title: title,
+            page_picture: p.avatarUrl || '/nova/images/blank/blank_page.png',
+            page_cover: p.coverUrl || '/images/bg/02.jpg',
+            page_description: p.about || p.description || '',
+            page_likes: p.followersCount || 0,
+            page_verified: Boolean(p.isVerified),
+            i_like: false,
+        };
+    });
 
     const formattedGroups = groupsDocs.map((g) => ({
         group_id: String(g._id),
         group_name: g.slug,
-        group_title: g.name,
-        group_picture: g.avatarUrl || '/images/logo/08.svg',
-        group_cover: g.coverUrl || '',
+        group_title: g.name || 'Group',
+        group_picture: g.avatarUrl || '/nova/images/blank/blank_group.png',
+        group_cover: g.coverUrl || '/images/bg/01.jpg',
         group_description: g.description || g.about || '',
         group_members: g.membersCount || 0,
         group_privacy: g.privacy || 'public',
@@ -651,33 +930,7 @@ async function getNewsfeedSidebarContext(req) {
         i_joined: { is_interested: false },
     }));
 
-    const formattedBlogs = blogsDocs.map((b) => {
-        const auth = b.authorId && typeof b.authorId === 'object' ? b.authorId : null;
-        const authName = auth ? ([auth.firstName, auth.lastName].filter(Boolean).join(' ') || auth.username) : 'Grovia Editorial';
-        const cat = String(b.category || 'General');
-        const catSlug = encodeURIComponent(cat.toLowerCase().replace(/\s+/g, '-'));
-        const snippet = b.excerpt || String(b.content || '').replace(/<[^>]*>/g, '').trim().slice(0, 140);
-        return {
-            post_id: String(b._id),
-            time: b.createdAt ? new Date(b.createdAt).toISOString() : new Date().toISOString(),
-            views_formatted: fmtNum(b.viewsCount || 0),
-            user_type: 'user',
-            user_id: auth ? String(auth._id) : '',
-            post_author_url: auth ? `/${auth.username}` : '/',
-            post_author_picture: auth?.avatarUrl || '/images/avatar/placeholder.jpg',
-            post_author_name: authName,
-            post_author_verified: Boolean(auth?.isVerifiedBadge || auth?.planTier === 'pro'),
-            blog: {
-                title: b.title || 'Article',
-                title_url: b.slug || String(b._id),
-                parsed_cover: b.coverUrl || '/images/post/3by2/01.jpg',
-                category_id: catSlug,
-                category_url: catSlug,
-                category_name: cat,
-                text_snippet: snippet,
-            },
-        };
-    });
+    const formattedBlogs = blogsDocs.map((b) => formatBlogAsSnginePost(b));
 
     const formattedAds = adsDocs.map((a) => ({
         campaign_id: String(a._id),
@@ -731,9 +984,19 @@ module.exports = {
     FEELINGS,
     FEELING_TYPES,
     isOid,
+    fmtNumShort,
+    formatCountry,
+    formatGender,
+    formatCategory,
     toSngineUser,
     toSngineComment,
     toSnginePost,
+    formatBlogAsSnginePost,
+    formatJobAsSnginePost,
+    formatCourseAsSnginePost,
+    formatFundingAsSnginePost,
+    formatOfferAsSnginePost,
+    formatProductAsSnginePost,
     getViewerRelations,
     getActiveStories,
     getNewsfeedPosts,

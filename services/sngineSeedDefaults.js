@@ -17,10 +17,20 @@ const {
     Movie,
     DatingProfile,
     Merit,
+    Post,
+    LiveStream,
+    User,
+    UserSocialMeta,
 } = require('../models');
 const { SNGINE_LANGUAGES } = require('../config/i18n');
+const SNGINE_SEED_DATA = require('../config/sngine-seed-data.json');
 
 async function seedSngineDefaults(founderUser, demoUsers = []) {
+    if (!founderUser) {
+        const users = await User.find().sort({ isFounder: -1, createdAt: 1 }).limit(10).lean();
+        founderUser = users[0] || null;
+        if (!demoUsers.length) demoUsers = users.slice(1);
+    }
     const authorId = founderUser?._id;
     const altUserId = (demoUsers[0] && demoUsers[0]._id) || authorId;
 
@@ -101,20 +111,53 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
         ]);
     }
 
-    if (await SystemCatalog.countDocuments({ catalogType: 'country' }) === 0) {
-        await SystemCatalog.insertMany([
-            { catalogType: 'country', code: 'NG', name: 'Nigeria', phoneCode: '+234', vatPercent: 7.5, isDefault: true, order: 1 },
-            { catalogType: 'country', code: 'GH', name: 'Ghana', phoneCode: '+233', vatPercent: 15, order: 2 },
-            { catalogType: 'country', code: 'KE', name: 'Kenya', phoneCode: '+254', vatPercent: 16, order: 3 },
-            { catalogType: 'country', code: 'ZA', name: 'South Africa', phoneCode: '+27', vatPercent: 15, order: 4 },
-            { catalogType: 'country', code: 'SN', name: 'Senegal', phoneCode: '+221', vatPercent: 18, order: 5 },
-            { catalogType: 'country', code: 'CI', name: "Côte d'Ivoire", phoneCode: '+225', vatPercent: 18, order: 6 },
-            { catalogType: 'country', code: 'CM', name: 'Cameroon', phoneCode: '+237', vatPercent: 19.25, order: 7 },
-            { catalogType: 'country', code: 'RW', name: 'Rwanda', phoneCode: '+250', vatPercent: 18, order: 8 },
-            { catalogType: 'country', code: 'EG', name: 'Egypt', phoneCode: '+20', vatPercent: 14, order: 9 },
-            { catalogType: 'country', code: 'GB', name: 'United Kingdom', phoneCode: '+44', vatPercent: 20, order: 10 },
-            { catalogType: 'country', code: 'US', name: 'United States', phoneCode: '+1', vatPercent: 0, order: 11 },
-        ]);
+    // All 245 Sngine PHP countries with emoji flags & dial codes
+    const existingCountries = await SystemCatalog.countDocuments({ catalogType: 'country' });
+    if (existingCountries < SNGINE_SEED_DATA.countries.length) {
+        const bulkOps = SNGINE_SEED_DATA.countries.map((c) => ({
+            updateOne: {
+                filter: { catalogType: 'country', code: c.code },
+                update: {
+                    $set: {
+                        name: c.name,
+                        icon: c.flag,
+                        phoneCode: c.phoneCode,
+                        order: c.order,
+                        enabled: true,
+                    },
+                    $setOnInsert: {
+                        catalogType: 'country',
+                        code: c.code,
+                        vatPercent: c.code === 'NG' ? 7.5 : c.vatPercent,
+                        isDefault: c.isDefault,
+                    },
+                },
+                upsert: true,
+            },
+        }));
+        await SystemCatalog.bulkWrite(bulkOps, { ordered: false }).catch(() => {});
+    }
+
+    // All 15 Sngine PHP dating interests with emoji icons
+    const existingInterests = await SystemCatalog.countDocuments({ catalogType: 'dating_interest' });
+    if (existingInterests < SNGINE_SEED_DATA.datingInterests.length) {
+        const bulkOps = SNGINE_SEED_DATA.datingInterests.map((it) => ({
+            updateOne: {
+                filter: { catalogType: 'dating_interest', code: it.code },
+                update: {
+                    $setOnInsert: {
+                        catalogType: 'dating_interest',
+                        code: it.code,
+                        name: it.name,
+                        icon: it.icon,
+                        order: it.order,
+                        enabled: true,
+                    },
+                },
+                upsert: true,
+            },
+        }));
+        await SystemCatalog.bulkWrite(bulkOps, { ordered: false }).catch(() => {});
     }
 
     if (await SystemCatalog.countDocuments({ catalogType: 'gender' }) === 0) {
@@ -354,91 +397,170 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
     }
 
     // 6. Static Pages & Default Anti-Spam Rules
-    if (await StaticPage.countDocuments({ itemType: 'static_page' }) === 0) {
-        await StaticPage.insertMany([
-            { itemType: 'static_page', url: 'about', title: 'About Grovia', text: '<p>Grovia is the Pan-African social network built for students, creators, and professionals to connect, learn, discover jobs, and grow communities together.</p>', order: 1 },
-            { itemType: 'static_page', url: 'privacy', title: 'Privacy Policy', text: '<p>Your privacy and data ownership come first at Grovia. View our full Legal Center at <a href="/privacy-and-terms">/privacy-and-terms</a>.</p>', order: 2 },
-            { itemType: 'static_page', url: 'terms', title: 'Terms of Service', text: '<p>By using Grovia you agree to respectful community conduct, authentic profiles, and zero spam. Full details at <a href="/privacy-and-terms">/privacy-and-terms</a>.</p>', order: 3 },
-        ]);
+    const defaultStaticPages = [
+        { itemType: 'static_page', url: 'about', title: 'About Grovia', text: '<p>Grovia is the Pan-African social network built for students, creators, and professionals to connect, learn, discover jobs, and grow communities together.</p>', inFooter: true, order: 1 },
+        { itemType: 'static_page', url: 'privacy', title: 'Privacy Policy', text: '<p>Your privacy and data ownership come first at Grovia. We encrypt sessions, protect your media on Cloudflare R2, and never sell your personal data.</p>', inFooter: true, order: 2 },
+        { itemType: 'static_page', url: 'terms', title: 'Terms of Service', text: '<p>By using Grovia you agree to respectful community conduct, authentic profiles, and zero spam across all feeds, groups, pages, marketplace listings, and live streams.</p>', inFooter: true, order: 3 },
+        { itemType: 'static_page', url: 'cookies', title: 'Cookie Policy', text: '<p>Grovia uses essential session, language preference, theme mode, and CSRF security cookies to keep your experience fast and secure.</p>', inFooter: true, order: 4 },
+    ];
+    for (const sp of defaultStaticPages) {
+        await StaticPage.findOneAndUpdate(
+            { itemType: 'static_page', url: sp.url },
+            { $setOnInsert: sp },
+            { upsert: true }
+        ).catch(() => {});
     }
 
-    // 7. Games, Movies, Genres, Dating Profiles & Merits (Full Sngine PHP module parity)
-    if (await SystemCatalog.countDocuments({ catalogType: 'category', domain: 'games' }) === 0) {
-        await SystemCatalog.insertMany([
-            'Arcade', 'Puzzle', 'Strategy', 'Action', 'Board', 'Sports',
-        ].map((name, idx) => ({
-            catalogType: 'category',
-            domain: 'games',
-            code: name.toLowerCase(),
-            name,
-            description: `Top ${name.toLowerCase()} browser games on Grovia.`,
-            order: idx + 1,
-        })));
-    }
-    if (await SystemCatalog.countDocuments({ catalogType: 'category', domain: 'movies' }) === 0) {
-        await SystemCatalog.insertMany([
-            'Drama', 'Documentary', 'Tech & Innovation', 'Comedy', 'Action', 'Short Films',
-        ].map((name, idx) => ({
-            catalogType: 'category',
-            domain: 'movies',
-            code: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-            name,
-            description: `Curated ${name.toLowerCase()} titles on Grovia Cinema.`,
-            order: idx + 1,
-        })));
+    // Official Sngine profile photo moderation decline reasons
+    if (await UserSocialMeta.countDocuments({ metaType: 'profile_photo_reason' }) === 0) {
+        await UserSocialMeta.insertMany(
+            SNGINE_SEED_DATA.photoDeclineReasons.map((r) => ({ metaType: 'profile_photo_reason', title: r.title }))
+        ).catch(() => {});
     }
 
-    if (await Game.countDocuments() === 0) {
-        await Game.insertMany([
-            {
-                title: '2048 Classic Puzzle',
-                slug: '2048-classic-puzzle',
-                description: 'Slide numbered tiles and merge matching numbers to reach the legendary 2048 tile. Fast, addictive brain workout between study sessions.',
-                source: 'https://play2048.co/',
-                thumbnail: '/images/post/4by3/01.jpg',
-                genres: ['Puzzle', 'Strategy'],
+    // 7. Games, Movies, Genres, Dating Profiles & Merits (Full Sngine PHP 5.1 module parity)
+    if (await SystemCatalog.countDocuments({ catalogType: 'category', domain: 'games' }) < SNGINE_SEED_DATA.gamesGenres.length) {
+        const bulkOps = SNGINE_SEED_DATA.gamesGenres.map((g) => ({
+            updateOne: {
+                filter: { catalogType: 'category', domain: 'games', code: g.code },
+                update: {
+                    $setOnInsert: {
+                        catalogType: 'category',
+                        domain: 'games',
+                        code: g.code,
+                        name: g.name,
+                        description: g.description || `Top ${g.name.toLowerCase()} browser games on Grovia.`,
+                        order: g.order,
+                    },
+                },
+                upsert: true,
             },
-            {
-                title: 'Hextris Arcade',
-                slug: 'hextris-arcade',
-                description: 'Fast-paced hexagonal block puzzle game inspired by Tetris. Rotate the hexagon to match 3 or more blocks of the same color.',
-                source: 'https://hextris.io/',
-                thumbnail: '/images/post/4by3/02.jpg',
-                genres: ['Arcade', 'Puzzle'],
+        }));
+        await SystemCatalog.bulkWrite(bulkOps, { ordered: false }).catch(() => {});
+    }
+    if (await SystemCatalog.countDocuments({ catalogType: 'category', domain: 'movies' }) < SNGINE_SEED_DATA.moviesGenres.length) {
+        const bulkOps = SNGINE_SEED_DATA.moviesGenres.map((g) => ({
+            updateOne: {
+                filter: { catalogType: 'category', domain: 'movies', code: g.code },
+                update: {
+                    $setOnInsert: {
+                        catalogType: 'category',
+                        domain: 'movies',
+                        code: g.code,
+                        name: g.name,
+                        description: g.description || `Curated ${g.name.toLowerCase()} titles on Grovia Cinema.`,
+                        order: g.order,
+                    },
+                },
+                upsert: true,
             },
+        }));
+        await SystemCatalog.bulkWrite(bulkOps, { ordered: false }).catch(() => {});
+    }
+
+    // Ensure official Sngine merits categories have images
+    for (const mc of SNGINE_SEED_DATA.meritsCategories) {
+        await SystemCatalog.findOneAndUpdate(
+            { catalogType: 'category', domain: 'merits', code: mc.code },
             {
-                title: 'Lichess Instant Chess',
-                slug: 'lichess-instant-chess',
-                description: 'Sharpen your tactical skills with classic strategy chess right inside Grovia — challenge AI or solve daily chess puzzles.',
-                source: 'https://lichess.org/training/frame?theme=brown&bg=dark',
-                thumbnail: '/images/post/4by3/03.jpg',
-                genres: ['Board', 'Strategy'],
+                $setOnInsert: {
+                    catalogType: 'category',
+                    domain: 'merits',
+                    code: mc.code,
+                    name: mc.name,
+                    description: mc.description,
+                    image: mc.image,
+                    order: mc.order,
+                },
             },
-            {
-                title: 'Dino Runner Arcade',
-                slug: 'dino-runner-arcade',
-                description: 'Jump over obstacles, dodge hazards, and chase a new campus high score in this classic endless runner.',
-                source: 'https://chromedino.com/',
-                thumbnail: '/images/post/4by3/04.jpg',
-                genres: ['Arcade', 'Action'],
-            },
-            {
-                title: 'Sudoku Logic Master',
-                slug: 'sudoku-logic-master',
-                description: 'Classic 9x9 number placement puzzles from easy warm-ups to grandmaster logic grids.',
-                source: 'https://sudoku.com/',
-                thumbnail: '/images/post/4by3/05.jpg',
-                genres: ['Puzzle', 'Board'],
-            },
-            {
-                title: 'Flappy Cyber Dash',
-                slug: 'flappy-cyber-dash',
-                description: 'Tap with precision timing to navigate neon gates and compete for top leaderboard streaks.',
-                source: 'https://flappybird.io/',
-                thumbnail: '/images/events/01.jpg',
-                genres: ['Arcade', 'Action'],
-            },
-        ]);
+            { upsert: true }
+        ).catch(() => {});
+    }
+
+    const defaultGames = [
+        {
+            title: '2048 Classic Puzzle',
+            slug: '2048-classic-puzzle',
+            description: 'Slide numbered tiles and merge matching numbers to reach the legendary 2048 tile. Fast, addictive brain workout between study sessions.',
+            source: 'https://play2048.co/',
+            thumbnail: '/images/post/4by3/01.jpg',
+            genres: ['Puzzle', 'Strategy'],
+        },
+        {
+            title: 'Hextris Arcade',
+            slug: 'hextris-arcade',
+            description: 'Fast-paced hexagonal block puzzle game inspired by Tetris. Rotate the hexagon to match 3 or more blocks of the same color.',
+            source: 'https://hextris.io/',
+            thumbnail: '/images/post/4by3/02.jpg',
+            genres: ['Arcade', 'Puzzle'],
+        },
+        {
+            title: 'Lichess Instant Chess',
+            slug: 'lichess-instant-chess',
+            description: 'Sharpen your tactical skills with classic strategy chess right inside Grovia — solve daily chess puzzles and challenge AI.',
+            source: 'https://lichess.org/training/frame?theme=brown&bg=dark',
+            thumbnail: '/images/post/4by3/03.jpg',
+            genres: ['Board', 'Strategy'],
+        },
+        {
+            title: 'Dino Runner Arcade',
+            slug: 'dino-runner-arcade',
+            description: 'Jump over obstacles, dodge hazards, and chase a new campus high score in this classic endless runner.',
+            source: 'https://chromedino.com/',
+            thumbnail: '/images/post/4by3/04.jpg',
+            genres: ['Arcade', 'Action'],
+        },
+        {
+            title: 'Sudoku Logic Master',
+            slug: 'sudoku-logic-master',
+            description: 'Classic 9x9 number placement puzzles from easy warm-ups to grandmaster logic grids.',
+            source: 'https://sudoku.com/',
+            thumbnail: '/images/post/4by3/05.jpg',
+            genres: ['Puzzle', 'Board'],
+        },
+        {
+            title: 'Flappy Cyber Dash',
+            slug: 'flappy-cyber-dash',
+            description: 'Tap with precision timing to navigate neon gates and compete for top leaderboard streaks.',
+            source: 'https://flappybird.io/',
+            thumbnail: '/images/events/01.jpg',
+            genres: ['Arcade', 'Action'],
+        },
+        {
+            title: 'Classic Pac-Man Maze',
+            slug: 'classic-pac-man-maze',
+            description: 'Chomp pellets, outsmart ghosts, and clear retro arcade mazes right in your browser.',
+            source: 'https://freepacman.org/',
+            thumbnail: '/images/events/02.jpg',
+            genres: ['Arcade', 'Adventure'],
+        },
+        {
+            title: 'Solitaire Klondike',
+            slug: 'solitaire-klondike',
+            description: 'Relax and build descending card stacks in this timeless browser solitaire edition.',
+            source: 'https://www.solitr.com/',
+            thumbnail: '/images/events/03.jpg',
+            genres: ['Card', 'Casual'],
+        },
+        {
+            title: 'Checkers Pro Arena',
+            slug: 'checkers-pro-arena',
+            description: 'Classic draughts strategy board game with crisp touch and mouse controls.',
+            source: 'https://cardgames.io/checkers/',
+            thumbnail: '/images/events/04.jpg',
+            genres: ['Board', 'Strategy'],
+        },
+        {
+            title: 'Minesweeper Classic',
+            slug: 'minesweeper-classic',
+            description: 'Use deductive logic to flag hidden mines and sweep the board in record time.',
+            source: 'https://minesweeper.online/',
+            thumbnail: '/images/post/3by2/01.jpg',
+            genres: ['Puzzle', 'Casual'],
+        },
+    ];
+    for (const g of defaultGames) {
+        await Game.findOneAndUpdate({ slug: g.slug }, { $setOnInsert: g }, { upsert: true }).catch(() => {});
     }
 
     if (await Movie.countDocuments() === 0) {
@@ -528,6 +650,68 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
                 message: 'Incredible full-stack engineering support and code reviews this week.',
             },
         ]).catch(() => {});
+    }
+
+    if (authorId && await Post.countDocuments({ type: 'reel' }) === 0) {
+        await Post.insertMany([
+            {
+                authorId,
+                type: 'reel',
+                content: 'Day in the life building Grovia from Lagos — fast deploys, campus energy, and African tech magic! #GroviaReels #AfricaTech',
+                hashtags: ['groviareels', 'africatech'],
+                audience: 'public',
+                media: [{ url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4', thumbUrl: '/images/post/3by2/01.jpg', mimeType: 'video/mp4' }],
+                viewsCount: 245,
+                likesCount: 18,
+            },
+            {
+                authorId: altUserId,
+                type: 'reel',
+                content: '60-second UI/UX design tip for cleaner mobile apps #DesignTips #Grovia',
+                hashtags: ['designtips', 'grovia'],
+                audience: 'public',
+                media: [{ url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4', thumbUrl: '/images/post/3by2/02.jpg', mimeType: 'video/mp4' }],
+                viewsCount: 192,
+                likesCount: 14,
+            },
+        ]).catch(() => {});
+    }
+
+    if (authorId && await Post.countDocuments({ type: 'video' }) === 0) {
+        await Post.create({
+            authorId,
+            type: 'video',
+            content: 'Full-Stack Architecture Walkthrough — Scaling Grovia on Node.js 22, MongoDB Atlas, and Cloudflare R2 #Engineering #Watch',
+            hashtags: ['engineering', 'watch'],
+            audience: 'public',
+            media: [{ url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4', thumbUrl: '/images/events/02.jpg', mimeType: 'video/mp4' }],
+            viewsCount: 410,
+            likesCount: 31,
+        }).catch(() => {});
+    }
+
+    if (authorId && await LiveStream.countDocuments() === 0) {
+        const livePost = await Post.create({
+            authorId,
+            type: 'video',
+            content: 'LIVE Q&A: Building Careers, Startups & Student Communities Across Africa 🚀',
+            hashtags: ['grovia', 'live'],
+            audience: 'public',
+            media: [{ url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4', thumbUrl: '/images/events/01.jpg', mimeType: 'video/mp4' }],
+            viewsCount: 84,
+        }).catch(() => null);
+        if (livePost) {
+            await LiveStream.create({
+                hostId: authorId,
+                postId: livePost._id,
+                title: 'Grovia Founders Live Fireside & Tech Q&A',
+                category: 'Founders Fireside',
+                channelName: `grovia-live-${Date.now().toString(36)}`,
+                videoThumbnail: '/images/events/01.jpg',
+                isLive: true,
+                viewers: [{ userId: altUserId || authorId }],
+            }).catch(() => {});
+        }
     }
 
     if (await SpamControl.countDocuments({ recordType: 'rule' }) === 0) {

@@ -1,10 +1,56 @@
 'use strict';
 
-const { Page, Group, GroupMember, Event, EventRsvp, Review, UserSocialMeta, SystemCatalog } = require('../../models');
-const { isOid, toSngineUser } = require('../../services/sngineCoreService');
+const {
+    Page,
+    Group,
+    GroupMember,
+    Event,
+    EventRsvp,
+    Review,
+    Post,
+    UserSocialMeta,
+    SystemCatalog,
+} = require('../../models');
+const {
+    isOid,
+    toSngineUser,
+    formatCategory,
+    formatCountry,
+} = require('../../services/sngineCoreService');
 
 function slugify(str) {
     return `${String(str || 'item').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'item'}-${Date.now().toString(36).slice(-4)}`;
+}
+
+async function resolveCategoryName(catVal, domain, fallback = 'General') {
+    const raw = String(catVal || '').trim();
+    if (!raw || raw.toLowerCase() === 'select category') return fallback;
+    if (isOid(raw)) {
+        const doc = await SystemCatalog.findById(raw).select('name').lean();
+        if (doc && doc.name) return doc.name;
+    }
+    return raw;
+}
+
+async function resolveCountryName(countryVal) {
+    const val = Array.isArray(countryVal) ? countryVal[0] : countryVal;
+    const raw = String(val || '').trim();
+    if (!raw) return 'Nigeria';
+    if (isOid(raw)) {
+        const doc = await SystemCatalog.findById(raw).select('name').lean();
+        if (doc && doc.name) return doc.name;
+    }
+    return raw;
+}
+
+async function resolveLanguageName(langVal) {
+    const raw = String(langVal || '').trim();
+    if (!raw || raw === 'none') return 'English';
+    if (isOid(raw)) {
+        const doc = await SystemCatalog.findById(raw).select('name').lean();
+        if (doc && doc.name) return doc.name;
+    }
+    return raw;
 }
 
 /**
@@ -22,70 +68,223 @@ async function handleModulesAjax(req, res) {
                 const type = String(body.type || 'page');
                 const tplMap = { page: 'ajax.page.publisher.tpl', group: 'ajax.group.publisher.tpl', event: 'ajax.event.publisher.tpl' };
                 const domainMap = { page: 'pages', group: 'groups', event: 'events' };
-                const catDocs = await SystemCatalog.find({ catalogType: 'category', domain: domainMap[type] || 'pages' }).sort({ order: 1 }).lean();
-                const categories = catDocs.map((c) => ({ category_id: String(c._id), category_name: c.name }));
-                const modal = res.renderNovaHtml(tplMap[type] || 'ajax.page.publisher.tpl', { categories });
+                const [catDocs, countryDocs, langDocs] = await Promise.all([
+                    SystemCatalog.find({ catalogType: 'category', domain: domainMap[type] || 'pages' }).sort({ order: 1, name: 1 }).lean(),
+                    SystemCatalog.find({ catalogType: 'country', enabled: true }).sort({ order: 1, name: 1 }).lean(),
+                    SystemCatalog.find({ catalogType: 'language', enabled: true }).sort({ order: 1, name: 1 }).lean(),
+                ]);
+                const categories = catDocs.map((c) => formatCategory(c));
+                const countries = countryDocs.map((c) => formatCountry(c));
+                const languages = langDocs.map((l) => ({
+                    language_id: String(l._id),
+                    code: l.code,
+                    title: l.name,
+                }));
+                const ngCountry = countries.find((c) => c.country_code === 'NG');
+                const enLang = languages.find((l) => l.code === 'en_us' || l.title === 'English');
+                const modal = res.renderNovaHtml(tplMap[type] || 'ajax.page.publisher.tpl', {
+                    categories,
+                    countries,
+                    languages,
+                    country_fallback_value: ngCountry ? ngCountry.country_id : '',
+                    language_fallback_value: enLang ? enLang.language_id : '',
+                    page_id: body.page_id || '',
+                    group_id: body.group_id || '',
+                });
                 return res.json({ modal });
             }
 
             case 'create': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
-                const type = String(body.type || body.do || 'page');
+                const type = String(body.type || 'page');
+                const doAct = String(body.do || 'create');
+
+                // Edit existing Page / Group / Event from settings page
+                if (doAct === 'edit' && isOid(body.id)) {
+                    const isStaff = ['admin', 'super_admin', 'moderator'].includes(viewer.role);
+                    if (type === 'page') {
+                        const page = await Page.findById(body.id);
+                        if (!page || (!isStaff && String(page.ownerId) !== String(viewer._id))) {
+                            return res.json({ error: true, message: 'Not authorized to edit this page.' });
+                        }
+                        if (body.title) { page.pageName = String(body.title).trim(); page.displayName = page.pageName; }
+                        if (body.username) page.slug = String(body.username).toLowerCase().replace(/[^a-z0-9._-]/g, '') || page.slug;
+                        if (body.category) page.category = await resolveCategoryName(body.category, 'pages', page.category);
+                        if (body.description !== undefined) page.about = String(body.description).trim();
+                        if (body.website !== undefined) page.websiteUrl = String(body.website).trim();
+                        if (body.phone !== undefined) page.phone = String(body.phone).trim();
+                        if (body.location !== undefined) page.location = String(body.location).trim();
+                        if (body.country || body['country[]']) page.country = await resolveCountryName(body.country || body['country[]']);
+                        if (body.language) page.locale = await resolveLanguageName(body.language);
+                        await page.save();
+                        return res.json({ success: true, message: 'Page settings updated successfully!' });
+                    }
+                    if (type === 'group') {
+                        const group = await Group.findById(body.id);
+                        if (!group || (!isStaff && String(group.creatorId) !== String(viewer._id))) {
+                            return res.json({ error: true, message: 'Not authorized to edit this group.' });
+                        }
+                        if (body.title) group.name = String(body.title).trim();
+                        if (body.username) group.slug = String(body.username).toLowerCase().replace(/[^a-z0-9._-]/g, '') || group.slug;
+                        if (body.category) group.category = await resolveCategoryName(body.category, 'groups', group.category);
+                        if (body.description !== undefined) group.description = String(body.description).trim();
+                        if (['public', 'closed', 'secret', 'private'].includes(body.privacy)) group.privacy = body.privacy;
+                        if (body.country || body['country[]']) group.country = await resolveCountryName(body.country || body['country[]']);
+                        if (body.language) group.locale = await resolveLanguageName(body.language);
+                        if (body.chatbox_enabled !== undefined) {
+                            group.chatboxEnabled = body.chatbox_enabled === 'on' || body.chatbox_enabled === '1' || body.chatbox_enabled === true;
+                        }
+                        await group.save();
+                        return res.json({ success: true, message: 'Group settings updated successfully!' });
+                    }
+                    if (type === 'event') {
+                        const event = await Event.findById(body.id);
+                        if (!event || (!isStaff && String(event.creatorId) !== String(viewer._id))) {
+                            return res.json({ error: true, message: 'Not authorized to edit this event.' });
+                        }
+                        if (body.title) event.title = String(body.title).trim();
+                        if (body.category) event.category = await resolveCategoryName(body.category, 'events', event.category);
+                        if (body.description !== undefined) event.description = String(body.description).trim();
+                        if (body.location !== undefined) event.location = String(body.location).trim();
+                        if (body.start_date) {
+                            event.startDate = String(body.start_date).slice(0, 10);
+                            event.startAt = new Date(body.start_date);
+                        }
+                        if (body.end_date) {
+                            event.endDate = String(body.end_date).slice(0, 10);
+                            event.endAt = new Date(body.end_date);
+                        }
+                        if (body.is_online !== undefined) event.isOnline = body.is_online === '1' || body.is_online === 'true';
+                        await event.save();
+                        return res.json({ success: true, message: 'Event settings updated successfully!' });
+                    }
+                }
+
+                // Create new Page
                 if (type === 'page') {
-                    const name = String(body.title || 'New Page').trim();
-                    const slug = body.username ? String(body.username).toLowerCase().replace(/[^a-z0-9._-]/g, '') : slugify(name);
+                    const title = String(body.title || '').trim();
+                    if (!title) return res.json({ error: true, message: 'Please enter a name for your page.' });
+                    const rawSlug = body.username ? String(body.username).toLowerCase().replace(/[^a-z0-9._-]/g, '') : '';
+                    const slug = rawSlug || slugify(title);
+                    const [category, country, language] = await Promise.all([
+                        resolveCategoryName(body.category, 'pages', 'Technology'),
+                        resolveCountryName(body.country || body['country[]']),
+                        resolveLanguageName(body.language),
+                    ]);
                     const p = await Page.create({
                         ownerId: viewer._id,
-                        name,
+                        pageName: title,
+                        displayName: title,
                         slug,
-                        category: String(body.category || 'Technology'),
-                        about: String(body.description || ''),
-                        location: String(body.location || 'Lagos, Nigeria'),
+                        email: viewer.email || `${slug}@mygrovia.com`,
+                        category,
+                        country,
+                        locale: language,
+                        about: String(body.description || '').trim(),
+                        location: String(body.location || viewer.location || `${country}`).trim(),
+                        avatarUrl: '/nova/images/blank/blank_page.png',
+                        coverUrl: '/images/bg/02.jpg',
+                        followersCount: 1,
                     });
-                    return res.json({ path: `/pages/${p.slug}`, callback: `window.location.href = "/pages/${p.slug}";` });
+                    await UserSocialMeta.updateOne(
+                        { metaType: 'page_like', userId: viewer._id, nodeId: p._id },
+                        { $setOnInsert: { metaType: 'page_like', userId: viewer._id, nodeId: p._id } },
+                        { upsert: true }
+                    ).catch(() => {});
+                    return res.json({ path: `/pages/${p.slug}`, callback: `window.location.href = "/pages/${p.slug}";`, page_id: String(p._id) });
                 }
+
+                // Create new Group (chatbox enabled by default!)
                 if (type === 'group') {
-                    const name = String(body.title || 'New Group').trim();
-                    const slug = body.username ? String(body.username).toLowerCase().replace(/[^a-z0-9._-]/g, '') : slugify(name);
+                    const title = String(body.title || '').trim();
+                    if (!title) return res.json({ error: true, message: 'Please enter a name for your group.' });
+                    const rawSlug = body.username ? String(body.username).toLowerCase().replace(/[^a-z0-9._-]/g, '') : '';
+                    const slug = rawSlug || slugify(title);
+                    const [category, country, language] = await Promise.all([
+                        resolveCategoryName(body.category, 'groups', 'Community'),
+                        resolveCountryName(body.country || body['country[]']),
+                        resolveLanguageName(body.language),
+                    ]);
+                    const privacy = ['public', 'closed', 'secret'].includes(body.privacy) ? body.privacy : 'public';
                     const g = await Group.create({
                         creatorId: viewer._id,
-                        name,
+                        name: title,
                         slug,
-                        category: String(body.category || 'General'),
-                        description: String(body.description || ''),
-                        privacy: body.privacy === 'secret' || body.privacy === 'closed' ? 'private' : 'public',
+                        category,
+                        country,
+                        locale: language,
+                        description: String(body.description || '').trim(),
+                        privacy,
+                        chatboxEnabled: true,
+                        avatarUrl: '/nova/images/blank/blank_group.png',
+                        coverUrl: '/images/bg/01.jpg',
                         membersCount: 1,
                     });
                     await GroupMember.create({ groupId: g._id, userId: viewer._id, role: 'admin', status: 'active' }).catch(() => {});
-                    return res.json({ path: `/groups/${g.slug}`, callback: `window.location.href = "/groups/${g.slug}";` });
+                    if (body.create_post === 'on' && privacy !== 'secret') {
+                        await Post.create({
+                            authorId: viewer._id,
+                            groupId: g._id,
+                            type: 'text',
+                            content: `Created a new group: ${g.name}`,
+                            audience: 'public',
+                        }).catch(() => {});
+                    }
+                    return res.json({ path: `/groups/${g.slug}`, callback: `window.location.href = "/groups/${g.slug}";`, group_id: String(g._id) });
                 }
+
+                // Create new Event
                 if (type === 'event') {
-                    const title = String(body.title || 'New Event').trim();
+                    const title = String(body.title || '').trim();
+                    if (!title) return res.json({ error: true, message: 'Please enter a name for your event.' });
+                    const [category, country] = await Promise.all([
+                        resolveCategoryName(body.category, 'events', 'Community'),
+                        resolveCountryName(body.country || body['country[]']),
+                    ]);
+                    const startDateObj = body.start_date ? new Date(body.start_date) : new Date(Date.now() + 86400000);
+                    const endDateObj = body.end_date ? new Date(body.end_date) : new Date(startDateObj.getTime() + 7200000);
+                    const isOnline = body.is_online === '1' || body.is_online === 'true';
                     const e = await Event.create({
                         creatorId: viewer._id,
                         title,
                         slug: slugify(title),
-                        description: String(body.description || ''),
-                        category: String(body.category || 'Technology'),
-                        location: String(body.location || 'Landmark Centre, Victoria Island, Lagos, Nigeria'),
-                        startDate: String(body.start_date || new Date().toISOString().slice(0, 10)),
-                        startTime: String(body.start_time || '10:00 AM'),
-                        startAt: body.start_date ? new Date(body.start_date) : new Date(),
+                        description: String(body.description || '').trim(),
+                        category,
+                        isOnline,
+                        location: isOnline ? 'Online Event' : String(body.location || viewer.location || `${country}`).trim(),
+                        geo: body.latitude && body.longitude ? { lat: Number(body.latitude), lng: Number(body.longitude) } : undefined,
+                        startDate: startDateObj.toISOString().slice(0, 10),
+                        startTime: startDateObj.toTimeString().slice(0, 5),
+                        startAt: startDateObj,
+                        endDate: endDateObj.toISOString().slice(0, 10),
+                        endAt: endDateObj,
                         coverUrl: body.cover || '/images/events/01.jpg',
+                        goingCount: 1,
                     });
                     await EventRsvp.create({ eventId: e._id, userId: viewer._id, status: 'going' }).catch(() => {});
-                    return res.json({ path: `/events/${e._id}`, callback: `window.location.href = "/events/${e._id}";` });
+                    if (body.create_post === 'on') {
+                        await Post.create({
+                            authorId: viewer._id,
+                            eventId: e._id,
+                            type: 'text',
+                            content: `Hosting a new event: ${e.title} on ${e.startDate}`,
+                            audience: 'public',
+                        }).catch(() => {});
+                    }
+                    return res.json({ path: `/events/${e._id}`, callback: `window.location.href = "/events/${e._id}";`, event_id: String(e._id) });
                 }
+
                 return res.json({ ok: true });
             }
 
             case 'delete': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
                 const id = String(body.id || '');
+                const isStaff = ['admin', 'super_admin', 'moderator'].includes(viewer.role);
                 if (isOid(id)) {
-                    if (body.handle === 'page') await Page.deleteOne({ _id: id, ownerId: viewer._id });
-                    else if (body.handle === 'group') await Group.deleteOne({ _id: id, creatorId: viewer._id });
-                    else if (body.handle === 'event') await Event.deleteOne({ _id: id, creatorId: viewer._id });
+                    if (body.handle === 'page') await Page.deleteOne(isStaff ? { _id: id } : { _id: id, ownerId: viewer._id });
+                    else if (body.handle === 'group') await Group.deleteOne(isStaff ? { _id: id } : { _id: id, creatorId: viewer._id });
+                    else if (body.handle === 'event') await Event.deleteOne(isStaff ? { _id: id } : { _id: id, creatorId: viewer._id });
                 }
                 return res.json({ callback: 'window.location.href = "/";' });
             }

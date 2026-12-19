@@ -3,54 +3,116 @@
 const { Conversation, Message, User, UserSocialMeta } = require('../../models');
 const { CHANNELS, triggerEvent } = require('../../config/pusher');
 const { translateBiDirectional } = require('../../services/translationService');
-const { isOid } = require('../../services/sngineCoreService');
+const { isOid, toSngineUser } = require('../../services/sngineCoreService');
 
-function formatConversation(conv, viewerId) {
+function formatMessage(m, viewerId, viewerLang = 'en') {
+    const sender = m.senderId && typeof m.senderId === 'object' ? m.senderId : {};
+    const senderId = String(sender._id || m.senderId || '');
+    let bodyText = m.body || m.text || '';
+    if (m.translations && viewerLang === 'fr' && m.translations.fr && m.detectedLang === 'en') bodyText = m.translations.fr;
+    else if (m.translations && viewerLang === 'en' && m.translations.en && m.detectedLang === 'fr') bodyText = m.translations.en;
+
+    const fullName = sender.firstName
+        ? `${sender.firstName} ${sender.lastName || ''}`.trim()
+        : (sender.username || 'Member');
+    const isMine = Boolean(viewerId && senderId === String(viewerId));
+    const mediaUrl = m.mediaUrl || '';
+    const isVideo = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(mediaUrl);
+
+    return {
+        message_id: String(m._id),
+        conversation_id: String(m.conversationId),
+        user_id: senderId,
+        user_name: sender.username || 'member',
+        user_fullname: fullName,
+        user_picture: sender.avatarUrl || '/images/avatar/placeholder.jpg',
+        message: bodyText,
+        message_orginal: bodyText,
+        message_orginal_decoded: bodyText,
+        image: !isVideo ? mediaUrl : '',
+        video: isVideo ? mediaUrl : '',
+        voice_note: '',
+        gif: '',
+        media: mediaUrl
+            ? {
+                items: [{
+                    media_id: String(m._id),
+                    type: isVideo ? 'video' : 'image',
+                    source: mediaUrl,
+                    url: mediaUrl,
+                }],
+            }
+            : null,
+        time: m.createdAt ? new Date(m.createdAt).toISOString() : new Date().toISOString(),
+        is_mine: isMine,
+        seen: Array.isArray(m.readBy) && m.readBy.length > 1,
+        reactions_total_count: 0,
+        reactions_total_count_formatted: '0',
+        reactions: {},
+        i_react: false,
+        i_reaction: '',
+    };
+}
+
+function formatConversation(conv, viewerId, messagesList = null) {
     const rawParts = Array.isArray(conv.participants) ? conv.participants : [];
     const participants = rawParts.map((p) => (p && p.userId && typeof p.userId === 'object' ? p.userId : null)).filter(Boolean);
     const others = participants.filter((p) => String(p._id) !== String(viewerId));
     const primary = others[0] || participants[0] || {};
-    const name = conv.title || others.map((p) => `${p.firstName} ${p.lastName}`.trim() || p.username).join(', ') || 'Conversation';
+    const primaryName = [primary.firstName, primary.lastName].filter(Boolean).join(' ') || primary.username || 'Member';
+    const name = conv.title || others.map((p) => [p.firstName, p.lastName].filter(Boolean).join(' ') || p.username).join(', ') || primaryName;
+    const isOnline = Boolean(primary.lastActiveAt && (Date.now() - new Date(primary.lastActiveAt).getTime()) < 600000);
+    const lastSeen = primary.lastActiveAt ? new Date(primary.lastActiveAt).toISOString() : '';
+    const link = primary.username || '';
+    const formattedMsgs = Array.isArray(messagesList) ? messagesList : [];
+    const lastSeenMsg = formattedMsgs.slice().reverse().find((m) => m.is_mine && m.seen);
+
     return {
         conversation_id: String(conv._id),
+        user_id: primary._id ? String(primary._id) : '',
+        link,
         name,
+        name_html: link ? `<a href="/${link}">${name}</a>` : name,
         name_list: name,
         multiple_recipients: others.length > 1,
         picture: primary.avatarUrl || '/images/avatar/placeholder.jpg',
         picture_left: others[0]?.avatarUrl || '/images/avatar/placeholder.jpg',
         picture_right: others[1]?.avatarUrl || '/images/avatar/placeholder.jpg',
-        user_online: Boolean(primary.lastActiveAt && (Date.now() - new Date(primary.lastActiveAt).getTime()) < 600000),
+        user_online: isOnline,
+        user_is_online: isOnline,
+        user_last_seen: lastSeen,
         last_message: conv.lastMessageText || '',
+        message: conv.lastMessageText || '',
         time: conv.lastMessageAt ? new Date(conv.lastMessageAt).toISOString() : new Date().toISOString(),
         seen: true,
-        color: '#0f6fec',
+        color: conv.color || '#0f6fec',
+        last_seen_message_id: lastSeenMsg ? lastSeenMsg.message_id : null,
+        seen_name_list: others.map((u) => u.firstName || u.username).join(', '),
+        messages: formattedMsgs,
+        total_messages: formattedMsgs.length,
         recipients: others.map((u) => ({
             user_id: String(u._id),
             user_name: u.username,
-            user_fullname: `${u.firstName} ${u.lastName}`.trim() || u.username,
+            user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username,
             user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
         })),
     };
 }
 
-function formatMessage(m, viewerId, viewerLang = 'en') {
-    const sender = m.senderId && typeof m.senderId === 'object' ? m.senderId : {};
-    let bodyText = m.body || m.text || '';
-    if (m.translations && viewerLang === 'fr' && m.translations.fr && m.detectedLang === 'en') bodyText = m.translations.fr;
-    else if (m.translations && viewerLang === 'en' && m.translations.en && m.detectedLang === 'fr') bodyText = m.translations.en;
-
-    return {
-        message_id: String(m._id),
-        conversation_id: String(m.conversationId),
-        user_id: String(sender._id || m.senderId || ''),
-        user_fullname: sender.firstName ? `${sender.firstName} ${sender.lastName || ''}`.trim() : 'Member',
-        user_picture: sender.avatarUrl || '/images/avatar/placeholder.jpg',
-        message: bodyText,
-        image: m.mediaUrl || '',
-        time: m.createdAt ? new Date(m.createdAt).toISOString() : new Date().toISOString(),
-        is_mine: Boolean(viewerId && String(sender._id || m.senderId) === String(viewerId)),
-        seen: Array.isArray(m.readBy) && m.readBy.length > 1,
-    };
+function parseRecipientIds(raw, fallbackUid) {
+    let list = [];
+    if (Array.isArray(raw)) {
+        list = raw;
+    } else if (typeof raw === 'string' && raw.trim()) {
+        try {
+            const parsed = JSON.parse(raw);
+            list = Array.isArray(parsed) ? parsed : [parsed];
+        } catch {
+            list = raw.split(',');
+        }
+    }
+    if (fallbackUid) list.push(fallbackUid);
+    return [...new Set(list.map((x) => (typeof x === 'object' && x ? String(x.id || x.user_id || '') : String(x || '').trim())).filter(isOid))];
 }
 
 /**
@@ -67,9 +129,7 @@ async function handleChatAjax(req, res) {
         switch (action) {
             case 'post': {
                 let cid = String(body.conversation_id || '');
-                const recipients = Array.isArray(body.recipients)
-                    ? body.recipients.filter(isOid)
-                    : (typeof body.recipients === 'string' && body.recipients ? JSON.parse(body.recipients || '[]').filter(isOid) : []);
+                const recipients = parseRecipientIds(body.recipients, body.user_id || body.uid);
 
                 let conv = isOid(cid) ? await Conversation.findById(cid) : null;
                 if (!conv && recipients.length) {
@@ -86,8 +146,17 @@ async function handleChatAjax(req, res) {
                 if (!conv) return res.json({ error: true, message: 'Select a recipient to start a conversation.' });
 
                 const text = String(body.message || '').trim();
-                const photoObj = typeof body.photo === 'string' ? (() => { try { return JSON.parse(body.photo); } catch { return { source: body.photo }; } })() : body.photo;
-                const mediaUrl = photoObj && photoObj.source ? photoObj.source : '';
+                const photoObj = typeof body.photo === 'string' && body.photo.trim()
+                    ? (() => { try { return JSON.parse(body.photo); } catch { return { source: body.photo }; } })()
+                    : body.photo;
+                const photosObj = typeof body.photos === 'string' && body.photos.trim()
+                    ? (() => { try { return JSON.parse(body.photos); } catch { return null; } })()
+                    : body.photos;
+                let mediaUrl = photoObj && photoObj.source ? photoObj.source : '';
+                if (!mediaUrl && photosObj && typeof photosObj === 'object') {
+                    const first = Object.values(photosObj)[0];
+                    mediaUrl = typeof first === 'string' ? first : (first && first.source ? first.source : '');
+                }
                 if (!text && !mediaUrl) return res.json({ error: true, message: 'Message cannot be empty.' });
 
                 const tr = text ? await translateBiDirectional(text).catch(() => ({ detectedLang: 'en', translations: {} })) : { detectedLang: 'en', translations: {} };
@@ -106,12 +175,12 @@ async function handleChatAjax(req, res) {
                 conv.lastSenderId = viewer._id;
                 await conv.save();
 
-                // Broadcast over Pusher Channels for real-time Vercel delivery
+                // Broadcast over Pusher Channels for real-time delivery
                 const payload = {
                     conversationId: cid,
                     messageId: String(msg._id),
                     senderId: String(viewer._id),
-                    senderName: `${viewer.firstName} ${viewer.lastName}`.trim(),
+                    senderName: `${viewer.firstName || ''} ${viewer.lastName || ''}`.trim() || viewer.username,
                     senderAvatar: viewer.avatarUrl || '/images/avatar/placeholder.jpg',
                     body: text,
                     mediaUrl,
@@ -127,26 +196,115 @@ async function handleChatAjax(req, res) {
                     }
                 }
 
-                const populatedMsg = await Message.findById(msg._id).populate('senderId', 'firstName lastName username avatarUrl').lean();
-                const fmt = formatMessage(populatedMsg, viewer._id, req.viewerLang || 'en');
+                const [populatedConv, populatedMsg] = await Promise.all([
+                    Conversation.findById(conv._id).populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt').lean(),
+                    Message.findById(msg._id).populate('senderId', 'firstName lastName username avatarUrl').lean(),
+                ]);
+                const fmtMsg = formatMessage(populatedMsg, viewer._id, req.viewerLang || 'en');
+                const fmtConv = formatConversation(populatedConv, viewer._id, [fmtMsg]);
+                const msgHtml = res.renderNovaHtml('__feeds_message.tpl', { message: fmtMsg, conversation: fmtConv, is_me: true });
+
                 return res.json({
                     conversation_id: cid,
+                    user_id: fmtConv.user_id,
+                    name: fmtConv.name,
+                    name_list: fmtConv.name_list,
+                    multiple_recipients: fmtConv.multiple_recipients,
+                    link: fmtConv.link,
+                    picture: fmtConv.picture,
                     last_message_id: String(msg._id),
-                    message: fmt,
+                    last_message_html: msgHtml,
+                    last_message: fmtMsg,
+                    message: fmtMsg,
                 });
             }
 
-            case 'messages':
-            case 'conversation': {
-                const cid = String(body.conversation_id || body.id || '');
-                if (!isOid(cid)) return res.json({ conversation: null, messages: [] });
-                const conv = await Conversation.findById(cid).populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt').lean();
-                if (!conv) return res.json({ conversation: null, messages: [] });
-                const msgs = await Message.find({ conversationId: cid }).populate('senderId', 'firstName lastName username avatarUrl').sort({ createdAt: 1 }).limit(80).lean();
-                await Message.updateMany({ conversationId: cid, readBy: { $ne: viewer._id } }, { $addToSet: { readBy: viewer._id } }).catch(() => {});
+            case 'messages': {
+                let cid = String(body.conversation_id || body.id || '');
+                const targetUid = String(body.user_id || body.uid || '');
+                let conv = isOid(cid)
+                    ? await Conversation.findById(cid).populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt').lean()
+                    : null;
+
+                if (!conv && isOid(targetUid)) {
+                    const allIds = [...new Set([String(viewer._id), targetUid])];
+                    conv = await Conversation.findOne({ 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } })
+                        .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                        .lean();
+                    if (conv) cid = String(conv._id);
+                }
+
+                if (!conv) {
+                    const emptyHtml = '<ul class="m-0 flex list-none flex-col gap-3 p-0"></ul>';
+                    const targetUser = isOid(targetUid) ? await User.findById(targetUid).select('firstName lastName username avatarUrl lastActiveAt').lean() : null;
+                    return res.json({
+                        conversation_id: '',
+                        messages: emptyHtml,
+                        color: '#0f6fec',
+                        user_online: Boolean(targetUser?.lastActiveAt && (Date.now() - new Date(targetUser.lastActiveAt).getTime()) < 600000),
+                        picture: targetUser?.avatarUrl || '/images/avatar/placeholder.jpg',
+                    });
+                }
+
+                const msgs = await Message.find({ conversationId: conv._id })
+                    .populate('senderId', 'firstName lastName username avatarUrl')
+                    .sort({ createdAt: 1 })
+                    .limit(80)
+                    .lean();
+                await Message.updateMany({ conversationId: conv._id, readBy: { $ne: viewer._id } }, { $addToSet: { readBy: viewer._id } }).catch(() => {});
+                const fmtMsgs = msgs.map((m) => formatMessage(m, viewer._id, req.viewerLang || 'en'));
+                const fmtConv = formatConversation(conv, viewer._id, fmtMsgs);
+                const messagesHtml = res.renderNovaHtml('ajax.chat.conversation.messages.tpl', { conversation: fmtConv });
+
                 return res.json({
-                    conversation: formatConversation(conv, viewer._id),
-                    messages: msgs.map((m) => formatMessage(m, viewer._id, req.viewerLang || 'en')),
+                    conversation_id: String(conv._id),
+                    conversation: fmtConv,
+                    messages: messagesHtml,
+                    color: fmtConv.color,
+                    user_online: fmtConv.user_is_online,
+                    picture: fmtConv.picture,
+                    picture_left: fmtConv.multiple_recipients ? fmtConv.picture_left : '',
+                    picture_right: fmtConv.multiple_recipients ? fmtConv.picture_right : '',
+                });
+            }
+
+            case 'conversation': {
+                const doAct = String(body.do || 'get');
+                if (doAct === 'check') {
+                    const uid = String(body.uid || body.user_id || '');
+                    if (isOid(uid)) {
+                        const allIds = [...new Set([String(viewer._id), uid])];
+                        const existing = await Conversation.findOne({ 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } }).select('_id').lean();
+                        return res.json({ conversation_id: existing ? String(existing._id) : '' });
+                    }
+                    return res.json({ conversation_id: '' });
+                }
+
+                const cid = String(body.conversation_id || body.id || '');
+                if (!isOid(cid)) return res.json({ conversation: null, conversation_html: '', messages: [] });
+                const conv = await Conversation.findById(cid).populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt').lean();
+                if (!conv) return res.json({ conversation: null, conversation_html: '', messages: [] });
+
+                const msgs = await Message.find({ conversationId: cid })
+                    .populate('senderId', 'firstName lastName username avatarUrl')
+                    .sort({ createdAt: 1 })
+                    .limit(80)
+                    .lean();
+                await Message.updateMany({ conversationId: cid, readBy: { $ne: viewer._id } }, { $addToSet: { readBy: viewer._id } }).catch(() => {});
+                const fmtMsgs = msgs.map((m) => formatMessage(m, viewer._id, req.viewerLang || 'en'));
+                const fmtConv = formatConversation(conv, viewer._id, fmtMsgs);
+                const primaryUser = fmtConv.user_id && isOid(fmtConv.user_id)
+                    ? await User.findById(fmtConv.user_id).lean()
+                    : null;
+                const conversation_html = res.renderNovaHtml('ajax.chat.conversation.tpl', {
+                    conversation: fmtConv,
+                    conversation_profile: primaryUser ? toSngineUser(primaryUser) : null,
+                });
+
+                return res.json({
+                    conversation: fmtConv,
+                    conversation_html,
+                    messages: fmtMsgs,
                 });
             }
 
@@ -159,12 +317,24 @@ async function handleChatAjax(req, res) {
                         isTyping: body.typing === 'true' || body.typing === '1',
                     }).catch(() => {});
                 }
-                const convs = await Conversation.find({ 'participants.userId': viewer._id })
-                    .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
-                    .sort({ lastMessageAt: -1 })
-                    .limit(20)
-                    .lean();
+                const [convs, contacts] = await Promise.all([
+                    Conversation.find({ 'participants.userId': viewer._id })
+                        .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                        .sort({ lastMessageAt: -1 })
+                        .limit(20)
+                        .lean(),
+                    User.find({ _id: { $ne: viewer._id }, status: 'active' })
+                        .sort({ lastActiveAt: -1 })
+                        .limit(20)
+                        .lean(),
+                ]);
+                const sidebar_friends = contacts.map((u) => toSngineUser(u));
+                const sidebarHtml = res.renderNovaHtml('ajax.chat.master.sidebar.tpl', { sidebar_friends });
                 return res.json({
+                    master: {
+                        chat_enabled: '1',
+                        sidebar: sidebarHtml,
+                    },
                     conversations: convs.map((c) => formatConversation(c, viewer._id)),
                 });
             }
@@ -172,6 +342,14 @@ async function handleChatAjax(req, res) {
             case 'actions': {
                 const doAct = String(body.do || '');
                 const cid = String(body.conversation_id || body.id || '');
+                if (doAct === 'color' && isOid(cid) && body.color) {
+                    await Conversation.updateOne({ _id: cid }, { $set: { color: String(body.color) } }).catch(() => {});
+                    return res.json({ ok: true });
+                }
+                if (doAct === 'delete_message' && isOid(body.id || body.message_id)) {
+                    await Message.deleteOne({ _id: body.id || body.message_id, senderId: viewer._id });
+                    return res.json({ ok: true });
+                }
                 if (isOid(cid)) {
                     if (doAct === 'delete') {
                         await Conversation.updateOne({ _id: cid, 'participants.userId': viewer._id }, { $set: { 'participants.$.isDeletedForUser': true } });
@@ -203,7 +381,7 @@ async function handleChatAjax(req, res) {
                             roomId,
                             callType,
                             callerId: String(viewer._id),
-                            callerName: `${viewer.firstName} ${viewer.lastName}`.trim(),
+                            callerName: `${viewer.firstName || ''} ${viewer.lastName || ''}`.trim() || viewer.username,
                             callerAvatar: viewer.avatarUrl || '/images/avatar/placeholder.jpg',
                         }).catch(() => {});
                     }
@@ -223,16 +401,23 @@ async function handleChatAjax(req, res) {
 
             case 'search': {
                 const q = String(body.query || '').trim();
-                const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-                const users = await User.find({ _id: { $ne: viewer._id }, $or: [{ firstName: re }, { lastName: re }, { username: re }] }).limit(12).lean();
-                return res.json({
-                    users: users.map((u) => ({
-                        user_id: String(u._id),
-                        user_name: u.username,
-                        user_fullname: `${u.firstName} ${u.lastName}`.trim(),
-                        user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
-                    })),
+                const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
+                const convDocs = await Conversation.find({ 'participants.userId': viewer._id })
+                    .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                    .sort({ lastMessageAt: -1 })
+                    .limit(30)
+                    .lean();
+                const conversations = convDocs
+                    .map((c) => formatConversation(c, viewer._id))
+                    .filter((c) => !re || re.test(c.name) || re.test(c.last_message));
+                const html = res.renderNovaHtml('ajax.chat.search.tpl', {
+                    conversations,
+                    query: q,
+                    filter: body.filter || 'all',
+                    active_cid: body.active_cid || '',
+                    has_more: false,
                 });
+                return res.json({ html, conversations });
             }
 
             case 'publisher':

@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const {
@@ -64,14 +65,17 @@ async function handleDataAjax(req, res) {
                 const key = `${uploadType}/${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}${ext}`;
                 let publicUrl = '';
                 try {
-                    const uploaded = await uploadBufferToR2({ key, buffer: buf, contentType: mime });
+                    const uploaded = await uploadBufferToR2(key, buf, mime);
                     publicUrl = uploaded.url || uploaded.publicUrl || '';
-                } catch {
+                } catch (r2Err) {
+                    console.error('[R2 Upload Fallback]', r2Err?.message || r2Err);
                     // Local static fallback if R2 is not configured in local dev/CI
-                    const localDir = path.resolve(__dirname, '..', '..', 'public', 'uploads', uploadType);
-                    fs.mkdirSync(localDir, { recursive: true });
+                    const localBase = process.env.VERCEL
+                        ? path.join(os.tmpdir(), 'grovia-uploads', uploadType)
+                        : path.resolve(__dirname, '..', '..', 'public', 'uploads', uploadType);
+                    fs.mkdirSync(localBase, { recursive: true });
                     const localName = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
-                    fs.writeFileSync(path.join(localDir, localName), buf);
+                    fs.writeFileSync(path.join(localBase, localName), buf);
                     publicUrl = `/uploads/${uploadType}/${localName}`;
                 }
 
@@ -141,14 +145,14 @@ async function handleDataAjax(req, res) {
                 const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
                 const [users, pages, groups, events] = await Promise.all([
                     User.find({ $or: [{ firstName: re }, { lastName: re }, { username: re }] }).limit(5).lean(),
-                    Page.find({ name: re }).limit(3).lean(),
-                    Group.find({ name: re }).limit(3).lean(),
+                    Page.find({ $or: [{ displayName: re }, { pageName: re }, { slug: re }] }).limit(3).lean(),
+                    Group.find({ $or: [{ name: re }, { slug: re }] }).limit(3).lean(),
                     Event.find({ title: re }).limit(3).lean(),
                 ]);
                 const results = [
-                    ...users.map((u) => ({ type: 'user', name: `${u.firstName} ${u.lastName}`.trim(), url: `/${u.username}`, picture: u.avatarUrl || '/images/avatar/placeholder.jpg', verified: Boolean(u.isVerifiedBadge) })),
-                    ...pages.map((p) => ({ type: 'page', name: p.name, url: `/pages/${p.slug}`, picture: p.avatarUrl || '/images/logo/08.svg' })),
-                    ...groups.map((g) => ({ type: 'group', name: g.name, url: `/groups/${g.slug}`, picture: g.avatarUrl || '/images/logo/08.svg' })),
+                    ...users.map((u) => ({ type: 'user', name: `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.username, url: `/${u.username}`, picture: u.avatarUrl || '/images/avatar/placeholder.jpg', verified: Boolean(u.isVerifiedBadge) })),
+                    ...pages.map((p) => ({ type: 'page', name: p.displayName || p.pageName || p.name || 'Page', url: `/pages/${p.slug}`, picture: p.avatarUrl || '/nova/images/blank/blank_page.png' })),
+                    ...groups.map((g) => ({ type: 'group', name: g.name, url: `/groups/${g.slug}`, picture: g.avatarUrl || '/nova/images/blank/blank_group.png' })),
                     ...events.map((e) => ({ type: 'event', name: e.title, url: `/events/${e._id}`, picture: e.coverUrl || '/images/events/01.jpg' })),
                 ];
                 const html = res.renderNovaHtml('ajax.search.tpl', { results });

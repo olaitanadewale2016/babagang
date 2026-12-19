@@ -155,6 +155,11 @@ async function handleDeleteNode(req) {
 
     const deleteMap = {
         user: () => User.deleteOne({ _id: id, isFounder: { $ne: true } }),
+        user_profile: () => User.updateOne({ _id: id }, { $set: { bio: '', website: '', hometown: '', designation: '', workplaces: [], educations: [] } }),
+        user_posts: () => Post.deleteMany({ authorId: id }),
+        page_posts: () => Post.deleteMany({ pageId: id }),
+        group_posts: () => Post.deleteMany({ groupId: id }),
+        dating_interest: () => SystemCatalog.deleteOne({ _id: id, catalogType: 'dating_interest' }),
         post: () => Post.deleteOne({ _id: id }),
         story: () => Story.deleteOne({ _id: id }),
         page: () => Page.deleteOne({ _id: id }),
@@ -376,9 +381,52 @@ async function handleAdminAjax(req, res) {
                     } else if (doAction === 'edit_profile') {
                         if (req.body.user_firstname !== undefined) target.firstName = String(req.body.user_firstname).trim();
                         if (req.body.user_lastname !== undefined) target.lastName = String(req.body.user_lastname).trim();
+                        if (req.body.user_gender !== undefined && req.body.user_gender !== 'none') {
+                            let gVal = String(req.body.user_gender).trim();
+                            if (isOid(gVal)) {
+                                const gDoc = await SystemCatalog.findById(gVal).select('name').lean();
+                                if (gDoc?.name) gVal = gDoc.name;
+                            }
+                            if (gVal) target.gender = gVal;
+                        }
+                        if (req.body.user_country !== undefined && req.body.user_country !== 'none') {
+                            let cVal = String(req.body.user_country).trim();
+                            if (isOid(cVal)) {
+                                const cDoc = await SystemCatalog.findById(cVal).select('name').lean();
+                                if (cDoc?.name) cVal = cDoc.name;
+                            }
+                            if (cVal) {
+                                target.country = cVal;
+                                target.geo = { ...(target.geo || {}), country: cVal };
+                            }
+                        }
+                        if (req.body.user_relationship !== undefined && req.body.user_relationship !== 'none') {
+                            target.relationshipStatus = String(req.body.user_relationship);
+                        }
+                        if (req.body.user_website !== undefined) target.website = String(req.body.user_website).trim();
+                        if (req.body.birth_year && req.body.birth_year !== 'none' && req.body.birth_month && req.body.birth_month !== 'none' && req.body.birth_day && req.body.birth_day !== 'none') {
+                            const bd = new Date(`${req.body.birth_year}-${String(req.body.birth_month).padStart(2, '0')}-${String(req.body.birth_day).padStart(2, '0')}`);
+                            if (!Number.isNaN(bd.getTime())) target.birthday = bd;
+                        }
                         if (req.body.user_biography !== undefined) target.bio = String(req.body.user_biography);
                         if (req.body.user_current_city !== undefined) target.location = String(req.body.user_current_city);
+                        if (req.body.user_hometown !== undefined) target.hometown = String(req.body.user_hometown);
                         if (req.body.user_work_title !== undefined) target.designation = String(req.body.user_work_title);
+                        if (req.body.user_work_place !== undefined || req.body.user_work_url !== undefined) {
+                            target.workplaces = [{
+                                company: String(req.body.user_work_place || target.workplaces?.[0]?.company || ''),
+                                title: String(req.body.user_work_title || target.designation || ''),
+                                url: String(req.body.user_work_url || ''),
+                                isCurrent: true,
+                            }];
+                        }
+                        if (req.body.user_edu_school !== undefined || req.body.user_edu_major !== undefined || req.body.user_edu_class !== undefined) {
+                            target.educations = [{
+                                school: String(req.body.user_edu_school || target.educations?.[0]?.school || ''),
+                                degree: String(req.body.user_edu_major || target.educations?.[0]?.degree || ''),
+                                endYear: String(req.body.user_edu_class || target.educations?.[0]?.endYear || ''),
+                            }];
+                        }
                     } else if (doAction === 'edit_wallet') {
                         target.walletBalance = Number(req.body.user_wallet_balance || 0);
                     } else if (doAction === 'edit_points') {
@@ -544,9 +592,62 @@ async function handleAdminAjax(req, res) {
             }
 
             case 'blogs': return res.json(await handleCategoryCrud(req, 'blogs'));
-            case 'pages': return res.json(await handleCategoryCrud(req, 'pages'));
-            case 'groups': return res.json(await handleCategoryCrud(req, 'groups'));
-            case 'events': return res.json(await handleCategoryCrud(req, 'events'));
+            case 'pages': {
+                if (doAction === 'edit_page' && isOid(id)) {
+                    const p = await Page.findById(id);
+                    if (!p) return res.json({ error: true, message: 'Page not found.' });
+                    if (req.body.title) { p.pageName = String(req.body.title).trim(); p.displayName = p.pageName; }
+                    if (req.body.username) p.slug = String(req.body.username).toLowerCase().replace(/[^a-z0-9._-]/g, '') || p.slug;
+                    if (req.body.page_verified !== undefined) p.isVerified = parseBool(req.body.page_verified);
+                    if (req.body.category && isOid(req.body.category)) {
+                        const c = await SystemCatalog.findById(req.body.category).select('name').lean();
+                        if (c?.name) p.category = c.name;
+                    } else if (req.body.category) {
+                        p.category = String(req.body.category);
+                    }
+                    if (req.body.phone !== undefined) p.phone = String(req.body.phone);
+                    if (req.body.website !== undefined) p.websiteUrl = String(req.body.website);
+                    if (req.body.location !== undefined) p.location = String(req.body.location);
+                    if (req.body.description !== undefined) p.about = String(req.body.description);
+                    await p.save();
+                    return res.json({ success: true, message: 'Page updated successfully.' });
+                }
+                return res.json(await handleCategoryCrud(req, 'pages'));
+            }
+            case 'groups': {
+                if (doAction === 'edit_group' && isOid(id)) {
+                    const g = await Group.findById(id);
+                    if (!g) return res.json({ error: true, message: 'Group not found.' });
+                    if (req.body.title) g.name = String(req.body.title).trim();
+                    if (req.body.username) g.slug = String(req.body.username).toLowerCase().replace(/[^a-z0-9._-]/g, '') || g.slug;
+                    if (['public', 'closed', 'secret', 'private'].includes(req.body.privacy)) g.privacy = req.body.privacy;
+                    if (req.body.category && isOid(req.body.category)) {
+                        const c = await SystemCatalog.findById(req.body.category).select('name').lean();
+                        if (c?.name) g.category = c.name;
+                    } else if (req.body.category) {
+                        g.category = String(req.body.category);
+                    }
+                    if (req.body.description !== undefined) g.description = String(req.body.description);
+                    if (req.body.chatbox_enabled !== undefined) g.chatboxEnabled = parseBool(req.body.chatbox_enabled);
+                    await g.save();
+                    return res.json({ success: true, message: 'Group updated successfully.' });
+                }
+                return res.json(await handleCategoryCrud(req, 'groups'));
+            }
+            case 'events': {
+                if (doAction === 'edit_event' && isOid(id)) {
+                    const e = await Event.findById(id);
+                    if (!e) return res.json({ error: true, message: 'Event not found.' });
+                    if (req.body.title) e.title = String(req.body.title).trim();
+                    if (req.body.location !== undefined) e.location = String(req.body.location);
+                    if (req.body.description !== undefined) e.description = String(req.body.description);
+                    if (req.body.start_date) { e.startDate = String(req.body.start_date).slice(0, 10); e.startAt = new Date(req.body.start_date); }
+                    if (req.body.end_date) { e.endDate = String(req.body.end_date).slice(0, 10); e.endAt = new Date(req.body.end_date); }
+                    await e.save();
+                    return res.json({ success: true, message: 'Event updated successfully.' });
+                }
+                return res.json(await handleCategoryCrud(req, 'events'));
+            }
             case 'market': return res.json(await handleCategoryCrud(req, 'market'));
             case 'jobs': return res.json(await handleCategoryCrud(req, 'jobs'));
             case 'courses': return res.json(await handleCategoryCrud(req, 'courses'));
@@ -612,7 +713,9 @@ async function handleAdminAjax(req, res) {
                 } else if (catType === 'country') {
                     if (req.body.phone_code !== undefined) payload.phoneCode = String(req.body.phone_code).trim();
                     if (req.body.country_vat !== undefined) payload.vatPercent = Number(req.body.country_vat || 0);
+                    if (req.body.country_flag !== undefined) payload.image = String(req.body.country_flag).trim();
                     payload.isDefault = isDef;
+                    if (isDef) await SystemCatalog.updateMany({ catalogType: 'country' }, { $set: { isDefault: false } });
                 } else if (catType === 'currency') {
                     if (req.body.dir) payload.dir = String(req.body.dir);
                     payload.isDefault = isDef;
@@ -742,7 +845,25 @@ async function handleAdminAjax(req, res) {
 
             case 'dating': {
                 if (doAction === 'settings') return res.json(await saveAdminSettings(req));
-                if (isOid(id)) await DatingProfile.updateOne({ _id: id }, { $set: { active: parseBool(req.body.active) } });
+                if (doAction === 'add_interest' || doAction === 'edit_interest') {
+                    const title = String(req.body.title || '').trim();
+                    if (!title) return res.json({ error: true, message: 'Interest title is required.' });
+                    const iPayload = {
+                        catalogType: 'dating_interest',
+                        code: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+                        name: title,
+                        image: String(req.body.icon || '✨').trim(),
+                        order: Number(req.body.interest_order || 1),
+                        enabled: true,
+                    };
+                    if (doAction === 'edit_interest' && isOid(id)) await SystemCatalog.updateOne({ _id: id }, { $set: iPayload });
+                    else await SystemCatalog.create(iPayload);
+                    return res.json({ callback: 'window.location.href = "/admincp/dating/interests";' });
+                }
+                if (doAction === 'approve_photo') {
+                    return res.json({ callback: 'window.location.reload();' });
+                }
+                if (isOid(id)) await DatingProfile.updateOne({ userId: id }, { $set: { active: req.body.status !== 'paused' && req.body.status !== 'suspended' } });
                 return res.json({ success: true, message: 'Dating settings updated.' });
             }
 
@@ -811,7 +932,8 @@ async function handleAdminAjax(req, res) {
                 const q = String(req.body.query || req.query.query || '').trim();
                 const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
                 const users = await User.find(q ? { $or: [{ firstName: re }, { lastName: re }, { username: re }] } : {}).limit(15).lean();
-                return res.json({ list: users.map((u) => ({ id: String(u._id), value: `${u.firstName} ${u.lastName}`.trim() || u.username })) });
+                const items = users.map((u) => ({ id: String(u._id), value: `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.username }));
+                return res.json({ list: JSON.stringify(items) });
             }
 
             case 'referrals': {

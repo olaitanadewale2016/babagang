@@ -5,6 +5,7 @@ const { requireAuth } = require('../middleware/auth');
 const {
     User,
     Post,
+    Comment,
     Page,
     Group,
     GroupMember,
@@ -36,11 +37,23 @@ const {
     UserSocialMeta,
     Follow,
     SessionActivity,
+    LiveStream,
 } = require('../models');
 const {
     isOid,
+    fmtNumShort,
+    formatCountry,
+    formatGender,
+    formatCategory,
     toSngineUser,
+    toSngineComment,
     toSnginePost,
+    formatBlogAsSnginePost,
+    formatJobAsSnginePost,
+    formatCourseAsSnginePost,
+    formatFundingAsSnginePost,
+    formatOfferAsSnginePost,
+    formatProductAsSnginePost,
     getViewerRelations,
     getActiveStories,
     getNewsfeedPosts,
@@ -50,6 +63,112 @@ const { formatConversation, formatMessage } = require('./sngineAjax/chat');
 const { verifyPaystackTransaction } = require('../services/paystackService');
 
 const router = express.Router();
+
+async function loadCountriesAndGenders() {
+    const [countryDocs, genderDocs] = await Promise.all([
+        SystemCatalog.find({ catalogType: 'country', enabled: { $ne: false } }).sort({ order: 1, name: 1 }).lean(),
+        SystemCatalog.find({ catalogType: 'gender', enabled: { $ne: false } }).sort({ order: 1 }).lean(),
+    ]);
+    return {
+        countries: countryDocs.map(formatCountry),
+        genders: genderDocs.map(formatGender),
+    };
+}
+
+async function loadDomainCategories(domain) {
+    const docs = await SystemCatalog.find({ catalogType: 'category', domain }).sort({ order: 1, name: 1 }).lean();
+    return docs.map(formatCategory);
+}
+
+function mapPageDoc(p, likedSet, viewerId) {
+    const title = p.displayName || p.pageName || p.name || 'Page';
+    const pid = String(p._id);
+    const pic = p.avatarUrl || '/nova/images/blank/blank_page.png';
+    const cov = p.coverUrl || '/images/bg/02.jpg';
+    return {
+        page_id: pid,
+        page_name: p.slug || pid,
+        page_title: title,
+        page_description: p.about || p.description || '',
+        page_picture: pic,
+        page_picture_full: pic,
+        page_picture_id: pid,
+        page_picture_default: pic.includes('blank_page'),
+        page_cover: cov,
+        page_cover_full: cov,
+        page_cover_id: pid,
+        page_cover_position: '50% 50%',
+        page_likes: Number(p.followersCount || 0),
+        page_verified: Boolean(p.isVerified),
+        page_category_name: p.category || 'General',
+        page_company: p.displayName || p.pageName || '',
+        page_location: p.location || 'Lagos, Nigeria',
+        page_website: p.websiteUrl || '',
+        page_phone: p.phone || '',
+        page_admin: p.ownerId ? String(p.ownerId) : '',
+        page_messages_enabled: true,
+        can_receive_messages: true,
+        can_receive_tips: true,
+        page_tips_enabled: true,
+        i_admin: Boolean(viewerId && p.ownerId && String(p.ownerId) === String(viewerId)),
+        i_like: Boolean(likedSet && likedSet.has(pid)),
+    };
+}
+
+function mapGroupDoc(g, joinedSet, viewerId) {
+    const gid = String(g._id);
+    const pic = g.avatarUrl || '/nova/images/blank/blank_group.png';
+    const cov = g.coverUrl || '/images/bg/01.jpg';
+    const isAdmin = Boolean(viewerId && g.creatorId && String(g.creatorId) === String(viewerId));
+    const isMember = isAdmin || Boolean(joinedSet && joinedSet.has(gid));
+    return {
+        group_id: gid,
+        group_name: g.slug || gid,
+        group_title: g.name || 'Group',
+        group_description: g.description || '',
+        group_picture: pic,
+        group_picture_full: pic,
+        group_picture_id: gid,
+        group_picture_default: pic.includes('blank_group'),
+        group_cover: cov,
+        group_cover_full: cov,
+        group_cover_id: gid,
+        group_cover_position: '50% 50%',
+        group_members: Number(g.membersCount || 1),
+        group_privacy: g.privacy === 'private' ? 'closed' : (g.privacy || 'public'),
+        group_category_name: g.category || 'General',
+        group_admin: g.creatorId ? String(g.creatorId) : '',
+        group_chatbox_enabled: g.chatboxEnabled !== false,
+        i_admin: isAdmin,
+        i_joined: isMember ? 'approved' : false,
+    };
+}
+
+function mapEventDoc(e, rsvpMap, viewerId) {
+    const eid = String(e._id);
+    const cov = e.coverUrl || '/images/events/01.jpg';
+    const myStatus = rsvpMap ? rsvpMap.get(eid) : null;
+    return {
+        event_id: eid,
+        event_title: e.title || 'Event',
+        event_description: e.description || '',
+        event_picture: cov,
+        event_cover: cov,
+        event_cover_full: cov,
+        event_cover_id: eid,
+        event_cover_position: '50% 50%',
+        event_location: e.location || 'Lagos, Nigeria',
+        event_is_online: Boolean(e.isOnline || /online/i.test(String(e.location || ''))),
+        event_start_date: e.startAt ? new Date(e.startAt).toISOString() : (e.startDate || new Date().toISOString()),
+        event_end_date: e.endDate || e.startDate || new Date().toISOString(),
+        event_going: Number(e.goingCount || 0),
+        event_interested: Number(e.interestedCount || 0),
+        event_privacy: 'public',
+        event_category_name: e.category || 'Technology',
+        i_admin: Boolean(viewerId && e.creatorId && String(e.creatorId) === String(viewerId)),
+        i_joined: myStatus ? { is_going: myStatus === 'going', is_interested: myStatus === 'interested' } : false,
+    };
+}
 
 // =========================================================================
 // 1. NEWSFEED & DISCOVERY (/, /popular, /discover, /saved, /scheduled, /memories, /boosted/*, /stories/archive)
@@ -61,14 +180,31 @@ async function renderNewsfeedView(req, res, next, viewName = '') {
             return res.renderNova('index.tpl', { page: 'index', view: '', page_title: 'Grovia — Pan-African Student & Professional Network' });
         }
         const [posts, sidebar] = await Promise.all([
-            getNewsfeedPosts(req, { view: viewName || 'newsfeed', limit: 10, offset: 0 }),
+            getNewsfeedPosts(req, { view: viewName || 'newsfeed', limit: 12, offset: 0 }),
             getNewsfeedSidebarContext(req),
         ]);
+
+        let archive = null;
+        if (viewName === 'stories_archive' && req.user) {
+            const { Story } = require('../models');
+            const myStories = await Story.find({ authorId: req.user._id }).sort({ updatedAt: -1 }).limit(30).lean();
+            const items = myStories.flatMap((s) => (s.items || []).map((it) => ({
+                story_id: String(s._id),
+                item_id: String(it._id),
+                type: it.type || 'photo',
+                preview: it.previewUrl || (it.type === 'photo' ? it.url : ''),
+                background: it.background || 'aurora',
+                time: it.createdAt ? new Date(it.createdAt).toISOString() : '',
+            })));
+            archive = { stories: items.length ? items : null };
+        }
+
         return res.renderNova('index.tpl', {
             ...sidebar,
             page: 'index',
             view: viewName,
-            posts,
+            posts: posts.length ? posts : null,
+            archive,
             page_title: viewName ? `${viewName.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())} — Grovia` : 'Grovia',
         });
     } catch (err) {
@@ -90,24 +226,34 @@ router.get('/boosted/groups', requireAuth, (req, res, next) => renderNewsfeedVie
 router.get('/boosted/events', requireAuth, (req, res, next) => renderNewsfeedView(req, res, next, 'boosted_events'));
 
 // =========================================================================
-// 2. AUTHENTICATION (/signin, /signup, /signout, /reset, /activation, /started + Grovia aliases)
+// 2. AUTHENTICATION (/signin, /signup, /signout, /reset, /activation, /started)
 // =========================================================================
-router.get(['/signin', '/sign-in'], (req, res) => {
+router.get(['/signin', '/sign-in'], async (req, res) => {
     if (req.user) return res.redirect('/');
-    return res.renderNova('sign.tpl', { page: 'sign', do: 'in', page_title: 'Sign In — Grovia' });
+    const { countries, genders } = await loadCountriesAndGenders();
+    return res.renderNova('sign.tpl', { page: 'sign', do: 'in', countries, genders, page_title: 'Sign In — Grovia' });
 });
-router.get(['/signup', '/sign-up'], (req, res) => {
+router.get(['/signup', '/sign-up'], async (req, res) => {
     if (req.user) return res.redirect('/');
-    return res.renderNova('sign.tpl', { page: 'sign', do: 'up', page_title: 'Create Account — Grovia' });
+    const { countries, genders } = await loadCountriesAndGenders();
+    return res.renderNova('sign.tpl', { page: 'sign', do: 'up', countries, genders, page_title: 'Create Account — Grovia' });
 });
 router.get(['/reset', '/forgot-password'], (req, res) => {
     return res.renderNova('reset.tpl', { page: 'reset', page_title: 'Reset Password — Grovia' });
 });
-router.get('/activation', requireAuth, (req, res) => {
+router.get(['/activation', '/activation/:code'], requireAuth, (req, res) => {
     return res.renderNova('activation.tpl', { page: 'activation', page_title: 'Account Activation — Grovia' });
 });
-router.get('/started', requireAuth, (req, res) => {
-    return res.renderNova('started.tpl', { page: 'started', page_title: 'Get Started — Grovia' });
+router.get(['/started', '/started/finished'], requireAuth, async (req, res) => {
+    const { countries, genders } = await loadCountriesAndGenders();
+    const suggestions = await User.find({ _id: { $ne: req.user._id }, status: 'active' }).limit(12).lean();
+    return res.renderNova('started.tpl', {
+        page: 'started',
+        countries,
+        genders,
+        new_people: suggestions.map((u) => toSngineUser(u)),
+        page_title: 'Get Started — Grovia',
+    });
 });
 router.get('/signout', (req, res) => {
     req.session.destroy(() => {
@@ -118,9 +264,9 @@ router.get('/signout', (req, res) => {
 });
 
 // =========================================================================
-// 3. MESSAGING (/messages, /messages/:cid, /messaging alias)
+// 3. MESSAGING (/messages, /messages/new, /messages/:cid, /messaging alias)
 // =========================================================================
-async function renderMessagesPage(req, res, next) {
+async function renderMessagesPage(req, res, next, forceNew = false) {
     try {
         const convs = await Conversation.find({ 'participants.userId': req.user._id })
             .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
@@ -128,7 +274,8 @@ async function renderMessagesPage(req, res, next) {
             .limit(40)
             .lean();
         const formattedConvs = convs.map((c) => formatConversation(c, req.user._id));
-        const activeCid = req.params.cid && isOid(req.params.cid) ? req.params.cid : (formattedConvs[0]?.conversation_id || '');
+        const isNew = forceNew || req.params.cid === 'new';
+        const activeCid = !isNew && req.params.cid && isOid(req.params.cid) ? req.params.cid : (!isNew ? (formattedConvs[0]?.conversation_id || '') : '');
         const activeConv = formattedConvs.find((c) => c.conversation_id === activeCid) || null;
         let messages = [];
         if (activeCid && isOid(activeCid)) {
@@ -137,7 +284,7 @@ async function renderMessagesPage(req, res, next) {
         }
         return res.renderNova('messages.tpl', {
             page: 'messages',
-            view: activeConv ? '' : 'new',
+            view: isNew || !activeConv ? 'new' : '',
             conversations: formattedConvs,
             conversation: activeConv,
             messages,
@@ -147,7 +294,8 @@ async function renderMessagesPage(req, res, next) {
         return next(err);
     }
 }
-router.get(['/messages', '/messages/:cid', '/messaging'], requireAuth, renderMessagesPage);
+router.get('/messages/new', requireAuth, (req, res, next) => renderMessagesPage(req, res, next, true));
+router.get(['/messages', '/messages/:cid', '/messaging'], requireAuth, (req, res, next) => renderMessagesPage(req, res, next, false));
 
 // =========================================================================
 // 4. PEOPLE, CONNECTIONS, SEARCH, NOTIFICATIONS, BIRTHDAYS
@@ -156,21 +304,80 @@ router.get(['/people', '/people/:view', '/connections'], async (req, res, next) 
     try {
         const view = req.params.view || '';
         const viewerId = req.user ? String(req.user._id) : null;
-        const rels = await getViewerRelations(viewerId);
-        const { storyUserSet, unviewedStorySet } = await getActiveStories(viewerId);
-        let filter = viewerId ? { _id: { $ne: viewerId }, status: 'active' } : { status: 'active' };
+        const [{ countries, genders }, rels, { storyUserSet, unviewedStorySet }] = await Promise.all([
+            loadCountriesAndGenders(),
+            getViewerRelations(viewerId),
+            getActiveStories(viewerId),
+        ]);
+
+        const qText = String(req.query.query || '').trim();
+        const city = String(req.query.city || '').trim();
+        const countryParam = String(req.query.country || 'none').trim();
+        const genderParam = String(req.query.gender || 'any').trim();
+        const relationship = String(req.query.relationship || 'any').trim();
+        const onlineStatus = String(req.query.online_status || 'any').trim();
+        const verifiedStatus = String(req.query.verified_status || 'any').trim();
+
+        const filter = viewerId ? { _id: { $ne: viewerId }, status: 'active' } : { status: 'active' };
         if (view === 'friends' && viewerId) filter._id = { $in: [...rels.friendsSet].filter(isOid) };
         else if (view === 'friend_requests' && viewerId) filter._id = { $in: [...rels.recvReqSet].filter(isOid) };
         else if (view === 'sent_requests' && viewerId) filter._id = { $in: [...rels.sentReqSet].filter(isOid) };
         else if (view === 'followers' && viewerId) filter._id = { $in: [...rels.followersSet].filter(isOid) };
         else if (view === 'followings' && viewerId) filter._id = { $in: [...rels.followingSet].filter(isOid) };
 
+        if (qText) {
+            const re = new RegExp(qText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ firstName: re }, { lastName: re }, { username: re }, { bio: re }, { designation: re }];
+        }
+        if (city) {
+            filter.location = new RegExp(city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        }
+        if (countryParam && countryParam !== 'none' && countryParam !== 'all') {
+            const matchedC = countries.find((c) => c.country_id === countryParam || c.country_name.toLowerCase() === countryParam.toLowerCase());
+            if (matchedC) {
+                const cRe = new RegExp(matchedC.country_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+                filter.$and = [...(filter.$and || []), { $or: [{ 'geo.country': cRe }, { location: cRe }] }];
+            }
+        }
+        if (genderParam && genderParam !== 'any') {
+            const matchedG = genders.find((g) => g.gender_id === genderParam || g.gender_code === genderParam.toLowerCase() || g.gender_name.toLowerCase() === genderParam.toLowerCase());
+            if (matchedG) {
+                filter.gender = new RegExp(`^${matchedG.gender_name}$`, 'i');
+            }
+        }
+        if (relationship && relationship !== 'any') {
+            filter.relationshipStatus = new RegExp(relationship.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        }
+        if (onlineStatus === 'online') {
+            filter.lastActiveAt = { $gte: new Date(Date.now() - 15 * 60 * 1000) };
+        } else if (onlineStatus === 'offline') {
+            filter.lastActiveAt = { $lt: new Date(Date.now() - 15 * 60 * 1000) };
+        }
+        if (verifiedStatus === 'verified') {
+            filter.$and = [...(filter.$and || []), { $or: [{ isVerifiedBadge: true }, { planTier: 'pro' }] }];
+        } else if (verifiedStatus === 'unverified') {
+            filter.isVerifiedBadge = { $ne: true };
+            filter.planTier = { $ne: 'pro' };
+        }
+
         const docs = await User.find(filter).sort({ followersCount: -1, createdAt: -1 }).limit(60).lean();
         const people = docs.map((u) => toSngineUser(u, { ...rels, storyUserSet, unviewedStorySet }));
         return res.renderNova('people.tpl', {
             page: 'people',
-            view,
-            people,
+            view: view || (qText || city || genderParam !== 'any' || countryParam !== 'none' ? 'find' : ''),
+            people: people.length ? people : null,
+            countries,
+            genders,
+            query: qText,
+            city,
+            country: countryParam,
+            gender: genderParam,
+            relationship,
+            online_status: onlineStatus,
+            verified_status: verifiedStatus,
+            age_from: req.query.age_from || '',
+            age_to: req.query.age_to || '',
+            distance_value: req.query.distance_value || 5000,
             page_title: 'People — Grovia',
         });
     } catch (err) {
@@ -178,28 +385,33 @@ router.get(['/people', '/people/:view', '/connections'], async (req, res, next) 
     }
 });
 
-router.get(['/search', '/search/hashtag/:tag', '/search/:query'], async (req, res, next) => {
+router.get(['/search', '/search/hashtag/:tag', '/search/hashtag/:tag/:tab', '/search/:query', '/search/:query/:tab'], async (req, res, next) => {
     try {
-        const query = String(req.params.tag || req.params.query || req.query.q || '').trim();
+        const query = String(req.params.tag || req.params.query || req.query.query || req.query.q || '').trim();
+        const tab = String(req.params.tab || req.query.tab || '').trim();
         const isHashtag = Boolean(req.params.tag);
         const re = query ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
-        const [posts, users, pages, groups, events] = await Promise.all([
+        const [posts, users, pages, groups, events, blogs] = await Promise.all([
             query ? getNewsfeedPosts(req, isHashtag ? { hashtag: query } : {}) : Promise.resolve([]),
-            re ? User.find({ $or: [{ firstName: re }, { lastName: re }, { username: re }] }).limit(20).lean() : Promise.resolve([]),
-            re ? Page.find({ name: re }).limit(12).lean() : Promise.resolve([]),
-            re ? Group.find({ name: re }).limit(12).lean() : Promise.resolve([]),
-            re ? Event.find({ title: re }).limit(12).lean() : Promise.resolve([]),
+            re ? User.find({ $or: [{ firstName: re }, { lastName: re }, { username: re }, { bio: re }] }).limit(24).lean() : Promise.resolve([]),
+            re ? Page.find({ $or: [{ displayName: re }, { pageName: re }, { about: re }] }).limit(16).lean() : Promise.resolve([]),
+            re ? Group.find({ $or: [{ name: re }, { description: re }] }).limit(16).lean() : Promise.resolve([]),
+            re ? Event.find({ $or: [{ title: re }, { description: re }, { location: re }] }).limit(16).lean() : Promise.resolve([]),
+            re ? BlogPost.find({ $or: [{ title: re }, { excerpt: re }] }).populate('authorId', 'firstName lastName username avatarUrl').limit(12).lean() : Promise.resolve([]),
         ]);
+        const matchedPosts = isHashtag ? posts : posts.filter((p) => !re || re.test(p.text_plain || p.text || ''));
         return res.renderNova('search.tpl', {
             page: 'search',
+            tab,
             query,
             is_hashtag: isHashtag,
             results: {
-                posts: isHashtag ? posts : posts.filter((p) => !re || re.test(p.text || '')),
-                users: users.map((u) => toSngineUser(u)),
-                pages: pages.map((p) => ({ page_id: String(p._id), page_name: p.slug, page_title: p.name, page_picture: p.avatarUrl || '/images/logo/08.svg', page_likes: p.followersCount || 0 })),
-                groups: groups.map((g) => ({ group_id: String(g._id), group_name: g.slug, group_title: g.name, group_picture: g.avatarUrl || '/images/logo/08.svg', group_members: g.membersCount || 0 })),
-                events: events.map((e) => ({ event_id: String(e._id), event_title: e.title, event_cover: e.coverUrl || '/images/events/01.jpg' })),
+                posts: matchedPosts.length ? matchedPosts : null,
+                users: users.length ? users.map((u) => toSngineUser(u)) : null,
+                pages: pages.length ? pages.map((p) => mapPageDoc(p)) : null,
+                groups: groups.length ? groups.map((g) => mapGroupDoc(g)) : null,
+                events: events.length ? events.map((e) => mapEventDoc(e)) : null,
+                blogs: blogs.length ? blogs.map(formatBlogAsSnginePost) : null,
             },
             page_title: query ? `Search: ${query} — Grovia` : 'Search — Grovia',
         });
@@ -220,7 +432,7 @@ router.get('/notifications', requireAuth, async (req, res, next) => {
             user_fullname: n.latestActorId ? `${n.latestActorId.firstName} ${n.latestActorId.lastName}`.trim() : 'Grovia',
             user_picture: n.latestActorId?.avatarUrl || '/images/avatar/placeholder.jpg',
         }));
-        return res.renderNova('notifications.tpl', { page: 'notifications', notifications, page_title: 'Notifications — Grovia' });
+        return res.renderNova('notifications.tpl', { page: 'notifications', notifications: notifications.length ? notifications : null, page_title: 'Notifications — Grovia' });
     } catch (err) {
         return next(err);
     }
@@ -230,21 +442,62 @@ router.get(['/birthdays', '/celebration'], async (req, res, next) => {
     try {
         const users = await User.find({ status: 'active', 'privacyPrefs.hideBirthday': { $ne: true } }).limit(30).lean();
         const list = users.map((u) => toSngineUser(u));
-        return res.renderNova('birthdays.tpl', { page: 'birthdays', birthdays_today: list.slice(0, 5), birthdays_upcoming: list.slice(5, 15), page_title: 'Birthdays — Grovia' });
+        return res.renderNova('birthdays.tpl', {
+            page: 'birthdays',
+            birthdays_today: list.slice(0, 5),
+            birthdays_upcoming: list.slice(5, 15),
+            page_title: 'Birthdays — Grovia',
+        });
     } catch (err) {
         return next(err);
     }
 });
 
 // =========================================================================
-// 5. POSTS, PHOTOS, REELS, WATCH, SHARE, EMBED
+// 5. POSTS (UNIVERSAL RESOLVER: Post + Job + Course + Funding + Offer + Product + Blog), PHOTOS, REELS, WATCH, SHARE, EMBED
 // =========================================================================
+async function resolveUniversalPost(id, req) {
+    if (!isOid(id)) return null;
+    const viewerId = req.user ? String(req.user._id) : null;
+    const commentsRaw = await Comment.find({ targetId: id }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').sort({ createdAt: -1 }).limit(40).lean();
+    const commentsMapped = commentsRaw.map((c) => toSngineComment(c, viewerId));
+
+    const postDoc = await Post.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean();
+    if (postDoc) {
+        const commentsMap = new Map([[String(id), commentsMapped]]);
+        return toSnginePost(postDoc, { viewerId, viewerLang: req.viewerLang || 'en', commentsMap });
+    }
+
+    const [job, course, fund, offer, prod, blog] = await Promise.all([
+        JobListing.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
+        CourseListing.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
+        FundingCampaign.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
+        OfferListing.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
+        MarketProduct.findById(id).populate('sellerId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
+        BlogPost.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
+    ]);
+
+    let formatted = null;
+    if (job) formatted = formatJobAsSnginePost(job);
+    else if (course) formatted = formatCourseAsSnginePost(course);
+    else if (fund) formatted = formatFundingAsSnginePost(fund);
+    else if (offer) formatted = formatOfferAsSnginePost(offer);
+    else if (prod) formatted = formatProductAsSnginePost(prod);
+    else if (blog) formatted = formatBlogAsSnginePost(blog);
+
+    if (formatted) {
+        formatted.post_comments = commentsMapped;
+        formatted.comments = commentsMapped.length;
+        formatted.comments_count = commentsMapped.length;
+        formatted.comments_formatted = fmtNumShort(commentsMapped.length);
+    }
+    return formatted;
+}
+
 router.get('/posts/:id', async (req, res, next) => {
     try {
-        if (!isOid(req.params.id)) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Post Not Found — Grovia' }, 404);
-        const doc = await Post.findById(req.params.id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean();
-        if (!doc) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Post Not Found — Grovia' }, 404);
-        const post = toSnginePost(doc, { viewerId: req.user ? String(req.user._id) : null, viewerLang: req.viewerLang || 'en' });
+        const post = await resolveUniversalPost(req.params.id, req);
+        if (!post) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Post Not Found — Grovia' }, 404);
         return res.renderNova('post.tpl', { page: 'post', post, page_title: `${post.post_author_name} on Grovia` });
     } catch (err) {
         return next(err);
@@ -254,9 +507,13 @@ router.get('/posts/:id', async (req, res, next) => {
 router.get('/photos/:id', async (req, res, next) => {
     try {
         const pid = String(req.params.id || '').split('_')[0];
-        const doc = isOid(pid) ? await Post.findById(pid).populate('authorId', 'firstName lastName username avatarUrl').lean() : null;
-        const post = doc ? toSnginePost(doc, { viewerId: req.user ? String(req.user._id) : null }) : {};
-        return res.renderNova('photo.tpl', { page: 'photo', post, photo: (post.photos && post.photos[0]) || {}, page_title: 'Photo — Grovia' });
+        const post = await resolveUniversalPost(pid, req);
+        return res.renderNova('photo.tpl', {
+            page: 'photo',
+            post: post || {},
+            photo: (post && post.photos && post.photos[0]) || { photo_id: req.params.id, source: '/images/post/4by3/01.jpg' },
+            page_title: 'Photo — Grovia',
+        });
     } catch (err) {
         return next(err);
     }
@@ -264,18 +521,51 @@ router.get('/photos/:id', async (req, res, next) => {
 
 router.get(['/reels', '/reels/:id'], async (req, res, next) => {
     try {
-        const posts = await getNewsfeedPosts(req, { view: 'reels', limit: 20 });
-        return res.renderNova('reels.tpl', { page: 'reels', posts, page_title: 'Reels — Grovia' });
+        let posts = await getNewsfeedPosts(req, { view: 'reels', limit: 24 });
+        if (req.params.id && isOid(req.params.id)) {
+            const idx = posts.findIndex((p) => p.post_id === req.params.id);
+            if (idx > 0) posts = [posts[idx], ...posts.slice(0, idx), ...posts.slice(idx + 1)];
+        }
+        // Guarantee every reel post carries reel object even if type was video
+        posts = posts.map((p) => {
+            if (!p.reel && p.video) {
+                return { ...p, post_type: 'reel', reel: { reel_id: p.post_id, source: p.video.source, thumbnail: p.video.thumbnail, views: p.video.views || 0 } };
+            }
+            return p;
+        }).filter((p) => p.reel && p.reel.source);
+        return res.renderNova('reels.tpl', {
+            page: 'reels',
+            view: req.params.id ? 'reel' : '',
+            tab: String(req.query.tab || 'for_you'),
+            posts: posts.length ? posts : null,
+            page_title: 'Reels — Grovia',
+        });
     } catch (err) {
         return next(err);
     }
 });
 
-router.get(['/watch', '/videos', '/post-videos'], async (req, res, next) => {
+router.get(['/watch', '/watch/following', '/watch/manage', '/watch/category/:catId', '/watch/category/:catId/:catSlug', '/videos', '/post-videos'], async (req, res, next) => {
     try {
-        const posts = await getNewsfeedPosts(req, { view: 'watch', limit: 20 });
-        const categories = (await SystemCatalog.find({ catalogType: 'category', domain: 'videos' }).sort({ order: 1 }).lean()).map((c) => ({ category_id: String(c._id), category_name: c.name }));
-        return res.renderNova('watch.tpl', { page: 'watch', posts, categories, page_title: 'Watch — Grovia' });
+        const [{ countries }, categories, posts] = await Promise.all([
+            loadCountriesAndGenders(),
+            loadDomainCategories('videos'),
+            getNewsfeedPosts(req, { view: 'watch', limit: 24 }),
+        ]);
+        const view = req.path.includes('/following') ? 'following'
+            : (req.path.includes('/manage') ? 'manage' : (req.params.catId ? 'category' : ''));
+        const currentCategory = req.params.catId
+            ? categories.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug) || null
+            : null;
+        return res.renderNova('watch.tpl', {
+            page: 'watch',
+            view,
+            current_category: currentCategory,
+            posts: posts.length ? posts : null,
+            categories,
+            countries,
+            page_title: currentCategory ? `${currentCategory.category_name} — Grovia Watch` : 'Watch — Grovia',
+        });
     } catch (err) {
         return next(err);
     }
@@ -283,228 +573,641 @@ router.get(['/watch', '/videos', '/post-videos'], async (req, res, next) => {
 
 router.get('/share', (req, res) => res.renderNova('share.tpl', { page: 'share', url: req.query.url || '', page_title: 'Share on Grovia' }));
 router.get('/embed/:id', async (req, res) => {
-    const doc = isOid(req.params.id) ? await Post.findById(req.params.id).populate('authorId', 'firstName lastName username avatarUrl').lean() : null;
-    const post = doc ? toSnginePost(doc, {}) : {};
-    return res.renderNova('embed.tpl', { page: 'embed', post, page_title: 'Grovia Embed' });
+    const post = await resolveUniversalPost(req.params.id, req);
+    return res.renderNova('embed.tpl', { page: 'embed', post: post || {}, page_title: 'Grovia Embed' });
 });
 
 // =========================================================================
 // 6. COMMUNITIES: PAGES, GROUPS, EVENTS, FORUMS, MERITS
 // =========================================================================
-router.get('/pages', async (req, res, next) => {
+async function renderPagesList(req, res, next, view = '') {
     try {
-        const docs = await Page.find().sort({ followersCount: -1 }).limit(60).lean();
-        const pages = docs.map((p) => ({ page_id: String(p._id), page_name: p.slug, page_title: p.name, page_picture: p.avatarUrl || '/images/logo/08.svg', page_cover: p.coverUrl || '', page_likes: p.followersCount || 0, page_verified: Boolean(p.isVerified), category_name: p.category || 'General' }));
-        return res.renderNova('pages.tpl', { page: 'pages', view: req.query.view || '', pages, page_title: 'Pages — Grovia' });
+        const viewerId = req.user ? String(req.user._id) : null;
+        const [{ countries }, categories, likedDocs] = await Promise.all([
+            loadCountriesAndGenders(),
+            loadDomainCategories('pages'),
+            viewerId ? UserSocialMeta.find({ metaType: 'page_like', userId: viewerId }).select('nodeId').lean() : Promise.resolve([]),
+        ]);
+        const likedSet = new Set(likedDocs.map((l) => String(l.nodeId)));
+        const filter = {};
+        let currentCategory = null;
+        if (view === 'manage' && viewerId) filter.ownerId = viewerId;
+        else if (view === 'liked' && viewerId) filter._id = { $in: [...likedSet].filter(isOid) };
+        else if (view === 'category' && req.params.catId) {
+            currentCategory = categories.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug) || null;
+            if (currentCategory) filter.category = new RegExp(`^${currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+        }
+        const q = String(req.query.query || '').trim();
+        if (q) {
+            const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ displayName: re }, { pageName: re }, { about: re }];
+        }
+        const docs = await Page.find(filter).sort({ followersCount: -1, createdAt: -1 }).limit(60).lean();
+        const pages = docs.map((p) => mapPageDoc(p, likedSet, viewerId));
+        const viewTitleMap = { liked: 'Liked Pages', manage: 'My Pages', category: currentCategory?.category_name || 'Pages', '': 'Discover Pages' };
+        return res.renderNova('pages.tpl', {
+            page: 'pages',
+            view,
+            view_title: viewTitleMap[view] || 'Pages',
+            total: pages.length,
+            pages: pages.length ? pages : null,
+            promoted_pages: null,
+            categories,
+            current_category: currentCategory,
+            countries,
+            languages: req.sngineEnabledLanguages || [],
+            get: view === 'liked' ? 'liked_pages' : (view === 'manage' ? 'manage_pages' : 'suggested_pages'),
+            page_title: `${viewTitleMap[view] || 'Pages'} — Grovia`,
+        });
     } catch (err) { return next(err); }
-});
+}
+
+router.get('/pages', (req, res, next) => renderPagesList(req, res, next, ''));
+router.get('/pages/liked', requireAuth, (req, res, next) => renderPagesList(req, res, next, 'liked'));
+router.get('/pages/manage', requireAuth, (req, res, next) => renderPagesList(req, res, next, 'manage'));
+router.get(['/pages/category/:catId', '/pages/category/:catId/:catSlug'], (req, res, next) => renderPagesList(req, res, next, 'category'));
 
 router.get(['/pages/:slug', '/pages/:slug/:view'], async (req, res, next) => {
     try {
         const doc = await Page.findOne({ slug: req.params.slug }).lean() || (isOid(req.params.slug) ? await Page.findById(req.params.slug).lean() : null);
         if (!doc) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Page Not Found — Grovia' }, 404);
-        const posts = await getNewsfeedPosts(req, { pageId: doc._id });
+        const viewerId = req.user ? String(req.user._id) : null;
+        const [posts, likedDoc, categories, { countries }] = await Promise.all([
+            getNewsfeedPosts(req, { pageId: doc._id }),
+            viewerId ? UserSocialMeta.findOne({ metaType: 'page_like', userId: viewerId, nodeId: doc._id }).lean() : Promise.resolve(null),
+            loadDomainCategories('pages'),
+            loadCountriesAndGenders(),
+        ]);
+        const likedSet = likedDoc ? new Set([String(doc._id)]) : new Set();
         const spage = {
-            page_id: String(doc._id),
-            page_name: doc.slug,
-            page_title: doc.name,
-            page_description: doc.about || '',
-            page_picture: doc.avatarUrl || '/images/logo/08.svg',
-            page_cover: doc.coverUrl || '',
-            page_likes: doc.followersCount || 0,
-            page_verified: Boolean(doc.isVerified),
-            i_admin: Boolean(req.user && String(doc.ownerId) === String(req.user._id)),
-            photos: [], albums: [], videos: [], reels: [], reviews: [], events: [], subscribers: [],
+            ...mapPageDoc(doc, likedSet, viewerId),
+            photos: posts.flatMap((p) => p.photos || []).slice(0, 12),
+            albums: [],
+            videos: posts.filter((p) => p.video).map((p) => p.video),
+            videos_count: posts.filter((p) => p.video).length,
+            reels: posts.filter((p) => p.reel).map((p) => p.reel),
+            reels_count: posts.filter((p) => p.reel).length,
+            reviews: [],
+            reviews_count: 0,
+            events: [],
+            subscribers: [],
+            subscribers_count: 0,
         };
-        return res.renderNova('page.tpl', { page: 'page', view: req.params.view || '', spage, posts, page_title: `${doc.name} — Grovia` });
+        return res.renderNova('page.tpl', {
+            page: 'page',
+            view: req.params.view || '',
+            spage,
+            posts: posts.length ? posts : null,
+            categories,
+            countries,
+            languages: req.sngineEnabledLanguages || [],
+            page_title: `${spage.page_title} — Grovia`,
+        });
     } catch (err) { return next(err); }
 });
 
-router.get('/groups', async (req, res, next) => {
+async function renderGroupsList(req, res, next, view = '') {
     try {
-        const docs = await Group.find().sort({ membersCount: -1 }).limit(60).lean();
-        const groups = docs.map((g) => ({ group_id: String(g._id), group_name: g.slug, group_title: g.name, group_picture: g.avatarUrl || '/images/logo/08.svg', group_cover: g.coverUrl || '', group_members: g.membersCount || 0, group_privacy: g.privacy || 'public' }));
-        return res.renderNova('groups.tpl', { page: 'groups', view: req.query.view || '', groups, page_title: 'Groups — Grovia' });
+        const viewerId = req.user ? String(req.user._id) : null;
+        const [{ countries }, categories, memDocs] = await Promise.all([
+            loadCountriesAndGenders(),
+            loadDomainCategories('groups'),
+            viewerId ? GroupMember.find({ userId: viewerId }).select('groupId').lean() : Promise.resolve([]),
+        ]);
+        const joinedSet = new Set(memDocs.map((m) => String(m.groupId)));
+        const filter = {};
+        let currentCategory = null;
+        if (view === 'manage' && viewerId) filter.creatorId = viewerId;
+        else if (view === 'joined' && viewerId) filter._id = { $in: [...joinedSet].filter(isOid) };
+        else if (view === 'category' && req.params.catId) {
+            currentCategory = categories.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug) || null;
+            if (currentCategory) filter.category = new RegExp(`^${currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+        }
+        const q = String(req.query.query || '').trim();
+        if (q) {
+            const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ name: re }, { description: re }];
+        }
+        const docs = await Group.find(filter).sort({ membersCount: -1, createdAt: -1 }).limit(60).lean();
+        const groups = docs.map((g) => mapGroupDoc(g, joinedSet, viewerId));
+        const viewTitleMap = { joined: 'Joined Groups', manage: 'My Groups', category: currentCategory?.category_name || 'Groups', '': 'Discover Groups' };
+        return res.renderNova('groups.tpl', {
+            page: 'groups',
+            view,
+            view_title: viewTitleMap[view] || 'Groups',
+            total: groups.length,
+            groups: groups.length ? groups : null,
+            promoted_groups: null,
+            categories,
+            current_category: currentCategory,
+            countries,
+            languages: req.sngineEnabledLanguages || [],
+            get: view === 'joined' ? 'joined_groups' : (view === 'manage' ? 'manage_groups' : 'suggested_groups'),
+            page_title: `${viewTitleMap[view] || 'Groups'} — Grovia`,
+        });
     } catch (err) { return next(err); }
-});
+}
+
+router.get('/groups', (req, res, next) => renderGroupsList(req, res, next, ''));
+router.get('/groups/joined', requireAuth, (req, res, next) => renderGroupsList(req, res, next, 'joined'));
+router.get('/groups/manage', requireAuth, (req, res, next) => renderGroupsList(req, res, next, 'manage'));
+router.get(['/groups/category/:catId', '/groups/category/:catId/:catSlug'], (req, res, next) => renderGroupsList(req, res, next, 'category'));
 
 router.get(['/groups/:slug', '/groups/:slug/:view'], async (req, res, next) => {
     try {
         const doc = await Group.findOne({ slug: req.params.slug }).lean() || (isOid(req.params.slug) ? await Group.findById(req.params.slug).lean() : null);
         if (!doc) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Group Not Found — Grovia' }, 404);
-        const [posts, members] = await Promise.all([
+        const viewerId = req.user ? String(req.user._id) : null;
+        const [posts, members, categories, { countries }] = await Promise.all([
             getNewsfeedPosts(req, { groupId: doc._id }),
-            GroupMember.find({ groupId: doc._id }).populate('userId', 'firstName lastName username avatarUrl isVerifiedBadge').limit(30).lean(),
+            GroupMember.find({ groupId: doc._id }).populate('userId', 'firstName lastName username avatarUrl isVerifiedBadge').limit(40).lean(),
+            loadDomainCategories('groups'),
+            loadCountriesAndGenders(),
         ]);
+        const isMember = viewerId && members.some((m) => m.userId && String(m.userId._id) === viewerId);
+        const joinedSet = isMember ? new Set([String(doc._id)]) : new Set();
         const group = {
-            group_id: String(doc._id),
-            group_name: doc.slug,
-            group_title: doc.name,
-            group_description: doc.description || '',
-            group_picture: doc.avatarUrl || '/images/logo/08.svg',
-            group_cover: doc.coverUrl || '',
-            group_members: doc.membersCount || members.length,
-            group_privacy: doc.privacy || 'public',
-            i_admin: Boolean(req.user && String(doc.creatorId) === String(req.user._id)),
-            i_joined: Boolean(req.user && members.some((m) => m.userId && String(m.userId._id) === String(req.user._id))),
+            ...mapGroupDoc(doc, joinedSet, viewerId),
+            group_members: Math.max(doc.membersCount || 0, members.length),
             members: members.filter((m) => m.userId).map((m) => toSngineUser(m.userId)),
-            photos: [], albums: [], videos: [], reels: [], reviews: [],
+            photos: posts.flatMap((p) => p.photos || []).slice(0, 12),
+            albums: [],
+            videos: posts.filter((p) => p.video).map((p) => p.video),
+            videos_count: posts.filter((p) => p.video).length,
+            reels: posts.filter((p) => p.reel).map((p) => p.reel),
+            reels_count: posts.filter((p) => p.reel).length,
+            reviews: [],
+            reviews_count: 0,
+            events: [],
+            subscribers: [],
+            subscribers_count: 0,
         };
-        return res.renderNova('group.tpl', { page: 'group', view: req.params.view || '', group, posts, page_title: `${doc.name} — Grovia` });
+        return res.renderNova('group.tpl', {
+            page: 'group',
+            view: req.params.view || '',
+            group,
+            posts: posts.length ? posts : null,
+            categories,
+            countries,
+            languages: req.sngineEnabledLanguages || [],
+            page_title: `${group.group_title} — Grovia`,
+        });
     } catch (err) { return next(err); }
 });
 
-router.get('/events', async (req, res, next) => {
+async function renderEventsList(req, res, next, view = '') {
     try {
-        const docs = await Event.find().sort({ startAt: 1 }).limit(60).lean();
-        const events = docs.map((e) => ({ event_id: String(e._id), event_title: e.title, event_cover: e.coverUrl || '/images/events/01.jpg', event_location: e.location || 'Lagos, Nigeria', event_start_date: e.startDate || '', event_interested: e.interestedCount || 0, event_going: e.goingCount || 0 }));
-        return res.renderNova('events.tpl', { page: 'events', view: req.query.view || '', events, page_title: 'Events — Grovia' });
+        const viewerId = req.user ? String(req.user._id) : null;
+        const [{ countries }, categories, rsvpDocs] = await Promise.all([
+            loadCountriesAndGenders(),
+            loadDomainCategories('events'),
+            viewerId ? EventRsvp.find({ userId: viewerId }).lean() : Promise.resolve([]),
+        ]);
+        const rsvpMap = new Map(rsvpDocs.map((r) => [String(r.eventId), r.status]));
+        const filter = {};
+        let currentCategory = null;
+        if (view === 'manage' && viewerId) filter.creatorId = viewerId;
+        else if (view === 'going' && viewerId) filter._id = { $in: rsvpDocs.filter((r) => r.status === 'going').map((r) => r.eventId) };
+        else if (view === 'interested' && viewerId) filter._id = { $in: rsvpDocs.filter((r) => r.status === 'interested').map((r) => r.eventId) };
+        else if (view === 'category' && req.params.catId) {
+            currentCategory = categories.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug) || null;
+            if (currentCategory) filter.category = new RegExp(`^${currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+        }
+        const docs = await Event.find(filter).sort({ startAt: 1 }).limit(60).lean();
+        const events = docs.map((e) => mapEventDoc(e, rsvpMap, viewerId));
+        const viewTitleMap = { going: 'Going Events', interested: 'Interested Events', invited: 'Invited Events', manage: 'My Events', category: currentCategory?.category_name || 'Events', '': 'Discover Events' };
+        return res.renderNova('events.tpl', {
+            page: 'events',
+            view,
+            view_title: viewTitleMap[view] || 'Events',
+            total: events.length,
+            events: events.length ? events : null,
+            promoted_events: null,
+            categories,
+            current_category: currentCategory,
+            countries,
+            languages: req.sngineEnabledLanguages || [],
+            page_title: `${viewTitleMap[view] || 'Events'} — Grovia`,
+        });
     } catch (err) { return next(err); }
-});
+}
+
+router.get('/events', (req, res, next) => renderEventsList(req, res, next, ''));
+router.get('/events/going', requireAuth, (req, res, next) => renderEventsList(req, res, next, 'going'));
+router.get('/events/interested', requireAuth, (req, res, next) => renderEventsList(req, res, next, 'interested'));
+router.get('/events/invited', requireAuth, (req, res, next) => renderEventsList(req, res, next, 'invited'));
+router.get('/events/manage', requireAuth, (req, res, next) => renderEventsList(req, res, next, 'manage'));
+router.get(['/events/category/:catId', '/events/category/:catId/:catSlug'], (req, res, next) => renderEventsList(req, res, next, 'category'));
 
 router.get(['/events/:id', '/events/:id/:view'], async (req, res, next) => {
     try {
         const doc = isOid(req.params.id) ? await Event.findById(req.params.id).lean() : await Event.findOne({ slug: req.params.id }).lean();
         if (!doc) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Event Not Found — Grovia' }, 404);
+        const viewerId = req.user ? String(req.user._id) : null;
         const [posts, rsvps] = await Promise.all([
             getNewsfeedPosts(req, { eventId: doc._id }),
-            EventRsvp.find({ eventId: doc._id }).populate('userId', 'firstName lastName username avatarUrl').limit(30).lean(),
+            EventRsvp.find({ eventId: doc._id }).populate('userId', 'firstName lastName username avatarUrl').limit(40).lean(),
         ]);
+        const myRsvp = viewerId ? rsvps.find((r) => r.userId && String(r.userId._id) === viewerId) : null;
+        const rsvpMap = myRsvp ? new Map([[String(doc._id), myRsvp.status]]) : new Map();
         const event = {
-            event_id: String(doc._id),
-            event_title: doc.title,
-            event_description: doc.description || '',
-            event_cover: doc.coverUrl || '/images/events/01.jpg',
-            event_location: doc.location || 'Lagos, Nigeria',
-            event_start_date: doc.startDate || '',
-            event_end_date: doc.endDate || doc.startDate || '',
-            event_going: doc.goingCount || 0,
-            event_interested: doc.interestedCount || 0,
-            i_admin: Boolean(req.user && String(doc.creatorId) === String(req.user._id)),
+            ...mapEventDoc(doc, rsvpMap, viewerId),
             members: rsvps.filter((r) => r.userId).map((r) => toSngineUser(r.userId)),
-            photos: [], albums: [], videos: [], reels: [], reviews: [],
+            photos: posts.flatMap((p) => p.photos || []).slice(0, 12),
+            albums: [],
+            videos: posts.filter((p) => p.video).map((p) => p.video),
+            reels: posts.filter((p) => p.reel).map((p) => p.reel),
+            reviews: [],
         };
-        return res.renderNova('event.tpl', { page: 'event', view: req.params.view || '', event, posts, page_title: `${doc.title} — Grovia` });
+        return res.renderNova('event.tpl', { page: 'event', view: req.params.view || '', event, posts: posts.length ? posts : null, page_title: `${event.event_title} — Grovia` });
     } catch (err) { return next(err); }
 });
 
-router.get(['/forums', '/forums/:view', '/forums/:view/:id'], async (req, res, next) => {
+async function renderForumsPage(req, res, next, forcedView = '') {
     try {
-        const forums = await Forum.find().populate('threads.authorId', 'firstName lastName username avatarUrl').sort({ order: 1 }).lean();
-        const mapped = forums.map((f) => ({
-            forum_id: String(f._id),
-            forum_name: f.name,
-            forum_description: f.description,
-            total_threads: (f.threads || []).length,
-            total_replies: (f.threads || []).reduce((s, t) => s + (t.replies || []).length, 0),
-            childs: [],
-            threads: (f.threads || []).map((t) => ({
+        const allForums = await Forum.find()
+            .populate('threads.authorId', 'firstName lastName username avatarUrl isVerifiedBadge')
+            .populate('threads.replies.authorId', 'firstName lastName username avatarUrl isVerifiedBadge')
+            .sort({ order: 1 })
+            .lean();
+        const viewerId = req.user ? String(req.user._id) : null;
+        const mapThread = (t, f) => {
+            const auth = t.authorId && typeof t.authorId === 'object' ? t.authorId : null;
+            return {
                 thread_id: String(t._id),
+                forum_id: String(f._id),
                 title: t.title,
+                title_url: encodeURIComponent(String(t.title || 'thread').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)),
                 text: t.text,
                 views: t.views || 0,
                 replies: (t.replies || []).length,
+                thread_replies: (t.replies || []).length,
+                is_pinned: Boolean(t.isPinned),
+                is_locked: Boolean(t.isLocked),
                 time: t.createdAt ? new Date(t.createdAt).toISOString() : '',
-                author_name: t.authorId ? `${t.authorId.firstName} ${t.authorId.lastName}`.trim() : 'Member',
-            })),
+                author_id: auth ? String(auth._id) : '',
+                author_name: auth ? `${auth.firstName} ${auth.lastName}`.trim() : 'Member',
+                author_url: auth ? `/${auth.username}` : '/',
+                author_picture: auth?.avatarUrl || '/images/avatar/placeholder.jpg',
+                manage_thread: Boolean(viewerId && auth && String(auth._id) === viewerId),
+                forum: { forum_id: String(f._id), forum_name: f.name, title_url: f.slug || String(f._id) },
+            };
+        };
+
+        const mappedForums = allForums.map((f) => ({
+            forum_id: String(f._id),
+            forum_name: f.name,
+            title_url: f.slug || String(f._id),
+            forum_description: f.description || '',
+            total_threads: (f.threads || []).length,
+            total_replies: (f.threads || []).reduce((s, t) => s + (t.replies || []).length, 0),
+            childs: [],
+            threads: (f.threads || []).map((t) => mapThread(t, f)),
         }));
-        return res.renderNova('forums.tpl', { page: 'forums', view: req.params.view || '', forums: mapped, page_title: 'Forums — Grovia' });
+
+        const allThreads = mappedForums.flatMap((f) => f.threads);
+        const totalReplies = mappedForums.reduce((s, f) => s + f.total_replies, 0);
+        const onlineUsersDocs = await User.find({ status: 'active' }).sort({ lastActiveAt: -1 }).limit(12).lean();
+
+        let view = forcedView || '';
+        let activeForum = null;
+        let activeThread = null;
+        let replies = [];
+        let threads = allThreads;
+
+        if (view === 'thread' && req.params.id) {
+            for (const f of allForums) {
+                const rawT = (f.threads || []).find((t) => String(t._id) === String(req.params.id));
+                if (rawT) {
+                    activeForum = mappedForums.find((mf) => mf.forum_id === String(f._id));
+                    activeThread = mapThread(rawT, f);
+                    replies = (rawT.replies || []).map((r) => {
+                        const ra = r.authorId && typeof r.authorId === 'object' ? r.authorId : null;
+                        return {
+                            reply_id: String(r._id),
+                            text: r.text,
+                            time: r.createdAt ? new Date(r.createdAt).toISOString() : '',
+                            author_name: ra ? `${ra.firstName} ${ra.lastName}`.trim() : 'Member',
+                            author_url: ra ? `/${ra.username}` : '/',
+                            author_picture: ra?.avatarUrl || '/images/avatar/placeholder.jpg',
+                            manage_reply: Boolean(viewerId && ra && String(ra._id) === viewerId),
+                        };
+                    });
+                    activeThread.replies = replies;
+                    activeThread.suggested_threads = allThreads.filter((t) => t.thread_id !== activeThread.thread_id).slice(0, 5);
+                    break;
+                }
+            }
+            if (!activeThread) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Thread Not Found — Grovia' }, 404);
+        } else if (view === 'forum' && req.params.id) {
+            activeForum = mappedForums.find((mf) => mf.forum_id === String(req.params.id) || mf.title_url === String(req.params.id)) || mappedForums[0] || null;
+            threads = activeForum ? activeForum.threads : [];
+        } else if (view === 'my-threads' && viewerId) {
+            threads = allThreads.filter((t) => t.author_id === viewerId);
+        }
+
+        return res.renderNova('forums.tpl', {
+            page: 'forums',
+            view,
+            forums: mappedForums,
+            forum: activeForum,
+            thread: activeThread,
+            threads: threads.length ? threads : null,
+            recent_threads: allThreads.slice(0, 8),
+            replies: replies.length ? replies : null,
+            insights: { forums: mappedForums.length, threads: allThreads.length, replies: totalReplies },
+            online_users: onlineUsersDocs.map((u) => toSngineUser(u)),
+            page_title: activeThread ? `${activeThread.title} — Grovia Forums` : (activeForum ? `${activeForum.forum_name} — Grovia Forums` : 'Forums — Grovia'),
+        });
     } catch (err) { return next(err); }
-});
+}
+
+router.get('/forums', (req, res, next) => renderForumsPage(req, res, next, ''));
+router.get('/forums/recent', (req, res, next) => renderForumsPage(req, res, next, 'recent'));
+router.get('/forums/my-threads', requireAuth, (req, res, next) => renderForumsPage(req, res, next, 'my-threads'));
+router.get('/forums/my-replies', requireAuth, (req, res, next) => renderForumsPage(req, res, next, 'my-replies'));
+router.get(['/forums/search', '/forums/search-results'], (req, res, next) => renderForumsPage(req, res, next, 'search'));
+router.get(['/forums/new-thread', '/forums/new-thread/:id'], requireAuth, (req, res, next) => renderForumsPage(req, res, next, 'new-thread'));
+router.get(['/forums/thread/:id', '/forums/thread/:id/:slug'], (req, res, next) => renderForumsPage(req, res, next, 'thread'));
+router.get(['/forums/:id', '/forums/:id/:slug'], (req, res, next) => renderForumsPage(req, res, next, 'forum'));
 
 router.get('/merits', async (req, res, next) => {
     try {
-        const merits = await Merit.find().populate('senderId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(30).lean();
-        return res.renderNova('merits.tpl', { page: 'merits', merits, page_title: 'Merits — Grovia' });
+        const [meritCats, meritsDocs, usersDocs] = await Promise.all([
+            loadDomainCategories('merits'),
+            Merit.find().populate('senderId', 'firstName lastName username avatarUrl isVerifiedBadge').populate('recipientIds', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(60).lean(),
+            User.find({ status: 'active' }).limit(20).lean(),
+        ]);
+        const tally = new Map();
+        for (const m of meritsDocs) {
+            for (const rec of m.recipientIds || []) {
+                const uid = String(rec._id || rec);
+                const prev = tally.get(uid) || { user: rec, count: 0 };
+                prev.count += 1;
+                tally.set(uid, prev);
+            }
+        }
+        let ranked = [...tally.values()]
+            .filter((x) => x.user && typeof x.user === 'object')
+            .sort((a, b) => b.count - a.count)
+            .map((x) => ({ ...toSngineUser(x.user), count: x.count }));
+        if (!ranked.length) {
+            ranked = usersDocs.slice(0, 5).map((u, idx) => ({ ...toSngineUser(u), count: Math.max(1, 5 - idx) }));
+        }
+        const now = new Date();
+        const startDate = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+        const endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+        return res.renderNova('merits.tpl', {
+            page: 'merits',
+            merits: meritsDocs,
+            merits_categories: meritCats,
+            merits_ranking_users: ranked,
+            config: { category: String(req.query.category || ''), start_date: startDate, end_date: endDate },
+            merits_cycle: { start_date: startDate, end_date: endDate },
+            page_title: 'Merits — Grovia',
+        });
     } catch (err) { return next(err); }
 });
 
 // =========================================================================
 // 7. COMMERCE, OPPORTUNITIES, ECONOMY (Market, Jobs, Courses, Funding, Offers, Wallet, Ads, Packages)
 // =========================================================================
-router.get(['/market', '/market/:view', '/market/:view/:param'], async (req, res, next) => {
+async function renderMarketPage(req, res, next, view = '') {
     try {
-        const products = await MarketProduct.find().populate('sellerId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(60).lean();
-        const categories = (await SystemCatalog.find({ catalogType: 'category', domain: 'market' }).sort({ order: 1 }).lean()).map((c) => ({ category_id: String(c._id), category_name: c.name }));
-        const rows = products.map((p) => ({
-            post_id: String(p._id),
-            product: {
-                product_id: String(p._id),
-                name: p.name,
-                price: p.price,
-                quantity: p.quantity,
-                location: p.location,
-                status: p.status,
-                available: p.quantity > 0,
-                photos: (p.photos || []).map((s) => ({ source: s })),
-            },
-            photos: (p.photos || []).map((s) => ({ source: s })),
-            text: p.description,
-        }));
-        return res.renderNova('market.tpl', { page: 'market', view: req.params.view || '', rows, categories, page_title: 'Marketplace — Grovia' });
-    } catch (err) { return next(err); }
-});
+        const [{ countries }, categories] = await Promise.all([
+            loadCountriesAndGenders(),
+            loadDomainCategories('market'),
+        ]);
+        const viewerId = req.user ? String(req.user._id) : null;
+        const filter = {};
+        let currentCategory = null;
+        if (view === 'manage' && viewerId) filter.sellerId = viewerId;
+        else if (view === 'category' && req.params.catId) {
+            currentCategory = categories.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug) || null;
+            if (currentCategory) filter.category = new RegExp(currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        }
+        const q = String(req.params.query || req.query.query || '').trim();
+        if (q) {
+            const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ name: re }, { description: re }, { location: re }];
+        }
+        const products = await MarketProduct.find(filter).populate('sellerId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(60).lean();
+        const rows = products.map(formatProductAsSnginePost);
 
-router.get(['/jobs', '/jobs/category/:cat'], async (req, res, next) => {
-    try {
-        const jobs = await JobListing.find({ available: true }).populate('authorId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(60).lean();
-        const categories = (await SystemCatalog.find({ catalogType: 'category', domain: 'jobs' }).sort({ order: 1 }).lean()).map((c) => ({ category_id: String(c._id), category_name: c.name }));
-        const rows = jobs.map((j) => ({
-            post_id: String(j._id),
-            job: {
-                title: j.title,
-                location: j.location,
-                salary_minimum: j.salaryMinimum,
-                salary_maximum: j.salaryMaximum,
-                pay_salary_per_meta: j.paySalaryPer,
-                type_meta: j.jobType,
-                cover_image: j.coverImage,
-                available: j.available,
-            },
-            text: j.description,
-        }));
-        return res.renderNova('jobs.tpl', { page: 'jobs', view: '', rows, categories, page_title: 'Jobs & Internships — Grovia' });
+        let cart = null;
+        let orders = null;
+        let addresses = [];
+        if (viewerId && (view === 'cart' || view === 'orders' || view === 'sales')) {
+            const allProds = await MarketProduct.find().populate('sellerId', 'firstName lastName username avatarUrl').lean();
+            if (view === 'cart') {
+                const items = [];
+                for (const p of allProds) {
+                    const ci = (p.cartItems || []).find((c) => String(c.userId) === viewerId);
+                    if (ci) items.push({ product_id: String(p._id), name: p.name, price: p.price, quantity: ci.quantity, total: p.price * ci.quantity, photo: (p.photos && p.photos[0]) || '/images/post/4by3/01.jpg' });
+                }
+                cart = { items, total: items.reduce((s, it) => s + it.total, 0) };
+                const addrDocs = await UserSocialMeta.find({ metaType: 'user_address', userId: viewerId }).lean();
+                addresses = addrDocs.map((a) => ({ address_id: String(a._id), address_title: a.title, ...(a.data || {}) }));
+            } else {
+                const ordList = allProds.flatMap((p) => (p.orders || [])
+                    .filter((o) => (view === 'sales' ? String(p.sellerId?._id || p.sellerId) === viewerId : String(o.buyerId) === viewerId))
+                    .map((o) => ({ order_id: String(o._id), order_hash: o.orderHash, product_name: p.name, quantity: o.quantity, total: o.total, status: o.status, insert_time: o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '' })));
+                orders = ordList.length ? ordList : null;
+            }
+        }
+        return res.renderNova('market.tpl', {
+            page: 'market',
+            view,
+            query: q,
+            sort: String(req.query.sort || 'latest'),
+            current_category: currentCategory,
+            rows: rows.length ? rows : null,
+            total: rows.length,
+            categories,
+            countries,
+            cart,
+            orders,
+            orders_count: orders ? orders.length : 0,
+            monthly_sales: 0,
+            addresses,
+            page_title: 'Marketplace — Grovia',
+        });
     } catch (err) { return next(err); }
-});
+}
 
-router.get(['/courses', '/courses/category/:cat'], async (req, res, next) => {
-    try {
-        const courses = await CourseListing.find({ available: true }).populate('authorId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(60).lean();
-        const categories = (await SystemCatalog.find({ catalogType: 'category', domain: 'courses' }).sort({ order: 1 }).lean()).map((c) => ({ category_id: String(c._id), category_name: c.name }));
-        const rows = courses.map((c) => ({
-            post_id: String(c._id),
-            course: { title: c.title, location: c.location, fees: c.fees, cover_image: c.coverImage, available: c.available },
-            text: c.description,
-        }));
-        return res.renderNova('courses.tpl', { page: 'courses', view: '', rows, categories, page_title: 'Courses — Grovia' });
-    } catch (err) { return next(err); }
-});
+router.get('/market', (req, res, next) => renderMarketPage(req, res, next, ''));
+router.get('/market/manage', requireAuth, (req, res, next) => renderMarketPage(req, res, next, 'manage'));
+router.get('/market/cart', requireAuth, (req, res, next) => renderMarketPage(req, res, next, 'cart'));
+router.get('/market/orders', requireAuth, (req, res, next) => renderMarketPage(req, res, next, 'orders'));
+router.get('/market/sales', requireAuth, (req, res, next) => renderMarketPage(req, res, next, 'sales'));
+router.get(['/market/search', '/market/search/:query'], (req, res, next) => renderMarketPage(req, res, next, 'search'));
+router.get(['/market/category/:catId', '/market/category/:catId/:catSlug'], (req, res, next) => renderMarketPage(req, res, next, 'category'));
 
-router.get(['/funding', '/funding/:id'], async (req, res, next) => {
+async function renderJobsPage(req, res, next, view = '') {
     try {
-        const funds = await FundingCampaign.find().populate('authorId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(40).lean();
-        const rows = funds.map((f) => ({
-            post_id: String(f._id),
-            funding: {
-                title: f.title,
-                amount: f.amount,
-                raised_amount: f.raisedAmount,
-                funding_completion: Math.min(100, Math.round(((f.raisedAmount || 0) / (f.amount || 1)) * 100)),
-                cover_image: f.coverImage,
-            },
-            text: f.description,
-        }));
-        return res.renderNova('funding.tpl', { page: 'funding', view: '', rows, page_title: 'Funding — Grovia' });
+        const [{ countries }, categories] = await Promise.all([
+            loadCountriesAndGenders(),
+            loadDomainCategories('jobs'),
+        ]);
+        const filter = { available: true };
+        let currentCategory = null;
+        if (view === 'manage' && req.user) { delete filter.available; filter.authorId = req.user._id; }
+        else if (view === 'category' && req.params.catId) {
+            currentCategory = categories.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug) || null;
+            if (currentCategory) filter.category = new RegExp(currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        }
+        const q = String(req.params.query || req.query.query || '').trim();
+        if (q) {
+            const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ title: re }, { description: re }, { location: re }];
+        }
+        const jobs = await JobListing.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(60).lean();
+        const rows = jobs.map(formatJobAsSnginePost);
+        return res.renderNova('jobs.tpl', {
+            page: 'jobs',
+            view,
+            query: q,
+            sort: String(req.query.sort || 'latest'),
+            current_category: currentCategory,
+            rows: rows.length ? rows : null,
+            total: rows.length,
+            categories,
+            countries,
+            promoted_jobs: null,
+            page_title: 'Jobs & Internships — Grovia',
+        });
     } catch (err) { return next(err); }
-});
+}
+router.get('/jobs', (req, res, next) => renderJobsPage(req, res, next, ''));
+router.get('/jobs/manage', requireAuth, (req, res, next) => renderJobsPage(req, res, next, 'manage'));
+router.get(['/jobs/search', '/jobs/search/:query'], (req, res, next) => renderJobsPage(req, res, next, 'search'));
+router.get(['/jobs/category/:catId', '/jobs/category/:catId/:catSlug'], (req, res, next) => renderJobsPage(req, res, next, 'category'));
 
-router.get(['/offers', '/offers/category/:cat'], async (req, res, next) => {
+async function renderCoursesPage(req, res, next, view = '') {
     try {
-        const offers = await OfferListing.find().sort({ createdAt: -1 }).limit(40).lean();
-        const rows = offers.map((o) => ({ post_id: String(o._id), offer: { title: o.title, thumbnail: o.thumbnail, discount_percent: o.discountPercent, price: o.price }, text: o.description }));
-        return res.renderNova('offers.tpl', { page: 'offers', view: '', rows, page_title: 'Offers — Grovia' });
+        const [{ countries }, categories] = await Promise.all([
+            loadCountriesAndGenders(),
+            loadDomainCategories('courses'),
+        ]);
+        const filter = { available: true };
+        let currentCategory = null;
+        if (view === 'manage' && req.user) { delete filter.available; filter.authorId = req.user._id; }
+        else if (view === 'category' && req.params.catId) {
+            currentCategory = categories.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug) || null;
+            if (currentCategory) filter.category = new RegExp(currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        }
+        const q = String(req.params.query || req.query.query || '').trim();
+        if (q) {
+            const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ title: re }, { description: re }, { location: re }];
+        }
+        const courses = await CourseListing.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(60).lean();
+        const rows = courses.map(formatCourseAsSnginePost);
+        return res.renderNova('courses.tpl', {
+            page: 'courses',
+            view,
+            query: q,
+            sort: String(req.query.sort || 'latest'),
+            current_category: currentCategory,
+            rows: rows.length ? rows : null,
+            total: rows.length,
+            categories,
+            countries,
+            promoted_courses: null,
+            page_title: 'Courses — Grovia',
+        });
     } catch (err) { return next(err); }
-});
+}
+router.get('/courses', (req, res, next) => renderCoursesPage(req, res, next, ''));
+router.get('/courses/manage', requireAuth, (req, res, next) => renderCoursesPage(req, res, next, 'manage'));
+router.get(['/courses/search', '/courses/search/:query'], (req, res, next) => renderCoursesPage(req, res, next, 'search'));
+router.get(['/courses/category/:catId', '/courses/category/:catId/:catSlug'], (req, res, next) => renderCoursesPage(req, res, next, 'category'));
+
+async function renderFundingPage(req, res, next, view = '') {
+    try {
+        if (req.params.id && isOid(req.params.id)) {
+            const post = await resolveUniversalPost(req.params.id, req);
+            if (!post) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Funding Campaign Not Found — Grovia' }, 404);
+            return res.renderNova('post.tpl', { page: 'post', post, page_title: `${post.funding?.title || 'Funding'} — Grovia` });
+        }
+        const [{ countries }, categories] = await Promise.all([
+            loadCountriesAndGenders(),
+            loadDomainCategories('funding'),
+        ]);
+        const filter = {};
+        let currentCategory = null;
+        if (view === 'manage' && req.user) filter.authorId = req.user._id;
+        else if (view === 'category' && req.params.catId) {
+            currentCategory = categories.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug) || null;
+            if (currentCategory) filter.category = new RegExp(currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        }
+        const q = String(req.params.query || req.query.query || '').trim();
+        if (q) {
+            const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ title: re }, { description: re }];
+        }
+        const funds = await FundingCampaign.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(40).lean();
+        const rows = funds.map(formatFundingAsSnginePost);
+        return res.renderNova('funding.tpl', {
+            page: 'funding',
+            view,
+            query: q,
+            sort: String(req.query.sort || 'latest'),
+            current_category: currentCategory,
+            rows: rows.length ? rows : null,
+            total: rows.length,
+            categories,
+            countries,
+            promoted_funding: null,
+            page_title: 'Funding — Grovia',
+        });
+    } catch (err) { return next(err); }
+}
+router.get('/funding', (req, res, next) => renderFundingPage(req, res, next, ''));
+router.get('/funding/manage', requireAuth, (req, res, next) => renderFundingPage(req, res, next, 'manage'));
+router.get(['/funding/search', '/funding/search/:query'], (req, res, next) => renderFundingPage(req, res, next, 'search'));
+router.get(['/funding/category/:catId', '/funding/category/:catId/:catSlug'], (req, res, next) => renderFundingPage(req, res, next, 'category'));
+router.get(['/funding/:id', '/funding/:id/:slug'], (req, res, next) => renderFundingPage(req, res, next, ''));
+
+async function renderOffersPage(req, res, next, view = '') {
+    try {
+        const [{ countries }, categories] = await Promise.all([
+            loadCountriesAndGenders(),
+            loadDomainCategories('offers'),
+        ]);
+        const filter = {};
+        let currentCategory = null;
+        if (view === 'manage' && req.user) filter.authorId = req.user._id;
+        else if (view === 'category' && req.params.catId) {
+            currentCategory = categories.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug) || null;
+            if (currentCategory) filter.category = new RegExp(currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        }
+        const q = String(req.params.query || req.query.query || '').trim();
+        if (q) {
+            const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ title: re }, { description: re }];
+        }
+        const offers = await OfferListing.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(40).lean();
+        const rows = offers.map(formatOfferAsSnginePost);
+        return res.renderNova('offers.tpl', {
+            page: 'offers',
+            view,
+            query: q,
+            sort: String(req.query.sort || 'latest'),
+            current_category: currentCategory,
+            rows: rows.length ? rows : null,
+            total: rows.length,
+            categories,
+            countries,
+            promoted_offers: null,
+            page_title: 'Offers — Grovia',
+        });
+    } catch (err) { return next(err); }
+}
+router.get('/offers', (req, res, next) => renderOffersPage(req, res, next, ''));
+router.get('/offers/manage', requireAuth, (req, res, next) => renderOffersPage(req, res, next, 'manage'));
+router.get(['/offers/search', '/offers/search/:query'], (req, res, next) => renderOffersPage(req, res, next, 'search'));
+router.get(['/offers/category/:catId', '/offers/category/:catId/:catSlug'], (req, res, next) => renderOffersPage(req, res, next, 'category'));
 
 router.get(['/wallet', '/wallet/:view'], requireAuth, async (req, res, next) => {
     try {
@@ -518,7 +1221,7 @@ router.get(['/wallet', '/wallet/:view'], requireAuth, async (req, res, next) => 
                     const ver = await verifyPaystackTransaction(ref);
                     if (ver && ver.paid) paidOk = true;
                 } catch {
-                    // If Paystack test/manual verification is pending, leave untouched
+                    // pending verification
                 }
                 if (paidOk) {
                     pendingTx.status = 'completed';
@@ -579,10 +1282,9 @@ router.get(['/wallet', '/wallet/:view'], requireAuth, async (req, res, next) => 
 router.get(['/ads', '/ads/:view', '/ads/:view/:id'], requireAuth, async (req, res, next) => {
     try {
         const view = req.params.view || '';
-        const [campaigns, countries, genders, myPages, myGroups, myEvents] = await Promise.all([
+        const [campaigns, { countries, genders }, myPages, myGroups, myEvents] = await Promise.all([
             AdCampaign.find({ advertiserId: req.user._id }).sort({ createdAt: -1 }).limit(50).lean(),
-            SystemCatalog.find({ catalogType: 'country', enabled: { $ne: false } }).sort({ order: 1 }).lean(),
-            SystemCatalog.find({ catalogType: 'gender' }).sort({ order: 1 }).lean(),
+            loadCountriesAndGenders(),
             Page.find({ ownerId: req.user._id }).limit(20).lean(),
             Group.find({ creatorId: req.user._id }).limit(20).lean(),
             Event.find({ creatorId: req.user._id }).limit(20).lean(),
@@ -611,9 +1313,9 @@ router.get(['/ads', '/ads/:view', '/ads/:view/:id'], requireAuth, async (req, re
             page: 'ads',
             view,
             campaign: editCampaign,
-            countries: countries.map((c) => ({ country_id: String(c._id), country_name: c.name, country_code: c.code })),
-            genders: genders.map((g) => ({ gender_id: String(g._id), gender_name: g.name })),
-            pages: myPages.map((p) => ({ page_id: String(p._id), page_title: p.name })),
+            countries,
+            genders,
+            pages: myPages.map((p) => ({ page_id: String(p._id), page_title: p.displayName || p.pageName || p.name })),
             groups: myGroups.map((g) => ({ group_id: String(g._id), group_title: g.name })),
             events: myEvents.map((e) => ({ event_id: String(e._id), event_title: e.title })),
             campaigns: campaigns.map((c) => ({
@@ -632,7 +1334,7 @@ router.get(['/ads', '/ads/:view', '/ads/:view/:id'], requireAuth, async (req, re
     } catch (err) { return next(err); }
 });
 
-router.get('/packages', async (req, res, next) => {
+router.get(['/packages', '/upgraded'], async (req, res, next) => {
     try {
         const pkgs = await ProPackage.find({ active: true }).sort({ order: 1 }).lean();
         const formattedPkgs = pkgs.map((p, idx) => ({
@@ -671,7 +1373,7 @@ router.get('/packages', async (req, res, next) => {
         }));
         return res.renderNova('packages.tpl', {
             page: 'packages',
-            view: 'packages',
+            view: req.path === '/upgraded' ? 'upgraded' : 'packages',
             highlight: Boolean(req.query.highlight),
             packages: formattedPkgs,
             packages_count: formattedPkgs.length,
@@ -681,11 +1383,58 @@ router.get('/packages', async (req, res, next) => {
 });
 
 // =========================================================================
-// 8. LIVE, MOVIES, GAMES, DATING, BLOGS, SUPPORT, DEVELOPERS, DIRECTORY, STATIC, CONTACTS, GET-APP
+// 8. LIVE, MOVIES (/movie/:id/:slug + /movies), GAMES, DATING, BLOGS, SUPPORT, DEVELOPERS, DIRECTORY, STATIC, CONTACTS, GET-APP
 // =========================================================================
-router.get('/live', requireAuth, (req, res) => res.renderNova('live.tpl', { page: 'live', page_title: 'Go Live — Grovia' }));
+async function renderLivePage(req, res, next, view = '') {
+    try {
+        const [{ countries }, liveCats, streams] = await Promise.all([
+            loadCountriesAndGenders(),
+            loadDomainCategories('live'),
+            LiveStream.find().populate('hostId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(30).lean(),
+        ]);
+        const mapStream = (s) => {
+            const h = s.hostId && typeof s.hostId === 'object' ? s.hostId : null;
+            return {
+                post_id: String(s.postId || s._id),
+                user_type: 'user',
+                user_id: h ? String(h._id) : '',
+                post_author_name: h ? `${h.firstName} ${h.lastName}`.trim() : 'Grovia Creator',
+                post_author_url: h ? `/${h.username}` : '/',
+                post_author_picture: h?.avatarUrl || '/images/avatar/placeholder.jpg',
+                time: s.createdAt ? new Date(s.createdAt).toISOString() : new Date().toISOString(),
+                live: {
+                    live_title: s.title || 'Live Stream',
+                    live_ended: s.status === 'ended',
+                    live_viewers: Number(s.viewersCount || 1),
+                    video_thumbnail: s.thumbnail || '/images/events/01.jpg',
+                    category_name: s.category || 'Founders Fireside',
+                },
+            };
+        };
+        const livesNow = streams.filter((s) => s.status !== 'ended').map(mapStream);
+        const livesEnded = streams.filter((s) => s.status === 'ended').map(mapStream);
+        return res.renderNova('live.tpl', {
+            page: 'live',
+            view,
+            live_categories: liveCats,
+            categories: liveCats,
+            countries,
+            lives_now: livesNow.length ? livesNow : null,
+            lives_ended: livesEnded.length ? livesEnded : null,
+            can_rtmp: false,
+            can_be_paid: true,
+            can_be_for_subscriptions: true,
+            page_title: view === 'create' ? 'Go Live — Grovia' : 'Live Streams — Grovia',
+        });
+    } catch (err) { return next(err); }
+}
+router.get('/live', (req, res, next) => renderLivePage(req, res, next, ''));
+router.get('/live/create', requireAuth, (req, res, next) => renderLivePage(req, res, next, 'create'));
+router.get('/live/following', requireAuth, (req, res, next) => renderLivePage(req, res, next, 'following'));
+router.get('/live/manage', requireAuth, (req, res, next) => renderLivePage(req, res, next, 'manage'));
+router.get(['/live/category/:catId', '/live/category/:catId/:catSlug'], (req, res, next) => renderLivePage(req, res, next, 'category'));
 
-async function handleMoviesPage(req, res, next) {
+async function handleMoviesPage(req, res, next, forceSingle = false) {
     try {
         const genreDocs = await SystemCatalog.find({ catalogType: 'category', domain: 'movies' }).sort({ order: 1 }).lean();
         const genres = genreDocs.map((g) => ({
@@ -695,36 +1444,51 @@ async function handleMoviesPage(req, res, next) {
             genre_description: g.description || '',
         }));
         const genreByName = new Map(genres.map((g) => [g.genre_name.toLowerCase(), g]));
-        const mapMovie = (m) => ({
-            movie_id: String(m._id),
-            title: m.title,
-            title_url: m.slug || String(m._id),
-            description: m.description || '',
-            poster: m.poster || '/images/events/02.jpg',
-            source: m.source || '',
-            source_type: m.sourceType || 'youtube',
-            stars: m.stars || '',
-            release_year: m.releaseYear || 2026,
-            duration: m.duration || 90,
-            is_paid: Boolean(m.isPaid && m.price > 0),
-            price: Number(m.price || 0),
-            views: Number(m.views || 0),
-            can_watch: !m.isPaid || !m.price || Boolean(req.user && (m.purchasedBy || []).some((p) => String(p.userId) === String(req.user._id))),
-            genres_list: (m.genres || []).map((gn) => genreByName.get(String(gn).toLowerCase()) || { genre_id: gn, genre_name: gn, genre_url: String(gn).toLowerCase() }),
-        });
+        const mapMovie = (m) => {
+            const slug = m.slug || String(m._id);
+            const views = Number(m.views || 0);
+            return {
+                movie_id: String(m._id),
+                title: m.title,
+                title_url: slug,
+                movie_url: slug,
+                description: m.description || '',
+                poster: m.poster || '/images/events/02.jpg',
+                source: m.source || '',
+                source_type: m.sourceType || 'youtube',
+                stars: m.stars || '',
+                release_year: m.releaseYear || 2026,
+                duration: m.duration || 90,
+                is_paid: Boolean(m.isPaid && m.price > 0),
+                price: Number(m.price || 0),
+                views,
+                views_text: fmtNumShort(views),
+                can_watch: !m.isPaid || !m.price || Boolean(req.user && (m.purchasedBy || []).some((p) => String(p.userId) === String(req.user._id))),
+                genres_list: (m.genres || []).map((gn) => genreByName.get(String(gn).toLowerCase()) || { genre_id: gn, genre_name: gn, genre_url: String(gn).toLowerCase() }),
+            };
+        };
 
         const paramId = req.params.id || '';
-        const isGenreView = req.path.includes('/movies/genre/');
-        if (paramId && !isGenreView) {
+        const isGenreView = !forceSingle && req.path.includes('/movies/genre/');
+        const isSearchView = !forceSingle && req.path.includes('/movies/search');
+        if (forceSingle || (paramId && !isGenreView && !isSearchView)) {
             const doc = isOid(paramId) ? await Movie.findById(paramId) : await Movie.findOne({ slug: paramId });
             if (!doc) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Movie Not Found — Grovia' }, 404);
             doc.views = (doc.views || 0) + 1;
             await doc.save().catch(() => {});
             const movie = mapMovie(doc.toObject());
-            return res.renderNova('movies.tpl', { page: 'movies', view: 'movie', movie, genres, page_title: `${movie.title} — Grovia Movies` });
+            const relatedDocs = await Movie.find({ _id: { $ne: doc._id } }).limit(8).lean();
+            return res.renderNova('movies.tpl', {
+                page: 'movies',
+                view: 'movie',
+                movie,
+                related: relatedDocs.map(mapMovie),
+                genres,
+                page_title: `${movie.title} — Grovia Movies`,
+            });
         }
 
-        const q = String(req.query.query || '').trim();
+        const q = String(req.params.query || req.query.query || '').trim();
         const filter = {};
         let activeGenre = null;
         if (isGenreView) {
@@ -745,7 +1509,7 @@ async function handleMoviesPage(req, res, next) {
 
         return res.renderNova('movies.tpl', {
             page: 'movies',
-            view: isGenreView ? 'genre' : '',
+            view: isGenreView ? 'genre' : (isSearchView ? 'search' : ''),
             home: isHome,
             genre: activeGenre,
             genres,
@@ -761,7 +1525,8 @@ async function handleMoviesPage(req, res, next) {
         });
     } catch (err) { return next(err); }
 }
-router.get(['/movies', '/movies/genre/:id', '/movies/genre/:id/:slug', '/movies/:id', '/movies/:id/:slug'], handleMoviesPage);
+router.get(['/movie/:id', '/movie/:id/:slug'], (req, res, next) => handleMoviesPage(req, res, next, true));
+router.get(['/movies', '/movies/search', '/movies/search/:query', '/movies/genre/:id', '/movies/genre/:id/:slug', '/movies/:id', '/movies/:id/:slug'], (req, res, next) => handleMoviesPage(req, res, next, false));
 
 async function handleGamesPage(req, res, next) {
     try {
@@ -791,8 +1556,9 @@ async function handleGamesPage(req, res, next) {
         const paramId = req.params.id || '';
         const isPlayedView = req.path === '/games/played';
         const isGenreView = req.path.includes('/games/genre/');
+        const isSearchView = req.path.includes('/games/search');
 
-        if (paramId && !isPlayedView && !isGenreView) {
+        if (paramId && !isPlayedView && !isGenreView && !isSearchView) {
             const doc = isOid(paramId) ? await Game.findById(paramId) : await Game.findOne({ slug: paramId });
             if (!doc) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Game Not Found — Grovia' }, 404);
             if (req.user) {
@@ -803,10 +1569,18 @@ async function handleGamesPage(req, res, next) {
                 }
             }
             const game = mapGame(doc.toObject());
-            return res.renderNova('games.tpl', { page: 'games', view: 'game', game, genres, page_title: `${game.title} — Grovia Games` });
+            const relatedDocs = await Game.find({ _id: { $ne: doc._id } }).limit(8).lean();
+            return res.renderNova('games.tpl', {
+                page: 'games',
+                view: 'game',
+                game,
+                related: relatedDocs.map(mapGame),
+                genres,
+                page_title: `${game.title} — Grovia Games`,
+            });
         }
 
-        const q = String(req.query.query || '').trim();
+        const q = String(req.params.query || req.query.query || '').trim();
         const filter = {};
         let activeGenre = null;
         if (isPlayedView && req.user) {
@@ -830,7 +1604,7 @@ async function handleGamesPage(req, res, next) {
 
         return res.renderNova('games.tpl', {
             page: 'games',
-            view: isPlayedView ? 'played' : (isGenreView ? 'genre' : ''),
+            view: isPlayedView ? 'played' : (isGenreView ? 'genre' : (isSearchView ? 'search' : '')),
             home: isHome,
             genre: activeGenre,
             genres,
@@ -847,56 +1621,222 @@ async function handleGamesPage(req, res, next) {
         });
     } catch (err) { return next(err); }
 }
-router.get(['/games', '/games/played', '/games/genre/:id', '/games/genre/:id/:slug', '/games/:id', '/games/:id/:slug'], handleGamesPage);
+router.get(['/games', '/games/played', '/games/search', '/games/search/:query', '/games/genre/:id', '/games/genre/:id/:slug', '/games/:id', '/games/:id/:slug'], handleGamesPage);
 
 router.get(['/dating', '/dating/:view'], requireAuth, async (req, res, next) => {
     try {
-        const profiles = await DatingProfile.find({ active: true, userId: { $ne: req.user._id } }).populate('userId', 'firstName lastName username avatarUrl location headline').limit(20).lean();
-        return res.renderNova('dating.tpl', { page: 'dating', view: req.params.view || '', profiles, page_title: 'Dating — Grovia' });
-    } catch (err) { return next(err); }
-});
+        const view = req.params.view || '';
+        const [{ countries, genders }, interestDocs, myProfileDoc, candidateDocs] = await Promise.all([
+            loadCountriesAndGenders(),
+            SystemCatalog.find({ catalogType: 'dating_interest', enabled: { $ne: false } }).sort({ order: 1 }).lean(),
+            DatingProfile.findOne({ userId: req.user._id }).lean(),
+            DatingProfile.find({ active: true, userId: { $ne: req.user._id } })
+                .populate('userId', 'firstName lastName username avatarUrl location headline bio birthday gender isVerifiedBadge')
+                .limit(30)
+                .lean(),
+        ]);
 
-router.get(['/blogs', '/blogs/new', '/blogs/category/:catId', '/blogs/category/:catId/:catSlug', '/blogs/:slug', '/blogs/:id/:slug'], async (req, res, next) => {
-    try {
-        const blogCats = (await SystemCatalog.find({ catalogType: 'category', domain: 'blogs' }).sort({ order: 1 }).lean()).map((c) => ({
-            category_id: String(c._id),
-            category_name: c.name,
-            category_url: c.code || c.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        const datingInterests = interestDocs.map((it) => ({
+            interest_id: String(it._id),
+            icon: it.icon || '✨',
+            title: it.name,
         }));
-        if (req.path === '/blogs/new') return res.renderNova('blogs.tpl', { page: 'blogs', view: 'new', blogs_categories: blogCats, page_title: 'Write Article — Grovia' });
-        if (req.params.catId) {
-            const catRe = new RegExp(String(req.params.catSlug || req.params.catId).replace(/[-_]+/g, ' '), 'i');
-            const docs = await BlogPost.find({ category: catRe }).populate('authorId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(40).lean();
-            const articles = docs.map((b) => ({ post_id: String(b._id), title: b.title, title_url: b.slug || String(b._id), text_snippet: b.excerpt || '', cover: b.coverUrl || '/images/post/3by2/01.jpg', category_name: b.category || 'General', views: b.viewsCount || 0, time: b.createdAt ? new Date(b.createdAt).toISOString() : '' }));
-            return res.renderNova('blogs.tpl', { page: 'blogs', view: 'category', articles, blogs_categories: blogCats, page_title: 'Blogs — Grovia' });
-        }
-        const lookupId = req.params.id || req.params.slug;
-        if (lookupId) {
-            const b = (isOid(lookupId) ? await BlogPost.findById(lookupId).populate('authorId', 'firstName lastName username avatarUrl').lean() : null)
-                || await BlogPost.findOne({ slug: req.params.slug || lookupId }).populate('authorId', 'firstName lastName username avatarUrl').lean();
-            if (!b) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Article Not Found — Grovia' }, 404);
-            return res.renderNova('blogs.tpl', { page: 'blogs', view: 'article', article: { post_id: String(b._id), title: b.title, text: b.body, cover: b.coverUrl, category_name: b.category, views: b.viewsCount || 0 }, blogs_categories: blogCats, page_title: `${b.title} — Grovia` });
-        }
-        const docs = await BlogPost.find().populate('authorId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(40).lean();
-        const articles = docs.map((b) => ({ post_id: String(b._id), title: b.title, title_url: b.slug || String(b._id), text_snippet: b.excerpt || '', cover: b.coverUrl || '/images/post/3by2/01.jpg', category_name: b.category || 'General', views: b.viewsCount || 0, time: b.createdAt ? new Date(b.createdAt).toISOString() : '' }));
-        return res.renderNova('blogs.tpl', { page: 'blogs', view: '', articles, blogs_categories: blogCats, page_title: 'Blogs — Grovia' });
+
+        const myProfile = {
+            status: myProfileDoc?.active !== false ? 'active' : 'paused',
+            bio: myProfileDoc?.bio || req.user.bio || '',
+            city: myProfileDoc?.city || req.user.location || 'Lagos',
+            gender: myProfileDoc?.gender || req.user.gender || '',
+            min_age: myProfileDoc?.minAge || 18,
+            max_age: myProfileDoc?.maxAge || 45,
+            max_distance: myProfileDoc?.maxDistanceKm || 100,
+            birthdate: req.user.birthday ? new Date(req.user.birthday).toISOString().slice(0, 10) : '1999-05-15',
+            interests: myProfileDoc?.interests || [],
+            show_genders: myProfileDoc?.lookingFor || 'all',
+            hide_from_friends: false,
+            hide_age: false,
+            hide_distance: false,
+            incognito: false,
+        };
+
+        const members = candidateDocs.filter((p) => p.userId).map((p) => {
+            const u = p.userId;
+            const fullName = `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.username;
+            const bYear = u.birthday ? new Date(u.birthday).getFullYear() : 1998;
+            const age = Math.max(18, Math.min(60, new Date().getFullYear() - bYear));
+            const pic = (p.photos && p.photos[0] && p.photos[0].url) || u.avatarUrl || '/images/avatar/placeholder.jpg';
+            return {
+                user_id: String(u._id),
+                user_name: u.username,
+                user_fullname: fullName,
+                user_firstname: u.firstName || fullName,
+                user_picture: pic,
+                user_verified: Boolean(u.isVerifiedBadge),
+                age,
+                city: p.city || u.location || 'Lagos',
+                bio: p.bio || u.bio || u.headline || '',
+                photos: (p.photos || []).map((ph) => ({ source: ph.url || pic })),
+                interests: (p.interests || []).slice(0, 5),
+                distance: 12,
+            };
+        });
+
+        const matchIds = new Set((myProfileDoc?.matches || []).map((m) => String(m.userId)));
+        const matches = members.filter((m) => matchIds.has(m.user_id));
+
+        return res.renderNova('dating.tpl', {
+            page: 'dating',
+            view,
+            dating_ready: true,
+            dating_profile: myProfile,
+            dating_interests: datingInterests,
+            genders,
+            countries,
+            filters: {
+                gender: String(req.query.gender || 'any'),
+                min_age: Number(req.query.min_age || myProfile.min_age),
+                max_age: Number(req.query.max_age || myProfile.max_age),
+                distance: Number(req.query.distance || myProfile.max_distance),
+                city: String(req.query.city || ''),
+                interest: String(req.query.interest || ''),
+            },
+            members: members.length ? members : null,
+            matches: matches.length ? matches : null,
+            dating_likes_count: 0,
+            can_see_likes: true,
+            dating_upgrade: false,
+            dating_paid: false,
+            page_title: 'Dating — Grovia',
+        });
     } catch (err) { return next(err); }
 });
 
-router.get(['/support', '/support/tickets', '/support/tickets/:id'], requireAuth, async (req, res, next) => {
+async function renderBlogsPage(req, res, next, forcedView = '') {
+    try {
+        const [{ countries }, blogCats] = await Promise.all([
+            loadCountriesAndGenders(),
+            loadDomainCategories('blogs'),
+        ]);
+        const view = forcedView || '';
+        if (view === 'new' || view === 'edit') {
+            let editBlog = null;
+            if (view === 'edit' && isOid(req.params.id)) {
+                const raw = await BlogPost.findById(req.params.id).populate('authorId', 'firstName lastName username avatarUrl').lean();
+                if (raw) editBlog = formatBlogAsSnginePost(raw);
+            }
+            return res.renderNova('blogs.tpl', {
+                page: 'blogs',
+                view,
+                blog: editBlog,
+                blogs_categories: blogCats,
+                categories: blogCats,
+                page_title: view === 'edit' ? 'Edit Article — Grovia' : 'Write Article — Grovia',
+            });
+        }
+
+        if (view === 'blog') {
+            const lookupId = req.params.id || req.params.slug;
+            const raw = (isOid(lookupId) ? await BlogPost.findById(lookupId).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean() : null)
+                || await BlogPost.findOne({ slug: req.params.slug || lookupId }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean();
+            if (!raw) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Article Not Found — Grovia' }, 404);
+            const blog = formatBlogAsSnginePost(raw);
+            const commentsRaw = await Comment.find({ targetId: raw._id }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').sort({ createdAt: -1 }).limit(30).lean();
+            blog.post_comments = commentsRaw.map((c) => toSngineComment(c, req.user ? String(req.user._id) : null));
+            blog.comments = blog.post_comments.length;
+            blog.comments_count = blog.post_comments.length;
+            blog.comments_formatted = fmtNumShort(blog.post_comments.length);
+            const latestDocs = await BlogPost.find({ _id: { $ne: raw._id } }).populate('authorId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(5).lean();
+            return res.renderNova('blogs.tpl', {
+                page: 'blogs',
+                view: 'blog',
+                blog,
+                post: blog,
+                reading_time: raw.readMinutes || 5,
+                latest_blogs: latestDocs.map(formatBlogAsSnginePost),
+                blogs_categories: blogCats,
+                categories: blogCats,
+                page_title: `${raw.title} — Grovia Blogs`,
+            });
+        }
+
+        const filter = {};
+        let currentCategory = null;
+        if (view === 'manage' && req.user) filter.authorId = req.user._id;
+        else if (view === 'category' && req.params.catId) {
+            currentCategory = blogCats.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug || c.category_url === req.params.catId) || null;
+            if (currentCategory) filter.category = new RegExp(currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            else filter.category = new RegExp(String(req.params.catSlug || req.params.catId).replace(/[-_]+/g, ' '), 'i');
+        }
+        const q = String(req.params.query || req.query.query || '').trim();
+        if (q) {
+            const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ title: re }, { excerpt: re }, { bodyHtml: re }];
+        }
+        const docs = await BlogPost.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').sort({ createdAt: -1 }).limit(40).lean();
+        const rows = docs.map(formatBlogAsSnginePost);
+        return res.renderNova('blogs.tpl', {
+            page: 'blogs',
+            view,
+            query: q,
+            current_category: currentCategory,
+            rows: rows.length ? rows : null,
+            total: rows.length,
+            promoted_blogs: null,
+            blogs_categories: blogCats,
+            categories: blogCats,
+            countries,
+            page_title: currentCategory ? `${currentCategory.category_name} — Grovia Blogs` : 'Blogs — Grovia',
+        });
+    } catch (err) { return next(err); }
+}
+
+router.get('/blogs', (req, res, next) => renderBlogsPage(req, res, next, ''));
+router.get('/blogs/new', requireAuth, (req, res, next) => renderBlogsPage(req, res, next, 'new'));
+router.get('/blogs/edit/:id', requireAuth, (req, res, next) => renderBlogsPage(req, res, next, 'edit'));
+router.get('/blogs/manage', requireAuth, (req, res, next) => renderBlogsPage(req, res, next, 'manage'));
+router.get(['/blogs/search', '/blogs/search/:query'], (req, res, next) => renderBlogsPage(req, res, next, 'search'));
+router.get(['/blogs/category/:catId', '/blogs/category/:catId/:catSlug'], (req, res, next) => renderBlogsPage(req, res, next, 'category'));
+router.get(['/blogs/:id/:slug', '/blogs/:slug'], (req, res, next) => renderBlogsPage(req, res, next, 'blog'));
+
+router.get(['/support', '/support/tickets', '/support/tickets/new', '/support/tickets/:id'], requireAuth, async (req, res, next) => {
     try {
         const tickets = await SupportTicket.find({ userId: req.user._id }).sort({ createdAt: -1 }).limit(40).lean();
-        return res.renderNova('support.tpl', { page: 'support', view: req.params.id ? 'ticket' : '', tickets, page_title: 'Support Center — Grovia' });
+        const view = req.path.endsWith('/new') ? 'new' : (req.params.id ? 'ticket' : '');
+        return res.renderNova('support.tpl', { page: 'support', view, tickets, page_title: 'Support Center — Grovia' });
     } catch (err) { return next(err); }
 });
 
-router.get(['/developers', '/developers/:view', '/developers/:view/:id'], requireAuth, async (req, res, next) => {
+router.get(['/developers', '/developers/apps', '/developers/new', '/developers/edit/:id', '/developers/share', '/developers/:view'], requireAuth, async (req, res, next) => {
     try {
-        const apps = await DeveloperApp.find({ userId: req.user._id }).sort({ createdAt: -1 }).lean();
+        const view = req.path.includes('/edit/') ? 'edit'
+            : (req.path === '/developers/new' ? 'new'
+                : (req.path === '/developers/apps' ? 'apps'
+                    : (req.path === '/developers/share' ? 'share' : (req.params.view || ''))));
+        const [appsDocs, categories] = await Promise.all([
+            DeveloperApp.find({ userId: req.user._id }).sort({ createdAt: -1 }).lean(),
+            loadDomainCategories('apps'),
+        ]);
+        const apps = appsDocs.map((a) => ({
+            app_id: String(a._id),
+            app_auth_id: a.appAuthId,
+            app_auth_secret: a.appAuthSecret,
+            app_name: a.name,
+            app_domain: a.domain,
+            app_redirect_url: a.redirectUrl || '',
+            app_description: a.description || '',
+            app_category_id: a.category || '',
+            app_icon: a.icon || '/images/pwa/icon-192.png',
+            app_date: a.createdAt ? new Date(a.createdAt).toISOString().slice(0, 10) : '',
+        }));
+        const editApp = view === 'edit' && req.params.id
+            ? apps.find((a) => a.app_auth_id === req.params.id || a.app_id === req.params.id) || null
+            : null;
         return res.renderNova('developers.tpl', {
             page: 'developers',
-            view: req.params.view || '',
-            apps: apps.map((a) => ({ app_id: String(a._id), app_auth_id: a.appAuthId, app_auth_secret: a.appAuthSecret, app_name: a.name, app_domain: a.domain, app_icon: a.icon || '/images/pwa/icon-192.png' })),
+            view,
+            apps: apps.length ? apps : null,
+            app: editApp,
+            categories,
             page_title: 'Grovia Developers',
         });
     } catch (err) { return next(err); }
@@ -909,13 +1849,28 @@ router.get('/api/oauth', requireAuth, async (req, res) => {
 
 router.get(['/directory', '/directory/:view'], async (req, res, next) => {
     try {
-        const [users, pages, groups, events] = await Promise.all([
-            User.find({ status: 'active' }).limit(20).lean(),
-            Page.find().limit(20).lean(),
-            Group.find().limit(20).lean(),
-            Event.find().limit(20).lean(),
+        const view = req.params.view || '';
+        const [users, pages, groups, events, posts] = await Promise.all([
+            User.find({ status: 'active' }).limit(24).lean(),
+            Page.find().limit(24).lean(),
+            Group.find().limit(24).lean(),
+            Event.find().limit(24).lean(),
+            view === 'posts' ? getNewsfeedPosts(req, { limit: 20 }) : Promise.resolve([]),
         ]);
-        return res.renderNova('directory.tpl', { page: 'directory', view: req.params.view || '', rows: users.map((u) => toSngineUser(u)), pages, groups, events, page_title: 'Directory — Grovia' });
+        let rows = users.map((u) => toSngineUser(u));
+        if (view === 'pages') rows = pages.map((p) => mapPageDoc(p));
+        else if (view === 'groups') rows = groups.map((g) => mapGroupDoc(g));
+        else if (view === 'events') rows = events.map((e) => mapEventDoc(e));
+        else if (view === 'posts') rows = posts;
+        return res.renderNova('directory.tpl', {
+            page: 'directory',
+            view,
+            rows: rows.length ? rows : null,
+            pages: pages.map((p) => mapPageDoc(p)),
+            groups: groups.map((g) => mapGroupDoc(g)),
+            events: events.map((e) => mapEventDoc(e)),
+            page_title: 'Directory — Grovia',
+        });
     } catch (err) { return next(err); }
 });
 
@@ -945,26 +1900,36 @@ router.get('/get-app', (req, res) => {
 router.get('/offline', (req, res) => res.render('offline'));
 
 // =========================================================================
-// 9. ALL 21 USER SETTINGS TABS (/settings, /settings/:view, /settings/:view/:sub_view)
+// 9. ALL 21 USER SETTINGS TABS (Account, Privacy & Security, Membership & Earnings, Tools & Data)
 // =========================================================================
 router.get(['/settings', '/settings/:view', '/settings/:view/:sub_view'], requireAuth, async (req, res, next) => {
     try {
         const view = req.params.view || '';
         const subView = req.params.sub_view || '';
-        const [sessions, blocks, addresses, plans] = await Promise.all([
+        const [{ countries, genders }, sessions, blocks, addresses, plans, invitations, payouts, packages] = await Promise.all([
+            loadCountriesAndGenders(),
             SessionActivity.find({ userId: req.user._id }).sort({ lastSeenAt: -1 }).limit(20).lean(),
             req.user.blockedUserIds?.length ? User.find({ _id: { $in: req.user.blockedUserIds } }).lean() : Promise.resolve([]),
             UserSocialMeta.find({ metaType: 'user_address', userId: req.user._id }).lean(),
             MonetizationPlan.find({ creatorId: req.user._id }).lean(),
+            UserSocialMeta.find({ metaType: 'invitation_code', userId: req.user._id }).sort({ createdAt: -1 }).limit(30).lean(),
+            PayoutRequest.find({ userId: req.user._id }).sort({ createdAt: -1 }).limit(30).lean(),
+            ProPackage.find({ active: true }).sort({ order: 1 }).lean(),
         ]);
+        const myPkg = packages.find((p) => req.user.packageId && String(p._id) === String(req.user.packageId)) || null;
         return res.renderNova('settings.tpl', {
             page: 'settings',
             view,
             sub_view: subView,
+            countries,
+            genders,
             sessions: sessions.map((s) => ({ session_id: String(s._id), user_browser: s.userAgent || 'Browser', user_os: s.device || 'Web', user_ip: s.ip || '', session_date: s.lastSeenAt ? new Date(s.lastSeenAt).toISOString() : '' })),
             blocks: blocks.map((b) => toSngineUser(b)),
             addresses: addresses.map((a) => ({ address_id: String(a._id), address_title: a.title, ...(a.data || {}) })),
-            monetization_plans: plans.map((p) => ({ plan_id: String(p._id), title: p.title, price: p.price, period_num: p.periodNum, period: p.period })),
+            monetization_plans: plans.map((p) => ({ plan_id: String(p._id), title: p.title, price: p.price, period_num: p.periodNum, period: p.period, custom_description: p.customDescription || '' })),
+            invitation_codes: invitations.map((iv) => ({ code: iv.code, status: iv.status, created_date: iv.createdAt ? new Date(iv.createdAt).toISOString().slice(0, 10) : '' })),
+            payments: payouts.map((p) => ({ payment_id: String(p._id), amount: p.amount, method: p.method, method_value: p.methodValue, status: p.status === 'paid' ? 1 : (p.status === 'declined' ? -1 : 0), time: p.createdAt ? new Date(p.createdAt).toISOString().slice(0, 10) : '' })),
+            package: myPkg ? { package_id: String(myPkg._id), name: myPkg.name, price: myPkg.price, period_num: myPkg.periodNum, period: myPkg.period } : null,
             page_title: 'Settings — Grovia',
         });
     } catch (err) { return next(err); }
@@ -981,7 +1946,7 @@ router.get('/llms.txt', (req, res) => {
 });
 router.get('/sitemap.xml', (req, res) => {
     const host = `${req.protocol}://${req.get('host')}`;
-    const urls = ['/', '/people', '/pages', '/groups', '/events', '/jobs', '/courses', '/market', '/forums', '/blogs'];
+    const urls = ['/', '/people', '/pages', '/groups', '/events', '/jobs', '/courses', '/market', '/forums', '/blogs', '/games', '/movies'];
     const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${host}${u}</loc></url>`).join('')}</urlset>`;
     res.type('application/xml').send(xml);
 });
@@ -996,38 +1961,47 @@ async function renderProfileView(req, res, next, usernameParam, viewParam = '') 
         if (!target) return next();
 
         const viewerId = req.user ? String(req.user._id) : null;
-        const rels = await getViewerRelations(viewerId);
-        const { storyUserSet, unviewedStorySet } = await getActiveStories(viewerId);
-        const [posts, followersDocs, followingDocs] = await Promise.all([
+        const [rels, { storyUserSet, unviewedStorySet }, posts, followersDocs, followingDocs, myPages, myGroups, myEvents] = await Promise.all([
+            getViewerRelations(viewerId),
+            getActiveStories(viewerId),
             getNewsfeedPosts(req, { authorId: target._id, view: 'posts_profile' }),
-            Follow.find({ targetType: 'user', targetId: target._id }).populate('followerId', 'firstName lastName username avatarUrl isVerifiedBadge').limit(40).lean(),
+            Follow.find({ targetType: 'user', targetId: target._id }).populate('followerId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').limit(40).lean(),
             Follow.find({ followerId: target._id, targetType: 'user' }).select('targetId').limit(40).lean(),
+            Page.find({ ownerId: target._id }).limit(12).lean(),
+            Group.find({ creatorId: target._id }).limit(12).lean(),
+            Event.find({ creatorId: target._id }).limit(12).lean(),
         ]);
         const followingIds = followingDocs.map((f) => f.targetId).filter(Boolean);
-        const followingUsers = followingIds.length ? await User.find({ _id: { $in: followingIds } }).select('firstName lastName username avatarUrl isVerifiedBadge').lean() : [];
+        const followingUsers = followingIds.length ? await User.find({ _id: { $in: followingIds } }).select('firstName lastName username avatarUrl isVerifiedBadge planTier').lean() : [];
 
         const relOpts = { ...rels, storyUserSet, unviewedStorySet };
+        const baseUser = toSngineUser(target, relOpts);
+        const followersList = followersDocs.filter((f) => f.followerId).map((f) => toSngineUser(f.followerId, relOpts));
+        const followingsList = followingUsers.map((u) => toSngineUser(u, relOpts));
         const profile = {
-            ...toSngineUser(target, relOpts),
-            followers: followersDocs.filter((f) => f.followerId).map((f) => toSngineUser(f.followerId, relOpts)),
-            followings: followingUsers.map((u) => toSngineUser(u, relOpts)),
-            friends: followersDocs.filter((f) => f.followerId).map((f) => toSngineUser(f.followerId, relOpts)),
+            ...baseUser,
+            followers: followersList.length ? followersList : null,
+            followers_count: Math.max(baseUser.followers_count, followersList.length),
+            followings: followingsList.length ? followingsList : null,
+            followings_count: Math.max(baseUser.followings_count, followingsList.length),
+            friends: followersList.length ? followersList : null,
+            friends_count: Math.max(baseUser.friends_count, followersList.length),
             photos: posts.flatMap((p) => p.photos || []).slice(0, 12),
             albums: [],
             videos: posts.filter((p) => p.video).map((p) => p.video),
             reels: posts.filter((p) => p.reel).map((p) => p.reel),
-            pages: [],
-            groups: [],
-            events: [],
+            pages: myPages.map((p) => mapPageDoc(p, new Set(), viewerId)),
+            groups: myGroups.map((g) => mapGroupDoc(g, new Set(), viewerId)),
+            events: myEvents.map((e) => mapEventDoc(e, new Map(), viewerId)),
         };
 
         return res.renderNova('profile.tpl', {
             page: 'profile',
             view: viewParam,
             profile,
-            posts,
+            posts: posts.length ? posts : null,
             pinned_post: posts.find((p) => p.is_pinned) || null,
-            page_title: `${profile.user_fullname} (@${profile.user_name}) — Grovia`,
+            page_title: `${profile.name} (@${profile.user_name}) — Grovia`,
         });
     } catch (err) {
         return next(err);

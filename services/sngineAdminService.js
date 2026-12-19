@@ -45,6 +45,7 @@ const {
     SystemCatalog,
     UserSocialMeta,
 } = require('../models');
+const { formatCountry, isOid } = require('./sngineCoreService');
 
 function getLast12Months() {
     const labels = [];
@@ -65,9 +66,13 @@ function pctDelta(curr, prev) {
     return Math.round(((curr - prev) / prev) * 100);
 }
 
-function formatUserRow(u) {
+function formatUserRow(u, extra = {}) {
     if (!u) return {};
     const fullName = [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member';
+    const bday = u.birthday ? new Date(u.birthday) : null;
+    const validBday = bday && !Number.isNaN(bday.getTime());
+    const wp = Array.isArray(u.workplaces) && u.workplaces[0] ? u.workplaces[0] : {};
+    const ed = Array.isArray(u.educations) && u.educations[0] ? u.educations[0] : {};
     return {
         user_id: String(u._id),
         user_name: u.username,
@@ -97,11 +102,29 @@ function formatUserRow(u) {
         user_market_balance: Number(u.marketBalance || 0),
         user_monetization_balance: Number(u.monetizationBalance || 0),
         user_biography: u.bio || '',
-        user_work_title: u.designation || u.headline || '',
+        user_relationship: u.relationshipStatus || 'none',
+        user_website: u.website || '',
+        user_work_title: u.designation || wp.title || u.headline || '',
+        user_work_place: wp.company || '',
+        user_work_url: wp.url || '',
         user_current_city: u.location || '',
-        user_country: u.geo?.country || 'Nigeria',
-        user_gender: u.gender || '',
-        user_birthdate: u.birthday ? new Date(u.birthday).toISOString().slice(0, 10) : '',
+        user_hometown: u.hometown || '',
+        user_edu_school: ed.school || '',
+        user_edu_major: ed.degree || '',
+        user_edu_class: ed.endYear || '',
+        user_country: extra.countryId || u.country || u.geo?.country || 'Nigeria',
+        user_gender: extra.genderId || u.gender || '',
+        user_birthdate: validBday ? bday.toISOString().slice(0, 10) : '',
+        user_birthdate_parsed: validBday
+            ? { year: bday.getUTCFullYear(), month: bday.getUTCMonth() + 1, day: bday.getUTCDate() }
+            : { year: '', month: '', day: '' },
+        user_chat_enabled: u.privacy?.chatEnabled !== false,
+        user_newsletter_enabled: u.privacy?.newsletterEnabled !== false,
+        user_package: u.packageId ? String(u.packageId) : '',
+        posts_count: extra.postsCount !== undefined ? extra.postsCount : Number(u.postsCount || 0),
+        followers: extra.followersCount !== undefined ? extra.followersCount : Number(u.followersCount || 0),
+        followings: extra.followingCount !== undefined ? extra.followingCount : Number(u.followingCount || 0),
+        friends: extra.friendsCount !== undefined ? extra.friendsCount : Number(u.connectionsCount || 0),
         user_is_founder: Boolean(u.isFounder),
         _raw: u,
     };
@@ -417,6 +440,12 @@ async function getAdminDashboardContext(req, system) {
 
 async function getAdminViewData(req, view, subView, id, system) {
     const attention = await getAdminAttentionCounters();
+    const [genderDocs, countryDocs, currencyDocs, langDocs] = await Promise.all([
+        SystemCatalog.find({ catalogType: 'gender' }).sort({ order: 1 }).lean(),
+        SystemCatalog.find({ catalogType: 'country' }).sort({ order: 1, name: 1 }).lean(),
+        SystemCatalog.find({ catalogType: 'currency' }).sort({ order: 1 }).lean(),
+        SystemCatalog.find({ catalogType: 'language' }).sort({ order: 1 }).lean(),
+    ]);
     const base = {
         ...attention,
         view,
@@ -427,22 +456,13 @@ async function getAdminViewData(req, view, subView, id, system) {
         pager: '',
         total_rows: 0,
         query: String(req.query.query || ''),
-        genders: (await SystemCatalog.find({ catalogType: 'gender' }).sort({ order: 1 }).lean()).map((g, i) => ({
+        genders: genderDocs.map((g, i) => ({
             gender_id: String(g._id),
             gender_name: g.name,
             gender_order: g.order || i + 1,
         })),
-        countries: (await SystemCatalog.find({ catalogType: 'country' }).sort({ order: 1 }).lean()).map((c, i) => ({
-            country_id: String(c._id),
-            country_code: c.code,
-            country_name: c.name,
-            phone_code: c.phoneCode || '+234',
-            country_vat: c.vatPercent || 0,
-            country_order: c.order || i + 1,
-            default: Boolean(c.isDefault),
-            enabled: c.enabled !== false,
-        })),
-        currencies: (await SystemCatalog.find({ catalogType: 'currency' }).sort({ order: 1 }).lean()).map((c) => ({
+        countries: countryDocs.map((c, i) => formatCountry(c, i)),
+        currencies: currencyDocs.map((c) => ({
             currency_id: String(c._id),
             name: c.name,
             code: c.code,
@@ -450,6 +470,16 @@ async function getAdminViewData(req, view, subView, id, system) {
             dir: c.dir || 'left',
             default: Boolean(c.isDefault),
             enabled: c.enabled !== false,
+        })),
+        languages: langDocs.map((l, i) => ({
+            language_id: String(l._id),
+            code: l.code,
+            title: l.name,
+            flag: l.image || '',
+            dir: l.dir || 'LTR',
+            default: Boolean(l.isDefault),
+            enabled: l.enabled !== false,
+            language_order: l.order || i + 1,
         })),
     };
 
@@ -468,15 +498,42 @@ async function getAdminViewData(req, view, subView, id, system) {
             const re = new RegExp(base.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
             filter.$or = [{ firstName: re }, { lastName: re }, { username: re }, { email: re }];
         }
-        if (subView === 'edit' && id) {
-            const u = await User.findById(id).lean().catch(() => null);
-            base.data = formatUserRow(u);
-            base.packages = (await ProPackage.find().sort({ order: 1 }).lean()).map((p) => ({ package_id: String(p._id), name: p.name }));
-            base.user_groups = (await Role.find().lean()).map((r) => ({ user_group_id: String(r._id), user_group_title: r.name }));
+        if (subView === 'edit' && id && isOid(id)) {
+            const [u, postsCount, packages, roles] = await Promise.all([
+                User.findById(id).lean().catch(() => null),
+                Post.countDocuments({ authorId: id }).catch(() => 0),
+                ProPackage.find().sort({ order: 1 }).lean(),
+                Role.find().lean(),
+            ]);
+            if (u) {
+                const matchedGender = base.genders.find((g) => g.gender_name.toLowerCase() === String(u.gender || '').toLowerCase() || g.gender_id === String(u.gender || ''));
+                const userCountryStr = String(u.country || u.geo?.country || 'Nigeria').toLowerCase();
+                const matchedCountry = base.countries.find((c) => c.country_name.toLowerCase() === userCountryStr || c.country_code.toLowerCase() === userCountryStr || c.country_id === userCountryStr);
+                base.data = formatUserRow(u, {
+                    postsCount,
+                    genderId: matchedGender ? matchedGender.gender_id : '',
+                    countryId: matchedCountry ? matchedCountry.country_id : '',
+                });
+            }
+            base.packages = packages.map((p) => ({ package_id: String(p._id), name: p.name, price: p.price }));
+            base.user_groups = roles.map((r) => ({ user_group_id: String(r._id), user_group_title: r.description || r.name }));
             return base;
         }
-        const users = await User.find(filter).sort({ createdAt: -1 }).limit(100).lean();
-        base.rows = users.map(formatUserRow);
+        const [users, totalUsers, bannedCount, deactivatedCount, postCountsAgg] = await Promise.all([
+            User.find(filter).sort({ createdAt: -1 }).limit(100).lean(),
+            User.countDocuments(),
+            User.countDocuments({ status: 'banned' }),
+            User.countDocuments({ status: 'deactivated' }),
+            Post.aggregate([{ $group: { _id: '$authorId', count: { $sum: 1 } } }]).catch(() => []),
+        ]);
+        const postsCountMap = new Map(postCountsAgg.map((r) => [String(r._id), r.count]));
+        base.insights = {
+            users: totalUsers,
+            pending: 0,
+            not_activated: deactivatedCount,
+            banned: bannedCount,
+        };
+        base.rows = users.map((u) => formatUserRow(u, { postsCount: postsCountMap.get(String(u._id)) ?? Number(u.postsCount || 0) }));
         base.total_rows = await User.countDocuments(filter);
         return base;
     }
@@ -505,54 +562,170 @@ async function getAdminViewData(req, view, subView, id, system) {
     }
 
     if (view === 'pages') {
+        const catDocs = await SystemCatalog.find({ catalogType: 'category', domain: 'pages' }).sort({ order: 1 }).lean();
+        const categories = catDocs.map(formatCategoryRow);
         if (subView === 'categories' || subView === 'add_category' || subView === 'edit_category') {
-            const cats = await SystemCatalog.find({ catalogType: 'category', domain: 'pages' }).sort({ order: 1 }).lean();
-            base.rows = cats.map(formatCategoryRow);
-            base.categories = base.rows;
+            base.rows = categories;
+            base.categories = categories;
+            base.next_order = categories.length + 1;
+            if (subView === 'edit_category' && id && isOid(id)) {
+                const c = catDocs.find((x) => String(x._id) === String(id));
+                if (c) base.data = { ...formatCategoryRow(c), categories };
+            }
             return base;
         }
-        const pages = await Page.find().populate('ownerId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(80).lean();
+        if (subView === 'edit_page' && id && isOid(id)) {
+            const p = await Page.findById(id).populate('ownerId', 'firstName lastName username avatarUrl').lean().catch(() => null);
+            if (p) {
+                const matchedCat = categories.find((c) => c.category_name.toLowerCase() === String(p.category || '').toLowerCase());
+                const matchedCountry = base.countries.find((c) => c.country_name.toLowerCase() === String(p.country || 'Nigeria').toLowerCase());
+                const matchedLang = base.languages.find((l) => l.title.toLowerCase() === String(p.locale || 'English').toLowerCase());
+                base.data = {
+                    page_id: String(p._id),
+                    page_name: p.slug,
+                    page_title: p.displayName || p.pageName || p.name || 'Page',
+                    page_picture: p.avatarUrl || '/nova/images/blank/blank_page.png',
+                    page_cover: p.coverUrl || '/images/bg/02.jpg',
+                    page_likes: p.followersCount || 0,
+                    page_verified: Boolean(p.isVerified),
+                    page_tips_enabled: true,
+                    page_messages_enabled: true,
+                    page_date: p.createdAt ? new Date(p.createdAt).toISOString().slice(0, 10) : '',
+                    page_category: matchedCat ? matchedCat.category_id : '',
+                    page_company: p.displayName || p.pageName || '',
+                    page_phone: p.phone || '',
+                    page_website: p.websiteUrl || '',
+                    page_location: p.location || '',
+                    page_country: matchedCountry ? matchedCountry.country_id : '',
+                    page_language: matchedLang ? matchedLang.language_id : '',
+                    page_description: p.about || '',
+                    categories,
+                    countries: base.countries,
+                    can_monetize_content: true,
+                    user_id: p.ownerId ? String(p.ownerId._id) : '',
+                    user_name: p.ownerId?.username || '',
+                    user_firstname: p.ownerId?.firstName || '',
+                    user_lastname: p.ownerId?.lastName || '',
+                    user_picture: p.ownerId?.avatarUrl || '/images/avatar/placeholder.jpg',
+                };
+            }
+            return base;
+        }
+        const filter = {};
+        if (base.query) {
+            const re = new RegExp(base.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ displayName: re }, { pageName: re }, { slug: re }];
+        }
+        const pages = await Page.find(filter).populate('ownerId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(80).lean();
+        base.insights = {
+            pages: pages.length,
+            pages_verified: pages.filter((p) => p.isVerified).length,
+            pages_likes: pages.reduce((s, p) => s + (Number(p.followersCount) || 0), 0),
+        };
         base.rows = pages.map((p) => ({
             page_id: String(p._id),
             page_name: p.slug,
-            page_title: p.name,
-            page_picture: p.avatarUrl || '/images/logo/08.svg',
+            page_title: p.displayName || p.pageName || p.name || 'Page',
+            page_picture: p.avatarUrl || '/nova/images/blank/blank_page.png',
             page_likes: p.followersCount || 0,
             page_verified: Boolean(p.isVerified),
-            user_fullname: p.ownerId ? `${p.ownerId.firstName} ${p.ownerId.lastName}`.trim() : 'Member',
+            user_fullname: p.ownerId ? `${p.ownerId.firstName || ''} ${p.ownerId.lastName || ''}`.trim() : 'Member',
+            user_firstname: p.ownerId?.firstName || 'Member',
+            user_lastname: p.ownerId?.lastName || '',
             user_name: p.ownerId?.username || '',
+            user_picture: p.ownerId?.avatarUrl || '/images/avatar/placeholder.jpg',
         }));
         return base;
     }
 
     if (view === 'groups') {
+        const catDocs = await SystemCatalog.find({ catalogType: 'category', domain: 'groups' }).sort({ order: 1 }).lean();
+        const categories = catDocs.map(formatCategoryRow);
         if (subView === 'categories' || subView === 'add_category' || subView === 'edit_category') {
-            const cats = await SystemCatalog.find({ catalogType: 'category', domain: 'groups' }).sort({ order: 1 }).lean();
-            base.rows = cats.map(formatCategoryRow);
-            base.categories = base.rows;
+            base.rows = categories;
+            base.categories = categories;
+            base.next_order = categories.length + 1;
+            if (subView === 'edit_category' && id && isOid(id)) {
+                const c = catDocs.find((x) => String(x._id) === String(id));
+                if (c) base.data = { ...formatCategoryRow(c), categories };
+            }
             return base;
         }
-        const groups = await Group.find().populate('creatorId', 'firstName lastName username').sort({ createdAt: -1 }).limit(80).lean();
+        if (subView === 'edit_group' && id && isOid(id)) {
+            const g = await Group.findById(id).populate('creatorId', 'firstName lastName username avatarUrl').lean().catch(() => null);
+            if (g) {
+                const matchedCat = categories.find((c) => c.category_name.toLowerCase() === String(g.category || '').toLowerCase());
+                const matchedCountry = base.countries.find((c) => c.country_name.toLowerCase() === String(g.country || 'Nigeria').toLowerCase());
+                const matchedLang = base.languages.find((l) => l.title.toLowerCase() === String(g.locale || 'English').toLowerCase());
+                base.data = {
+                    group_id: String(g._id),
+                    group_name: g.slug,
+                    group_title: g.name,
+                    group_picture: g.avatarUrl || '/nova/images/blank/blank_group.png',
+                    group_cover: g.coverUrl || '/images/bg/01.jpg',
+                    group_privacy: g.privacy === 'private' ? 'closed' : (g.privacy || 'public'),
+                    group_members: g.membersCount || 0,
+                    group_date: g.createdAt ? new Date(g.createdAt).toISOString().slice(0, 10) : '',
+                    group_category: matchedCat ? matchedCat.category_id : '',
+                    group_country: matchedCountry ? matchedCountry.country_id : '',
+                    group_language: matchedLang ? matchedLang.language_id : '',
+                    group_description: g.description || '',
+                    group_chatbox_enabled: g.chatboxEnabled !== false,
+                    categories,
+                    countries: base.countries,
+                    can_monetize_content: true,
+                    user_id: g.creatorId ? String(g.creatorId._id) : '',
+                    user_name: g.creatorId?.username || '',
+                    user_firstname: g.creatorId?.firstName || '',
+                    user_lastname: g.creatorId?.lastName || '',
+                    user_picture: g.creatorId?.avatarUrl || '/images/avatar/placeholder.jpg',
+                };
+            }
+            return base;
+        }
+        const filter = {};
+        if (base.query) {
+            const re = new RegExp(base.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ name: re }, { slug: re }];
+        }
+        const groups = await Group.find(filter).populate('creatorId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(80).lean();
+        base.insights = {
+            groups: groups.length,
+            public: groups.filter((g) => !g.privacy || g.privacy === 'public').length,
+            closed: groups.filter((g) => g.privacy === 'closed' || g.privacy === 'private').length,
+            secret: groups.filter((g) => g.privacy === 'secret').length,
+        };
         base.rows = groups.map((g) => ({
             group_id: String(g._id),
             group_name: g.slug,
             group_title: g.name,
-            group_picture: g.avatarUrl || '/images/logo/08.svg',
-            group_privacy: g.privacy || 'public',
+            group_picture: g.avatarUrl || '/nova/images/blank/blank_group.png',
+            group_privacy: g.privacy === 'private' ? 'closed' : (g.privacy || 'public'),
             group_members: g.membersCount || 0,
-            user_fullname: g.creatorId ? `${g.creatorId.firstName} ${g.creatorId.lastName}`.trim() : 'Member',
+            user_fullname: g.creatorId ? `${g.creatorId.firstName || ''} ${g.creatorId.lastName || ''}`.trim() : 'Member',
+            user_firstname: g.creatorId?.firstName || 'Member',
+            user_lastname: g.creatorId?.lastName || '',
+            user_name: g.creatorId?.username || '',
+            user_picture: g.creatorId?.avatarUrl || '/images/avatar/placeholder.jpg',
         }));
         return base;
     }
 
     if (view === 'events') {
+        const catDocs = await SystemCatalog.find({ catalogType: 'category', domain: 'events' }).sort({ order: 1 }).lean();
+        const categories = catDocs.map(formatCategoryRow);
         if (subView === 'categories' || subView === 'add_category' || subView === 'edit_category') {
-            const cats = await SystemCatalog.find({ catalogType: 'category', domain: 'events' }).sort({ order: 1 }).lean();
-            base.rows = cats.map(formatCategoryRow);
-            base.categories = base.rows;
+            base.rows = categories;
+            base.categories = categories;
+            base.next_order = categories.length + 1;
+            if (subView === 'edit_category' && id && isOid(id)) {
+                const c = catDocs.find((x) => String(x._id) === String(id));
+                if (c) base.data = { ...formatCategoryRow(c), categories };
+            }
             return base;
         }
-        const events = await Event.find().populate('creatorId', 'firstName lastName username').sort({ createdAt: -1 }).limit(80).lean();
+        const events = await Event.find().populate('creatorId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(80).lean();
+        base.insights = { events: events.length, public: events.length, closed: 0, secret: 0 };
         base.rows = events.map((e) => ({
             event_id: String(e._id),
             event_title: e.title,
@@ -561,8 +734,38 @@ async function getAdminViewData(req, view, subView, id, system) {
             event_interested: e.interestedCount || 0,
             event_going: e.goingCount || 0,
             event_start_date: e.startDate || '',
-            user_fullname: e.creatorId ? `${e.creatorId.firstName} ${e.creatorId.lastName}`.trim() : 'Member',
+            user_fullname: e.creatorId ? `${e.creatorId.firstName || ''} ${e.creatorId.lastName || ''}`.trim() : 'Member',
+            user_firstname: e.creatorId?.firstName || 'Member',
+            user_lastname: e.creatorId?.lastName || '',
+            user_name: e.creatorId?.username || '',
+            user_picture: e.creatorId?.avatarUrl || '/images/avatar/placeholder.jpg',
         }));
+        if (subView === 'edit_event' && id && isOid(id)) {
+            const e = await Event.findById(id).populate('creatorId', 'firstName lastName username avatarUrl').lean().catch(() => null);
+            if (e) {
+                const matchedCat = categories.find((c) => c.category_name.toLowerCase() === String(e.category || '').toLowerCase());
+                base.data = {
+                    event_id: String(e._id),
+                    event_title: e.title,
+                    event_cover: e.coverUrl || '/images/events/01.jpg',
+                    event_privacy: 'public',
+                    event_location: e.location || '',
+                    event_start_date: e.startDate || '',
+                    event_end_date: e.endDate || '',
+                    event_description: e.description || '',
+                    event_category: matchedCat ? matchedCat.category_id : '',
+                    event_interested: e.interestedCount || 0,
+                    event_going: e.goingCount || 0,
+                    categories,
+                    countries: base.countries,
+                    user_id: e.creatorId ? String(e.creatorId._id) : '',
+                    user_name: e.creatorId?.username || '',
+                    user_firstname: e.creatorId?.firstName || '',
+                    user_lastname: e.creatorId?.lastName || '',
+                    user_picture: e.creatorId?.avatarUrl || '/images/avatar/placeholder.jpg',
+                };
+            }
+        }
         return base;
     }
 
@@ -677,19 +880,40 @@ async function getAdminViewData(req, view, subView, id, system) {
     }
 
     if (view === 'blogs') {
-        if (subView === 'categories') {
-            base.rows = (await SystemCatalog.find({ catalogType: 'category', domain: 'blogs' }).sort({ order: 1 }).lean()).map(formatCategoryRow);
+        const catDocs = await SystemCatalog.find({ catalogType: 'category', domain: 'blogs' }).sort({ order: 1 }).lean();
+        const categories = catDocs.map(formatCategoryRow);
+        if (subView === 'categories' || subView === 'add_category' || subView === 'edit_category') {
+            base.rows = categories;
+            base.categories = categories;
+            base.next_order = categories.length + 1;
+            if (subView === 'edit_category' && id && isOid(id)) {
+                const c = catDocs.find((x) => String(x._id) === String(id));
+                if (c) base.data = { ...formatCategoryRow(c), categories };
+            }
             return base;
         }
-        const blogs = await BlogPost.find().populate('authorId', 'firstName lastName username').sort({ createdAt: -1 }).limit(80).lean();
-        base.rows = blogs.map((b) => ({
-            post_id: String(b._id),
-            title: b.title,
-            category_name: b.category || 'General',
-            views: b.viewsCount || 0,
-            time: b.createdAt ? new Date(b.createdAt).toISOString().slice(0, 10) : '',
-            user_fullname: b.authorId ? `${b.authorId.firstName} ${b.authorId.lastName}`.trim() : 'Member',
-        }));
+        const blogs = await BlogPost.find().populate('authorId', 'firstName lastName username avatarUrl').sort({ createdAt: -1 }).limit(80).lean();
+        base.insights = {
+            blogs: blogs.length,
+            categories: categories.length,
+            comments: blogs.reduce((s, b) => s + (Number(b.commentsCount) || 0), 0),
+            reactions: blogs.reduce((s, b) => s + (Number(b.likesCount) || 0), 0),
+        };
+        base.rows = blogs.map((b) => {
+            const authorName = b.authorId ? `${b.authorId.firstName || ''} ${b.authorId.lastName || ''}`.trim() || b.authorId.username : 'Member';
+            return {
+                post_id: String(b._id),
+                title: b.title,
+                blog_title_url: b.slug || String(b._id),
+                blog_author_name: authorName,
+                blog_author_url: b.authorId ? `/${b.authorId.username}` : '/',
+                blog_author_picture: b.authorId?.avatarUrl || '/images/avatar/placeholder.jpg',
+                category_name: b.category || 'General',
+                views: b.viewsCount || 0,
+                time: b.createdAt ? new Date(b.createdAt).toISOString().slice(0, 10) : '',
+                user_fullname: authorName,
+            };
+        });
         return base;
     }
 
@@ -842,6 +1066,7 @@ async function getAdminViewData(req, view, subView, id, system) {
             genre_description: g.description || '',
             genre_order: g.order || i + 1,
         }));
+        base.next_order = base.genres.length + 1;
         if (subView === 'genres') {
             base.rows = base.genres;
             return base;
@@ -855,12 +1080,15 @@ async function getAdminViewData(req, view, subView, id, system) {
         base.insights = {
             movies: movies.length,
             genres: genreDocs.length,
+            paid: movies.filter((m) => m.isPaid).length,
+            free: movies.filter((m) => !m.isPaid).length,
             views: movies.reduce((s, m) => s + (Number(m.views) || 0), 0),
         };
         base.rows = movies.map((m) => ({
             movie_id: String(m._id),
             title: m.title,
             title_url: m.slug || String(m._id),
+            movie_url: `/movie/${m._id}/${m.slug || m._id}`,
             poster: m.poster || '/images/events/02.jpg',
             release_year: m.releaseYear || 2026,
             duration: m.duration || 0,
@@ -869,9 +1097,13 @@ async function getAdminViewData(req, view, subView, id, system) {
             price: m.price || 0,
             genres_list: (m.genres || []).map((name) => ({ genre_name: name })),
         }));
-        if (subView === 'edit' && id) {
+        if ((subView === 'edit' || subView === 'edit_movie') && id && isOid(id)) {
             const m = await Movie.findById(id).lean().catch(() => null);
             if (m) {
+                const genreIds = (m.genres || []).map((gn) => {
+                    const hit = base.genres.find((g) => g.genre_name.toLowerCase() === String(gn).toLowerCase() || g.genre_id === String(gn));
+                    return hit ? hit.genre_id : String(gn);
+                });
                 base.data = {
                     movie_id: String(m._id),
                     title: m.title,
@@ -879,12 +1111,15 @@ async function getAdminViewData(req, view, subView, id, system) {
                     source_url: m.source || '',
                     source_type: m.sourceType || 'youtube',
                     poster: m.poster || '',
+                    cover: m.poster || '',
                     stars: m.stars || '',
                     release_year: m.releaseYear || 2026,
                     duration: m.duration || 0,
                     is_paid: Boolean(m.isPaid),
                     price: m.price || 0,
-                    genres: m.genres || [],
+                    available_for: 0,
+                    genres: genreIds,
+                    movies_genres: base.genres,
                 };
             }
         }
@@ -899,6 +1134,7 @@ async function getAdminViewData(req, view, subView, id, system) {
             genre_description: g.description || '',
             genre_order: g.order || i + 1,
         }));
+        base.next_order = base.genres.length + 1;
         if (subView === 'genres') {
             base.rows = base.genres;
             return base;
@@ -922,18 +1158,24 @@ async function getAdminViewData(req, view, subView, id, system) {
             title_url: g.slug || String(g._id),
             thumbnail: g.thumbnail || '/images/post/4by3/01.jpg',
             source: g.source || '',
+            players: (g.players || []).length,
             genres_list: (g.genres || []).map((name) => ({ genre_name: name })),
         }));
-        if (subView === 'edit' && id) {
+        if (subView === 'edit' && id && isOid(id)) {
             const g = await Game.findById(id).lean().catch(() => null);
             if (g) {
+                const genreIds = (g.genres || []).map((gn) => {
+                    const hit = base.genres.find((x) => x.genre_name.toLowerCase() === String(gn).toLowerCase() || x.genre_id === String(gn));
+                    return hit ? hit.genre_id : String(gn);
+                });
                 base.data = {
                     game_id: String(g._id),
                     title: g.title,
                     description: g.description || '',
                     source: g.source || '',
                     thumbnail: g.thumbnail || '',
-                    genres: g.genres || [],
+                    genres: genreIds,
+                    games_genres: base.genres,
                 };
             }
         }
@@ -971,9 +1213,85 @@ async function getAdminViewData(req, view, subView, id, system) {
         return base;
     }
 
-    if (view === 'countries') { base.rows = base.countries; return base; }
-    if (view === 'currencies') { base.rows = base.currencies; return base; }
-    if (view === 'genders') { base.rows = base.genders; return base; }
+    if (view === 'countries') {
+        base.rows = base.countries;
+        base.next_order = base.countries.length + 1;
+        if (subView === 'edit' && id) {
+            const found = base.countries.find((c) => c.country_id === String(id));
+            if (found) base.data = found;
+        }
+        return base;
+    }
+    if (view === 'currencies') {
+        base.rows = base.currencies;
+        if (subView === 'edit' && id) {
+            const found = base.currencies.find((c) => c.currency_id === String(id));
+            if (found) base.data = found;
+        }
+        return base;
+    }
+    if (view === 'genders') {
+        base.rows = base.genders;
+        base.next_order = base.genders.length + 1;
+        if (subView === 'edit' && id) {
+            const found = base.genders.find((g) => g.gender_id === String(id));
+            if (found) base.data = found;
+        }
+        return base;
+    }
+    if (view === 'dating') {
+        if (subView === 'interests' || subView === 'add_interest' || subView === 'edit_interest') {
+            const intDocs = await SystemCatalog.find({ catalogType: 'dating_interest' }).sort({ order: 1, name: 1 }).lean();
+            base.rows = intDocs.map((it, idx) => ({
+                interest_id: String(it._id),
+                title: it.name,
+                icon: it.image || it.symbol || '✨',
+                interest_order: it.order || idx + 1,
+            }));
+            base.next_order = base.rows.length + 1;
+            if (subView === 'edit_interest' && id) {
+                const found = base.rows.find((r) => r.interest_id === String(id));
+                if (found) base.data = found;
+            }
+            return base;
+        }
+        if (subView === 'members' || subView === 'edit_member') {
+            const dps = await DatingProfile.find().populate('userId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ updatedAt: -1 }).limit(80).lean();
+            base.rows = dps.filter((d) => d.userId).map((d) => ({
+                user_id: String(d.userId._id),
+                user_name: d.userId.username,
+                user_firstname: d.userId.firstName || '',
+                user_lastname: d.userId.lastName || '',
+                user_picture: d.userId.avatarUrl || '/images/avatar/placeholder.jpg',
+                user_verified: Boolean(d.userId.isVerifiedBadge),
+                status: d.active === false ? 'paused' : 'active',
+                city: d.city || 'Lagos',
+                matches_count: (d.matches || []).length,
+            }));
+            if (subView === 'edit_member' && id) {
+                const found = dps.find((d) => d.userId && String(d.userId._id) === String(id));
+                if (found) {
+                    base.data = {
+                        user_id: String(found.userId._id),
+                        user_name: found.userId.username,
+                        user_firstname: found.userId.firstName || '',
+                        user_lastname: found.userId.lastName || '',
+                        user_picture: found.userId.avatarUrl || '/images/avatar/placeholder.jpg',
+                        user_verified: Boolean(found.userId.isVerifiedBadge),
+                        status: found.active === false ? 'paused' : 'active',
+                        bio: found.bio || '',
+                        min_age: found.minAge || 18,
+                        max_age: found.maxAge || 50,
+                        city: found.city || '',
+                        photos: (found.photos || []).map((p) => ({ photo_id: String(p._id || ''), url: typeof p === 'string' ? p : p.url, status: 'approved' })),
+                    };
+                }
+            }
+            return base;
+        }
+        base.rows = [];
+        return base;
+    }
 
     if (view === 'languages') {
         const langs = await SystemCatalog.find({ catalogType: 'language' }).sort({ order: 1 }).lean();
@@ -1000,21 +1318,32 @@ async function getAdminViewData(req, view, subView, id, system) {
     if (view === 'static' || view === 'announcements' || view === 'widgets') {
         const mapType = { static: 'static_page', announcements: 'announcement', widgets: 'widget' };
         const items = await StaticPage.find({ itemType: mapType[view] }).sort({ order: 1, createdAt: -1 }).lean();
-        base.rows = items.map((it) => ({
+        base.rows = items.map((it, idx) => ({
             page_id: String(it._id),
             announcement_id: String(it._id),
             widget_id: String(it._id),
             page_url: it.url,
+            url: `/static/${it.url}`,
             page_title: it.title,
+            page_text: it.text || '',
+            page_in_footer: it.inFooter !== false,
+            page_in_sidebar: Boolean(it.inSidebar),
+            page_is_redirect: false,
+            page_icon: '',
             title: it.title,
             name: it.title,
             type: it.announcementType,
             place: it.place,
             code: it.code,
-            page_order: it.order,
+            page_order: it.order || idx + 1,
             start_date: it.startDate ? new Date(it.startDate).toISOString().slice(0, 10) : '',
             end_date: it.endDate ? new Date(it.endDate).toISOString().slice(0, 10) : '',
         }));
+        base.next_order = base.rows.length + 1;
+        if (subView === 'edit' && id) {
+            const found = base.rows.find((r) => r.page_id === String(id));
+            if (found) base.data = found;
+        }
         return base;
     }
 

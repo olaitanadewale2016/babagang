@@ -19,6 +19,7 @@ const {
     Event,
     EventRsvp,
     CelebrationWish,
+    SystemCatalog,
 } = require('../../models');
 const { isOid, toSngineUser, getViewerRelations } = require('../../services/sngineCoreService');
 const { hasMinRole } = require('../../config/permissions');
@@ -189,7 +190,22 @@ async function handleUsersAjax(req, res) {
                 } else if (edit === 'basic') {
                     if (body.first_name) u.firstName = String(body.first_name).trim();
                     if (body.last_name !== undefined) u.lastName = String(body.last_name).trim();
-                    if (body.gender !== undefined) u.gender = String(body.gender);
+                    if (body.gender !== undefined) {
+                        let gVal = String(body.gender || '').trim();
+                        if (isOid(gVal)) {
+                            const gDoc = await SystemCatalog.findById(gVal).select('name').lean();
+                            if (gDoc && gDoc.name) gVal = gDoc.name;
+                        }
+                        if (gVal && gVal !== 'none') u.gender = gVal;
+                    }
+                    if (body.country !== undefined) {
+                        let cVal = String(body.country || '').trim();
+                        if (isOid(cVal)) {
+                            const cDoc = await SystemCatalog.findById(cVal).select('name').lean();
+                            if (cDoc && cDoc.name) cVal = cDoc.name;
+                        }
+                        if (cVal && cVal !== 'none') u.country = cVal;
+                    }
                     if (body.relationship !== undefined) u.relationshipStatus = String(body.relationship);
                     if (body.biography !== undefined) u.bio = String(body.biography);
                     if (body.website !== undefined) u.website = String(body.website);
@@ -273,18 +289,41 @@ async function handleUsersAjax(req, res) {
             case 'mentions':
             case 'tagify':
             case 'search': {
-                const q = String(body.query || '').trim();
-                const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-                const list = await User.find(q ? { $or: [{ firstName: re }, { lastName: re }, { username: re }] } : {}).limit(12).lean();
+                const q = String(body.query || body.term || '').trim();
+                const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
+                let skippedIds = [];
+                if (body.skipped_ids) {
+                    try { skippedIds = JSON.parse(String(body.skipped_ids)).filter(isOid); } catch {}
+                }
+                const filter = {};
+                if (re) filter.$or = [{ firstName: re }, { lastName: re }, { username: re }];
+                if (skippedIds.length) filter._id = { $nin: skippedIds };
+                const list = await User.find(filter).limit(12).lean();
                 const users = list.map((u) => ({
                     id: String(u._id),
                     user_id: String(u._id),
+                    user_name: u.username,
                     username: u.username,
-                    value: `${u.firstName} ${u.lastName}`.trim() || u.username,
-                    name: `${u.firstName} ${u.lastName}`.trim() || u.username,
+                    user_firstname: u.firstName || '',
+                    user_lastname: u.lastName || '',
+                    user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
+                    value: `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.username,
+                    name: `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.username,
                     avatar: u.avatarUrl || '/images/avatar/placeholder.jpg',
                 }));
-                if (action === 'mentions' || action === 'tagify') return res.json({ list: users, users });
+                if (action === 'autocomplete') {
+                    const html = users.length
+                        ? res.renderNovaHtml('ajax.autocomplete.tpl', { users, type: body.type || 'single' })
+                        : '';
+                    return res.json({ autocomplete: html, data: users, users });
+                }
+                if (action === 'tagify') {
+                    // user.js line 1089 runs JSON.parse(response.list)!
+                    return res.json({ list: JSON.stringify(users) });
+                }
+                if (action === 'mentions') {
+                    return res.json({ list: users, users });
+                }
                 return res.json({ data: users, users });
             }
 
@@ -416,24 +455,86 @@ async function handleUsersAjax(req, res) {
 
             case 'merits': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
+                if (body.do === 'publish') {
+                    const catDocs = await SystemCatalog.find({ catalogType: 'category', domain: 'merits' }).sort({ order: 1, name: 1 }).lean();
+                    const merits_categories = catDocs.map((c) => ({
+                        category_id: String(c._id),
+                        category_name: c.name,
+                        category_description: c.description || '',
+                    }));
+                    const modal = res.renderNovaHtml('ajax.merits.publisher.tpl', {
+                        merits_categories,
+                        category_id: body.category_id || '',
+                    });
+                    return res.json({ modal });
+                }
                 if (body.do === 'send') {
-                    const recipients = Array.isArray(body.recipients) ? body.recipients.filter(isOid) : (isOid(body.recipient_id) ? [body.recipient_id] : []);
+                    const rawRecip = body.recepients || body.recipients || body.recipient_id || [];
+                    let recipients = [];
+                    if (Array.isArray(rawRecip)) {
+                        recipients = rawRecip.map((r) => (typeof r === 'object' && r ? String(r.id || r.user_id || '') : String(r))).filter(isOid);
+                    } else if (typeof rawRecip === 'string' && rawRecip.trim()) {
+                        try {
+                            const parsed = JSON.parse(rawRecip);
+                            if (Array.isArray(parsed)) {
+                                recipients = parsed.map((r) => (typeof r === 'object' && r ? String(r.id || r.user_id || '') : String(r))).filter(isOid);
+                            }
+                        } catch {
+                            if (isOid(rawRecip.trim())) recipients = [rawRecip.trim()];
+                        }
+                    }
+                    if (!recipients.length) {
+                        return res.json({ error: true, message: 'Please select at least one member to send a merit to.' });
+                    }
+                    let catName = String(body.category || 'Helpful Mentor').trim();
+                    if (isOid(catName)) {
+                        const cDoc = await SystemCatalog.findById(catName).select('name').lean();
+                        if (cDoc && cDoc.name) catName = cDoc.name;
+                    }
                     await Merit.create({
                         senderId: viewer._id,
                         recipientIds: recipients,
-                        category: String(body.category || 'Helpful Mentor'),
-                        message: String(body.message || ''),
+                        category: catName,
+                        message: String(body.message || '').trim(),
+                        imageUrl: String(body.image || ''),
                     });
-                    return res.json({ success: true, message: 'Merit sent!' });
+                    for (const rid of recipients) {
+                        if (rid !== String(viewer._id)) {
+                            await Notification.create({
+                                recipientId: rid,
+                                latestActorId: viewer._id,
+                                actorIds: [viewer._id],
+                                type: 'celebration',
+                                message: `${viewer.firstName} sent you a "${catName}" merit!`,
+                                actionUrl: '/merits',
+                            }).catch(() => {});
+                        }
+                    }
+                    return res.json({ success: true, message: 'Merit sent successfully!', callback: 'window.location.reload();' });
                 }
                 return res.json({ ok: true });
             }
 
             case 'gifts': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
-                if (body.do === 'send' && isOid(body.gift_id) && isOid(body.uid)) {
-                    await Gift.updateOne({ _id: body.gift_id }, { $push: { sentRecords: { fromUserId: viewer._id, toUserId: body.uid } } });
-                    return res.json({ success: true, message: 'Gift sent!' });
+                const giftId = String(body.gift || body.gift_id || '');
+                const targetUid = String(body.uid || body.user_id || '');
+                if (body.do === 'send') {
+                    if (!isOid(giftId)) return res.json({ error: true, message: 'Please select a gift to send.' });
+                    if (!isOid(targetUid)) return res.json({ error: true, message: 'Recipient not found.' });
+                    const gift = await Gift.findById(giftId);
+                    if (!gift) return res.json({ error: true, message: 'Gift not found.' });
+                    gift.sentRecords.push({ fromUserId: viewer._id, toUserId: targetUid, sentAt: new Date() });
+                    await gift.save();
+                    await Notification.create({
+                        recipientId: targetUid,
+                        latestActorId: viewer._id,
+                        actorIds: [viewer._id],
+                        type: 'celebration',
+                        message: `${viewer.firstName} sent you a gift!`,
+                        actionUrl: `/${viewer.username}`,
+                    }).catch(() => {});
+                    return res.json({ success: true, message: 'Gift sent successfully!' });
                 }
                 const gifts = await Gift.find().lean();
                 return res.json({ gifts });

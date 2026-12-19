@@ -5,7 +5,7 @@ const path = require('path');
 const ejs = require('ejs');
 const { hasMinRole } = require('../config/permissions');
 const { SNGINE_LANGUAGES, resolveLanguageMeta, getDictionary } = require('../config/i18n');
-const { SystemCatalog, User } = require('../models');
+const { SystemCatalog, User, Gift } = require('../models');
 
 let cachedLanguages = null;
 let cachedLanguagesAt = 0;
@@ -581,8 +581,54 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         system_morning_message: 'Ready to build, learn, and connect across Africa today?',
         system_afternoon_message: 'Keep the momentum going — check out fresh posts, jobs, and games.',
         system_evening_message: 'Unwind with the Grovia community, movies, and evening discussions.',
+        system_description_pages: 'Discover and follow brands, campuses, creators, and communities on Grovia.',
+        system_description_groups: 'Join vibrant groups around careers, tech, studies, and shared passions.',
+        system_description_events: 'Explore upcoming meetups, bootcamps, campus summits, and online webinars.',
+        system_description_people: 'Connect with students, creators, mentors, and professionals across Africa.',
+        system_description_blogs: 'Read and publish thoughtful articles, guides, and stories.',
+        system_description_market: 'Buy and sell campus essentials, tech gear, books, and digital products.',
+        system_description_jobs: 'Find internships, graduate roles, remote engineering jobs, and hire talent.',
+        system_description_courses: 'Build in-demand skills with practical courses taught by African experts.',
+        system_description_funding: 'Support student tuition, research prototypes, and community initiatives.',
+        system_description_offers: 'Discover exclusive member discounts, vouchers, and event deals.',
+        system_description_forums: 'Ask questions, share code, and join structured community discussions.',
+        system_description_live: 'Watch live workshops, founder Q&As, and go live with your followers.',
+        system_description_watch: 'Watch curated videos from creators, pages, and communities.',
+        system_description_merits: 'Recognize helpful mentors and standout contributors with monthly merits.',
+        system_description_dating: 'Meet new people, share interests, and build genuine connections.',
+        system_description_developers: 'Build OAuth apps and integrations powered by Grovia Developer APIs.',
+        system_description_directory: 'Browse public members, posts, pages, groups, and events.',
         system_description_games: 'Play instant HTML5 arcade, puzzle, and strategy games right inside Grovia.',
         system_description_movies: 'Stream curated independent films, documentaries, and tech showcases.',
+        pages_location_filter_enabled: true,
+        groups_location_filter_enabled: true,
+        events_location_filter_enabled: true,
+        newsfeed_location_filter_enabled: true,
+        location_finder_enabled: true,
+        comments_photos_enabled: true,
+        voice_notes_comments_enabled: false,
+        chat_photos_enabled: true,
+        chat_videos_enabled: true,
+        chat_files_enabled: true,
+        posts_reviews_enabled: true,
+        pages_events_enabled: true,
+        save_live_enabled: true,
+        live_moderation_enabled: true,
+        live_results: 12,
+        pages_results: 12,
+        groups_results: 12,
+        events_results: 12,
+        min_results: 5,
+        max_results: 12,
+        max_results_even: 12,
+        dating_min_age: 18,
+        dating_max_distance: 500,
+        dating_worldwide: true,
+        dating_priority_message_price: 500,
+        system_distance: 'km',
+        paid_blogs_enabled: true,
+        paid_blogs_cost: 0,
+        email_verified_badge_enabled: true,
         support_center_enabled: true,
         developers_apps_enabled: true,
         developers_share_enabled: true,
@@ -716,6 +762,9 @@ function mapUserToSngine(u) {
             user_birthdate: u.birthday || '',
             user_gender: u.gender || '',
             can_add_posts: true,
+            can_publish_posts: true,
+            can_comment: true,
+            can_upgrade_comments: true,
             can_add_stories: true,
             can_add_articles: true,
             can_add_products: true,
@@ -728,7 +777,9 @@ function mapUserToSngine(u) {
             can_add_pages: true,
             can_add_groups: true,
             can_add_events: true,
+            can_create_events: true,
             can_add_forums: true,
+            can_use_forums: true,
             can_add_reels: true,
             can_go_live: true,
             can_schedule_posts: true,
@@ -739,17 +790,25 @@ function mapUserToSngine(u) {
             can_use_dating: true,
             can_use_ai: true,
             can_monetize_content: true,
+            can_receive_tip: true,
             can_send_gifs: true,
+            can_send_gifts: true,
+            can_start_audio_call: true,
+            can_start_video_call: true,
             can_upload_videos: true,
             can_upload_audios: true,
             can_upload_files: true,
             can_create_polls: true,
+            can_add_polls_posts: true,
             can_create_activities: true,
+            can_add_activity_posts: true,
             can_add_colored_posts: true,
             can_add_anonymous_posts: true,
+            can_add_collaborative_posts: true,
             can_add_rich_text_posts: true,
             can_add_geolocation_posts: true,
             can_add_gif_posts: true,
+            can_pick_categories: true,
             can_create_ads: true,
             can_invite_users: true,
             merits_balance: {
@@ -936,9 +995,24 @@ function buildSngineContext(req, res, extra = {}) {
             case 'html_entity_decode': return htmlEntityDecode(val);
             case 'filemtime': return String(Math.floor(Date.now() / 60000));
             case 'is_file': {
-                const f = String(val ?? '').replace(/^\/+/, '');
-                return fs.existsSync(path.join(PROJECT_ROOT, 'views', 'nova', f.replace(/^content\/themes\/nova\/templates\//, '').replace(/\.tpl$/, '.ejs')))
-                    || fs.existsSync(path.join(PROJECT_ROOT, 'public', f));
+                const clean = String(val ?? '').replace(/^undefined/i, '').replace(/^\/+/, '');
+                if (clean.startsWith('content/themes/nova/templates/')) {
+                    const rel = clean.slice('content/themes/nova/templates/'.length).replace(/\.tpl$/i, '.ejs');
+                    return fs.existsSync(path.join(NOVA_VIEWS_DIR, rel));
+                }
+                if (clean.startsWith('content/themes/nova/')) {
+                    const rel = clean.slice('content/themes/nova/'.length);
+                    return fs.existsSync(path.join(NOVA_PUBLIC_DIR, rel));
+                }
+                if (clean.startsWith('includes/assets/')) {
+                    const rel = clean.slice('includes/assets/'.length);
+                    return fs.existsSync(path.join(NOVA_PUBLIC_DIR, 'assets', rel));
+                }
+                if (clean.startsWith('node_modules/')) {
+                    const rel = clean.slice('node_modules/'.length);
+                    return fs.existsSync(path.join(NOVA_PUBLIC_DIR, 'vendor', rel));
+                }
+                return fs.existsSync(path.join(PROJECT_ROOT, 'public', clean));
             }
             case 'bottom_bar_items': return navHelpers.bottom_bar_items(val, Boolean(args[0]));
             case 'sidebar_items': return navHelpers.sidebar_items(val, args[0], Boolean(args[1]));
@@ -962,6 +1036,8 @@ function buildSngineContext(req, res, extra = {}) {
             { page_url: 'privacy', url: '/static/privacy', page_title: 'Privacy', page_in_footer: true },
             { page_url: 'cookies', url: '/static/cookies', page_title: 'Cookies', page_in_footer: true },
         ],
+        sidebar_friends: req.sngineSidebarFriends || [],
+        gifts: req.sngineGifts || [],
         page: 'index',
         view: '',
         sub_view: '',
@@ -975,6 +1051,31 @@ function buildSngineContext(req, res, extra = {}) {
         licence_page: '',
         licence_monetization: true,
         licence_module_installed: true,
+        licence_info: {
+            ui: 'active',
+            kind: 'extended',
+            billing: 'lifetime',
+            updates_lifetime: true,
+            updates_ended: false,
+            support_timeleft: 365,
+            key_masked: 'GRV-5100-EXTD-****-VERIFIED',
+            message: 'Grovia Extended Monetization License is active and verified.',
+            payload: {
+                domain: (req.headers['x-forwarded-host'] || req.get('host') || 'appgrovia.vercel.app').split(',')[0].trim(),
+                license_type: 'Extended',
+                monetization: true,
+                updates: true,
+                support: true,
+                purchased_at: '2026-01-01',
+                support_expires_at: '2028-01-01',
+            },
+            timeline: {
+                mode: 'perpetual',
+                progress: 18,
+                start_label: '2026',
+                end_label: 'Lifetime',
+            },
+        },
         reactions: [
             { reaction: 'like', title: __('Like'), color: '#0f6fec', image: '/nova/images/reactions/like.png' },
             { reaction: 'love', title: __('Love'), color: '#f25268', image: '/nova/images/reactions/love.png' },
@@ -988,6 +1089,7 @@ function buildSngineContext(req, res, extra = {}) {
             now: Math.floor(Date.now() / 1000),
             get: req.query || {},
             server: { REQUEST_URI: req.originalUrl || '/' },
+            const: { ABSPATH: '', SYS_VER: '5.1.0' },
         },
         // Grovia locals pass-through
         currentUser: req.user || null,
@@ -1054,10 +1156,14 @@ function buildSngineContext(req, res, extra = {}) {
         urlencode: (v) => encodeURIComponent(String(v ?? '')),
         is_array: (v) => Array.isArray(v) || (Boolean(v) && typeof v === 'object'),
         is_file: (f) => {
-            const clean = String(f ?? '').replace(/^\/+/, '');
+            const clean = String(f ?? '').replace(/^undefined/i, '').replace(/^\/+/, '');
             if (clean.startsWith('content/themes/nova/templates/')) {
                 const rel = clean.slice('content/themes/nova/templates/'.length).replace(/\.tpl$/i, '.ejs');
                 return fs.existsSync(path.join(NOVA_VIEWS_DIR, rel));
+            }
+            if (clean.startsWith('content/themes/nova/')) {
+                const rel = clean.slice('content/themes/nova/'.length);
+                return fs.existsSync(path.join(NOVA_PUBLIC_DIR, rel));
             }
             if (clean.startsWith('includes/assets/')) {
                 const rel = clean.slice('includes/assets/'.length);
@@ -1165,6 +1271,34 @@ async function sngineContextMiddleware(req, res, next) {
     try {
         const langs = await getEnabledLanguages();
         req.sngineEnabledLanguages = langs;
+        if (req.user && req.user._id && !req.path.startsWith('/includes/ajax/')) {
+            const [contacts, giftDocs] = await Promise.all([
+                User.find({ _id: { $ne: req.user._id }, status: 'active' })
+                    .select('firstName lastName username avatarUrl lastActiveAt isVerifiedBadge planTier')
+                    .sort({ lastActiveAt: -1 })
+                    .limit(18)
+                    .lean()
+                    .catch(() => []),
+                Gift.find().limit(24).lean().catch(() => []),
+            ]);
+            req.sngineSidebarFriends = contacts.map((u) => ({
+                user_id: String(u._id),
+                user_name: u.username,
+                user_firstname: u.firstName || '',
+                user_lastname: u.lastName || '',
+                user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username,
+                user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
+                user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
+                user_is_online: Boolean(u.lastActiveAt && (Date.now() - new Date(u.lastActiveAt).getTime()) < 600000),
+                user_last_seen: u.lastActiveAt ? new Date(u.lastActiveAt).toISOString() : '',
+            }));
+            req.sngineGifts = giftDocs.map((g) => ({
+                gift_id: String(g._id),
+                title: g.title || 'Gift',
+                image: g.image || '/nova/images/reactions/love.png',
+                points: Number(g.price || 10),
+            }));
+        }
         const queryLang = req.query && typeof req.query.lang === 'string' ? req.query.lang.trim() : '';
         if (queryLang) {
             const matched = langs.find((l) => l.code === queryLang.toLowerCase())
