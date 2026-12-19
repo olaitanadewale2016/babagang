@@ -10,6 +10,16 @@
   <% const __capPrev_1 = __append; let __capBuf_1 = ''; __append = (s) => { __capBuf_1 += (s ?? ''); }; %>
     <% if (L.system?.["landing"] == "orbit" || L.system?.["landing"] == "liquid") { %>
       <%- _inc("__sign_form.minimal.tpl", { "_plain_signup": (true) }) %>
+    <% } else if (L.system?.["landing"] == "aurora") { %>
+      <%- _inc("__sign_form.aurora.tpl", {}) %>
+    <% } else if (L.system?.["landing"] == "retro") { %>
+      <%- _inc("__sign_form.retro.tpl", {}) %>
+    <% } else if (L.system?.["landing"] == "terminal") { %>
+      <%- _inc("__sign_form.terminal.tpl", {}) %>
+    <% } else if (L.system?.["landing"] == "vega") { %>
+      <%- _inc("__sign_form.vega.tpl", {}) %>
+    <% } else if (L.system?.["landing"] == "default") { %>
+      <%- _inc("__sign_form.default.tpl", {}) %>
     <% } else { %>
       <%- _inc("__sign_form.minimal.tpl", {}) %>
     <% } %>

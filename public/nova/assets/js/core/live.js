@@ -33,7 +33,83 @@ function livekit_play_video(track) {
 }
 
 
+// native WebRTC live stream helper
+var webrtc_local_stream = null;
+var webrtc_studio_mode = false;
+
+function is_native_webrtc_live() {
+  if (typeof live_provider === 'undefined') return true;
+  if (live_provider === 'webrtc') return true;
+  if (live_provider === 'livekit' && typeof livekit_live_ws_url !== 'undefined' && livekit_live_ws_url) return false;
+  if (live_provider === 'agora' && typeof agora_app_id !== 'undefined' && agora_app_id) return false;
+  return true;
+}
+
+function attach_webrtc_preview(stream, label) {
+  var container = $('#js_live-video');
+  container.empty();
+  if (stream && stream.getVideoTracks && stream.getVideoTracks().length > 0) {
+    var vid = document.createElement('video');
+    vid.autoplay = true;
+    vid.playsInline = true;
+    vid.muted = true;
+    vid.className = 'size-full object-cover';
+    vid.setAttribute('data-grovia-preload-ok', '1');
+    vid.srcObject = stream;
+    container.append(vid);
+    vid.play().catch(function () {});
+    return;
+  }
+  // Audio-only or virtual studio preview
+  var fallbackHtml = '<div class="flex size-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-slate-900 via-primary/30 to-slate-950 p-6 text-center text-white">' +
+    '<div class="flex size-20 items-center justify-center rounded-full bg-white/15 ring-4 ring-primary/40">' +
+    '<span class="icon-[tabler--broadcast] size-10 text-white" aria-hidden="true"></span>' +
+    '</div>' +
+    '<div class="text-base font-semibold">' + (label || 'Grovia Live Studio Ready') + '</div>' +
+    '<div class="max-w-sm text-xs text-white/75">You can broadcast with your microphone, share your screen, or stream live updates with real-time chat.</div>' +
+    '</div>';
+  container.html(fallbackHtml);
+}
+
 async function show_camera_preview() {
+  if (is_native_webrtc_live()) {
+    if (webrtc_local_stream) {
+      webrtc_local_stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+      webrtc_local_stream = null;
+    }
+    webrtc_studio_mode = false;
+    localTracks.audioTrack = null;
+    localTracks.videoTrack = null;
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        webrtc_local_stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+          audio: true
+        });
+      } catch (err1) {
+        try {
+          webrtc_local_stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } catch (err2) {
+          try {
+            webrtc_local_stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+          } catch (err3) {
+            webrtc_local_stream = null;
+            webrtc_studio_mode = true;
+          }
+        }
+      }
+    } else {
+      webrtc_studio_mode = true;
+    }
+    if (webrtc_local_stream) {
+      localTracks.audioTrack = webrtc_local_stream.getAudioTracks()[0] || null;
+      localTracks.videoTrack = webrtc_local_stream.getVideoTracks()[0] || null;
+      attach_webrtc_preview(webrtc_local_stream, localTracks.audioTrack ? 'Audio Live Studio Ready' : 'Grovia Live Studio Ready');
+    } else {
+      attach_webrtc_preview(null, 'Grovia Live Studio Ready');
+    }
+    return;
+  }
   if (live_provider == "livekit") {
     localTracks.audioTrack = await LivekitClient.createLocalAudioTrack();
     localTracks.videoTrack = await LivekitClient.createLocalVideoTrack({ resolution: LivekitClient.VideoPresets.h720.resolution });
@@ -43,7 +119,7 @@ async function show_camera_preview() {
   /* create local audio and video tracks */
   localTracks.audioTrack = await AgoraRTC.createMicrophoneAudioTrack();
   localTracks.videoTrack = await AgoraRTC.createCameraVideoTrack({
-    encoderConfig: "720p_3" // set the desired video profile (https://api-ref.agora.io/en/video-sdk/web/4.x/globals.html#videoencoderconfigurationpreset)
+    encoderConfig: "720p_3"
   });
   /* play local video track */
   localTracks.videoTrack.play("js_live-video");
@@ -52,6 +128,12 @@ async function show_camera_preview() {
 
 // join
 async function join() {
+  if (is_native_webrtc_live()) {
+    if (!webrtc_local_stream && !webrtc_studio_mode) {
+      await show_camera_preview();
+    }
+    return;
+  }
   if (live_provider == "livekit") {
     /* init livekit room */
     live_room = new LivekitClient.Room({ dynacast: true });
@@ -72,7 +154,7 @@ async function join() {
   if (!localTracks.audioTrack && !localTracks.videoTrack) {
     localTracks.audioTrack = await AgoraRTC.createMicrophoneAudioTrack();
     localTracks.videoTrack = await AgoraRTC.createCameraVideoTrack({
-      encoderConfig: "720p_3" // set the desired video profile (https://api-ref.agora.io/en/video-sdk/web/4.x/globals.html#videoencoderconfigurationpreset)
+      encoderConfig: "720p_3"
     });
     /* play local video track */
     localTracks.videoTrack.play("js_live-video");
@@ -93,13 +175,20 @@ async function join() {
 
 // leave
 async function leave() {
+  if (webrtc_local_stream) {
+    webrtc_local_stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+    webrtc_local_stream = null;
+  }
   for (trackName in localTracks) {
     var track = localTracks[trackName];
     if (track) {
-      track.stop();
+      if (typeof track.stop === "function") track.stop();
       if (typeof track.close === "function") track.close();
       localTracks[trackName] = undefined;
     }
+  }
+  if (is_native_webrtc_live()) {
+    return;
   }
   if (live_provider == "livekit") {
     /* leave the room */
@@ -110,14 +199,18 @@ async function leave() {
     return;
   }
   /* leave the channel */
-  await agora_client.leave();
+  if (typeof agora_client !== 'undefined' && agora_client) {
+    await agora_client.leave();
+  }
 }
 
 
 // mute_audio
 async function mute_audio() {
   if (!localTracks.audioTrack) return;
-  if (live_provider == "livekit") {
+  if (is_native_webrtc_live()) {
+    localTracks.audioTrack.enabled = false;
+  } else if (live_provider == "livekit") {
     await localTracks.audioTrack.mute();
   } else {
     await localTracks.audioTrack.setEnabled(false);
@@ -129,7 +222,9 @@ async function mute_audio() {
 // unmute_audio
 async function unmute_audio() {
   if (!localTracks.audioTrack) return;
-  if (live_provider == "livekit") {
+  if (is_native_webrtc_live()) {
+    localTracks.audioTrack.enabled = true;
+  } else if (live_provider == "livekit") {
     await localTracks.audioTrack.unmute();
   } else {
     await localTracks.audioTrack.setEnabled(true);
@@ -141,7 +236,9 @@ async function unmute_audio() {
 // mute_video
 async function mute_video() {
   if (!localTracks.videoTrack) return;
-  if (live_provider == "livekit") {
+  if (is_native_webrtc_live()) {
+    localTracks.videoTrack.enabled = false;
+  } else if (live_provider == "livekit") {
     await localTracks.videoTrack.mute();
   } else {
     await localTracks.videoTrack.setEnabled(false);
@@ -153,7 +250,9 @@ async function mute_video() {
 // unmute_video
 async function unmute_video() {
   if (!localTracks.videoTrack) return;
-  if (live_provider == "livekit") {
+  if (is_native_webrtc_live()) {
+    localTracks.videoTrack.enabled = true;
+  } else if (live_provider == "livekit") {
     await localTracks.videoTrack.unmute();
   } else {
     await localTracks.videoTrack.setEnabled(true);
@@ -164,6 +263,22 @@ async function unmute_video() {
 
 // share screen
 async function share_screen() {
+  if (is_native_webrtc_live()) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return;
+    var screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    if (localTracks.videoTrack && typeof localTracks.videoTrack.stop === 'function') {
+      localTracks.videoTrack.stop();
+    }
+    localTracks.videoTrack = screenStream.getVideoTracks()[0] || null;
+    if (webrtc_local_stream) {
+      webrtc_local_stream.getVideoTracks().forEach(function (t) { webrtc_local_stream.removeTrack(t); });
+      if (localTracks.videoTrack) webrtc_local_stream.addTrack(localTracks.videoTrack);
+    } else {
+      webrtc_local_stream = screenStream;
+    }
+    attach_webrtc_preview(webrtc_local_stream);
+    return;
+  }
   if (!localTracks.videoTrack) return;
   if (live_provider == "livekit") {
     /* create screen video track */
@@ -507,33 +622,43 @@ function capture_video_thumbnail() {
 
 $(function () {
 
-  // get user camera and mic permission
-  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-    /* update live status */
-    $('#js_live-status').html('<span class="icon-[tabler--alert-circle] size-5 shrink-0"></span>' + __['Sorry, WebRTC is not available in your browser']).addClass("error");
-  } else {
-    /* request permissions */
-    navigator.mediaDevices.getUserMedia({ video: true, audio: true })
-      .then(async function (stream) {
-        stream.getTracks().forEach(track => track.stop());
-        /* update live status */
-        $('#js_live-status').html('<span class="icon-[tabler--info-circle] size-5 shrink-0"></span>' + __['You are ready to Go Live now']).addClass("info");
-        hide_live_status();
-        if (live_broadcast_type == "rtmp") {
-          return;
+  // initialize camera / WebRTC live broadcast preview
+  (async function initLiveStudio() {
+    try {
+      if (is_native_webrtc_live()) {
+        if (live_broadcast_type != "rtmp") {
+          await show_camera_preview();
         }
-        /* show camera preview */
-        await show_camera_preview();
-        /* handle the live buttons */
+        if (webrtc_studio_mode) {
+          $('#js_live-status').html('<span class="icon-[tabler--info-circle] size-5 shrink-0"></span>' + 'Studio ready — allow camera/mic or click Go Live / Share Screen').addClass("info");
+        } else {
+          $('#js_live-status').html('<span class="icon-[tabler--info-circle] size-5 shrink-0"></span>' + (__['You are ready to Go Live now'] || 'You are ready to Go Live now')).addClass("info");
+          hide_live_status();
+        }
         $('#js_live-start').prop('disabled', false);
         $('#js_live-stream-buttons').prop('hidden', false);
-      })
-      .catch(function (error) {
-        console.error('Permission denied or error occurred: ', error);
-        /* update live status */
-        $('#js_live-status').html('<span class="icon-[tabler--alert-circle] size-5 shrink-0"></span>' + __['Getting permissions failed']).addClass("error");
-      });
-  }
+        return;
+      }
+      if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+        $('#js_live-status').html('<span class="icon-[tabler--alert-circle] size-5 shrink-0"></span>' + __['Sorry, WebRTC is not available in your browser']).addClass("error");
+      } else {
+        var stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        stream.getTracks().forEach(function (track) { track.stop(); });
+        $('#js_live-status').html('<span class="icon-[tabler--info-circle] size-5 shrink-0"></span>' + __['You are ready to Go Live now']).addClass("info");
+        hide_live_status();
+        if (live_broadcast_type == "rtmp") return;
+        await show_camera_preview();
+        $('#js_live-start').prop('disabled', false);
+        $('#js_live-stream-buttons').prop('hidden', false);
+      }
+    } catch (error) {
+      console.error('Live preview setup notice:', error);
+      attach_webrtc_preview(null, 'Grovia Live Studio Ready');
+      $('#js_live-status').html('<span class="icon-[tabler--info-circle] size-5 shrink-0"></span>' + 'Camera permission skipped — ready to Go Live in Studio Mode').addClass("info");
+      $('#js_live-start').prop('disabled', false);
+      $('#js_live-stream-buttons').prop('hidden', false);
+    }
+  })();
 
 
   // populate the camera options

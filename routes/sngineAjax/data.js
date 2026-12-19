@@ -18,7 +18,7 @@ const {
     Event,
     MediaAsset,
 } = require('../../models');
-const { formatConversation } = require('./chat');
+const { formatConversation, formatMessage, getUnreadConversationSet } = require('./chat');
 const { uploadBufferToR2 } = require('../../config/r2');
 const { CHAT_IMAGE_MIMES } = require('../../services/mediaService');
 const { translateWithGoogle } = require('../../services/translationService');
@@ -106,6 +106,45 @@ async function handleDataAjax(req, res) {
                 const getType = String(body.get || 'newsfeed');
                 const pageSize = 10;
                 const offset = Math.max(0, Number(body.offset || 0)) * pageSize;
+
+                if (getType === 'conversations' || getType === 'conversations_search') {
+                    if (!viewer) return res.json({ data: '' });
+                    const filterMode = String(body.filter || 'all').toLowerCase();
+                    const q = String(body.query || '').trim();
+                    const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
+                    const convDocs = await Conversation.find({ 'participants.userId': viewer._id })
+                        .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                        .sort({ lastMessageAt: -1 })
+                        .skip(offset)
+                        .limit(pageSize)
+                        .lean();
+                    const unreadSet = await getUnreadConversationSet(convDocs.map((c) => c._id), viewer._id);
+                    const convs = convDocs
+                        .map((c) => formatConversation(c, viewer._id, null, { unread: unreadSet.has(String(c._id)) }))
+                        .filter((c) => {
+                            if (filterMode === 'unread' && c.seen) return false;
+                            if (filterMode === 'groups' && !c.multiple_recipients) return false;
+                            if (re && !re.test(c.name) && !re.test(c.last_message_text || '')) return false;
+                            return true;
+                        });
+                    const html = convs.map((c) => res.renderNovaHtml('__feeds_conversation.tpl', { conversation: c, _active_cid: body.active_cid || '' })).join('\n');
+                    return res.json({ data: html, append: true });
+                }
+
+                if (getType === 'messages' && viewer && isOid(body.id)) {
+                    const msgs = await Message.find({ conversationId: body.id })
+                        .populate('senderId', 'firstName lastName username avatarUrl')
+                        .sort({ createdAt: -1 })
+                        .skip(offset)
+                        .limit(25)
+                        .lean();
+                    const html = msgs.reverse().map((m) => {
+                        const fm = formatMessage(m, viewer._id, req.viewerLang || 'en', req.sngineStickers);
+                        return res.renderNovaHtml('__feeds_message.tpl', { message: fm, is_me: fm.is_mine });
+                    }).join('\n');
+                    return res.json({ data: html, append: false });
+                }
+
                 const posts = await getNewsfeedPosts(req, {
                     view: getType,
                     limit: pageSize,

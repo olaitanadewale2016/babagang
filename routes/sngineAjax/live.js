@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const { LiveStream, Post, Comment, UserSocialMeta } = require('../../models');
 const { CHANNELS, triggerEvent } = require('../../config/pusher');
-const { isOid, toSngineComment } = require('../../services/sngineCoreService');
+const { isOid, toSngineComment, toSnginePost } = require('../../services/sngineCoreService');
 
 /**
  * Handles all 2 Sngine includes/ajax/live/*.php actions: reaction.php, moderate.php.
@@ -67,13 +67,111 @@ async function handleLiveAjax(req, res) {
 
             if (doAct === 'join') {
                 const pid = String(body.post_id || body.id || '');
-                if (isOid(pid)) {
+                let stream = isOid(pid)
+                    ? await LiveStream.findOne({ $or: [{ _id: pid }, { postId: pid }] })
+                        .populate('hostId', 'firstName lastName username avatarUrl isVerifiedBadge planTier')
+                        .lean()
+                    : null;
+                let postDoc = null;
+                if (stream && stream.postId) {
+                    postDoc = await Post.findById(stream.postId)
+                        .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier lastActiveAt')
+                        .lean();
+                } else if (isOid(pid)) {
+                    postDoc = await Post.findById(pid)
+                        .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier lastActiveAt')
+                        .lean();
+                }
+
+                if (stream) {
                     await LiveStream.updateOne(
-                        { $or: [{ _id: pid }, { postId: pid }] },
+                        { _id: stream._id },
                         { $addToSet: { viewers: { userId: viewer._id } } }
                     ).catch(() => {});
                 }
-                return res.json({ ok: true });
+
+                const commentTargetId = (postDoc && postDoc._id) || (stream && stream.postId) || (stream && stream._id) || pid;
+                const commentDocs = isOid(commentTargetId)
+                    ? await Comment.find({ targetType: 'post', targetId: commentTargetId, parentCommentId: null })
+                        .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier')
+                        .sort({ createdAt: -1 })
+                        .limit(30)
+                        .lean()
+                    : [];
+                const commentsMap = new Map();
+                commentsMap.set(
+                    String(commentTargetId),
+                    commentDocs.map((c) => toSngineComment(c, viewer._id, req.sngineStickers))
+                );
+
+                let sngPost = null;
+                if (postDoc) {
+                    sngPost = toSnginePost(postDoc, {
+                        viewerId: String(viewer._id),
+                        viewerLang: req.viewerLang || 'en',
+                        commentsMap,
+                        stickers: req.sngineStickers || null,
+                    });
+                } else if (stream) {
+                    const host = stream.hostId && typeof stream.hostId === 'object' ? stream.hostId : {};
+                    const hostName = [host.firstName, host.lastName].filter(Boolean).join(' ') || host.username || 'Host';
+                    sngPost = {
+                        post_id: String(stream.postId || stream._id),
+                        post_type: 'live',
+                        post_author_id: String(host._id || stream.hostId || ''),
+                        post_author_name: hostName,
+                        post_author_url: host.username ? `/${host.username}` : '/',
+                        post_author_picture: host.avatarUrl || '/images/avatar/placeholder.jpg',
+                        post_author_verified: Boolean(host.isVerifiedBadge || host.planTier === 'pro'),
+                        text: stream.title || 'Live on Grovia',
+                        text_plain: stream.title || 'Live on Grovia',
+                        time: stream.startedAt ? new Date(stream.startedAt).toISOString() : new Date().toISOString(),
+                        comments: commentDocs.length,
+                        comments_formatted: String(commentDocs.length),
+                        post_comments: commentsMap.get(String(commentTargetId)) || [],
+                        reactions: { like: 0, love: 0, haha: 0, yay: 0, wow: 0, sad: 0, angry: 0 },
+                        reactions_total_count: 0,
+                        reactions_total_count_formatted: '0',
+                        shares: 0,
+                        shares_formatted: '0',
+                        can_get_details: true,
+                    };
+                }
+
+                const videoUrl = (sngPost && sngPost.video && sngPost.video.source) || '';
+                const thumbUrl = (stream && stream.videoThumbnail) || (sngPost && sngPost.video && sngPost.video.thumbnail) || '/images/events/01.jpg';
+                const liveEnded = stream ? !stream.isLive : false;
+                if (sngPost) {
+                    sngPost.post_type = 'live';
+                    sngPost.live = {
+                        live_id: String(stream ? stream._id : sngPost.post_id),
+                        video_thumbnail: thumbUrl,
+                        live_ended: liveEnded,
+                        agora_channel_name: (stream && stream.channelName) || `grovia-live-${sngPost.post_id}`,
+                        agora_file: videoUrl,
+                        video_url: videoUrl,
+                    };
+                }
+
+                const lightbox = sngPost
+                    ? res.renderNovaHtml('ajax.lightbox-live.tpl', { post: sngPost })
+                    : '';
+
+                return res.json({
+                    ok: true,
+                    lightbox,
+                    live_ended: liveEnded,
+                    live_provider: 'webrtc',
+                    agora_channel_name: (stream && stream.channelName) || `grovia-live-${pid}`,
+                    agora_audience_token: '',
+                    agora_audience_uid: 0,
+                    stream_title: (stream && stream.title) || (sngPost && sngPost.text_plain) || 'Live Broadcast',
+                    stream_video_url: videoUrl,
+                    stream_thumbnail: thumbUrl,
+                    host_name: (sngPost && sngPost.post_author_name) || 'Grovia Creator',
+                    host_avatar: (sngPost && sngPost.post_author_picture) || '/images/avatar/placeholder.jpg',
+                    viewers_count: Math.max(1, (stream && stream.viewers ? stream.viewers.length : 1)),
+                });
             }
 
             if (doAct === 'leave') {

@@ -88,7 +88,11 @@ async function handleUsersAjax(req, res) {
                     const targetUser = await User.findById(id).select('role isFounder').lean();
                     const allowUnfollowAdmin = Boolean(req.platformConfig && req.platformConfig.allowUnfollowAdmin);
                     if (targetUser && (targetUser.isFounder || targetUser.role === 'super_admin' || targetUser.role === 'admin') && !allowUnfollowAdmin) {
-                        return res.json({ error: true, message: 'Following the Grovia Founder/Admin cannot be removed.' });
+                        return res.json({
+                            error: true,
+                            message: 'Following the Grovia Founder/Admin cannot be removed.',
+                            callback: 'modal("#modal-message", { title: "Notice", message: "Following the Grovia Founder/Admin cannot be removed." });',
+                        });
                     }
                     const deleted = await Follow.deleteOne({ followerId: viewer._id, targetType: 'user', targetId: id });
                     if (deleted.deletedCount > 0) {
@@ -99,20 +103,70 @@ async function handleUsersAjax(req, res) {
                 }
 
                 if (doAct === 'friend-add') {
-                    await Connection.findOneAndUpdate(
-                        { requesterId: viewer._id, recipientId: id },
-                        { $setOnInsert: { requesterId: viewer._id, recipientId: id, status: 'pending' } },
-                        { upsert: true }
-                    );
-                    return res.json({ ok: true });
+                    if (String(viewer._id) === id) return res.json({ ok: true });
+                    const existingConn = await Connection.findOne({
+                        $or: [
+                            { requesterId: viewer._id, recipientId: id },
+                            { requesterId: id, recipientId: viewer._id },
+                        ],
+                    });
+                    if (!existingConn) {
+                        await Connection.create({ requesterId: viewer._id, recipientId: id, status: 'pending' });
+                        await Notification.create({
+                            recipientId: id,
+                            latestActorId: viewer._id,
+                            actorIds: [viewer._id],
+                            type: 'friend_request',
+                            message: `${viewer.firstName || viewer.username} sent you a friend request`,
+                            actionUrl: '/people/friend_requests',
+                        }).catch(() => {});
+                    }
+                    // Auto-follow when adding friend (Sngine parity)
+                    const hasFollow = await Follow.findOne({ followerId: viewer._id, targetType: 'user', targetId: id });
+                    if (!hasFollow) {
+                        await Follow.create({ followerId: viewer._id, targetType: 'user', targetId: id }).catch(() => {});
+                        await User.updateOne({ _id: viewer._id }, { $inc: { followingCount: 1 } }).catch(() => {});
+                        await User.updateOne({ _id: id }, { $inc: { followersCount: 1 } }).catch(() => {});
+                    }
+                    return res.json({ ok: true, status: 'pending' });
                 }
                 if (doAct === 'friend-accept') {
-                    await Connection.updateOne({ requesterId: id, recipientId: viewer._id }, { $set: { status: 'accepted' } });
-                    await User.updateMany({ _id: { $in: [viewer._id, id] } }, { $inc: { connectionsCount: 1 } });
-                    return res.json({ ok: true });
+                    const updated = await Connection.findOneAndUpdate(
+                        { requesterId: id, recipientId: viewer._id, status: 'pending' },
+                        { $set: { status: 'accepted' } },
+                        { new: true }
+                    );
+                    if (updated) {
+                        await User.updateMany({ _id: { $in: [viewer._id, id] } }, { $inc: { connectionsCount: 1 } }).catch(() => {});
+                        // Mutual follow
+                        const hasFollow = await Follow.findOne({ followerId: viewer._id, targetType: 'user', targetId: id });
+                        if (!hasFollow) {
+                            await Follow.create({ followerId: viewer._id, targetType: 'user', targetId: id }).catch(() => {});
+                            await User.updateOne({ _id: viewer._id }, { $inc: { followingCount: 1 } }).catch(() => {});
+                            await User.updateOne({ _id: id }, { $inc: { followersCount: 1 } }).catch(() => {});
+                        }
+                        await Notification.create({
+                            recipientId: id,
+                            latestActorId: viewer._id,
+                            actorIds: [viewer._id],
+                            type: 'friend_accept',
+                            message: `${viewer.firstName || viewer.username} accepted your friend request`,
+                            actionUrl: `/${viewer.username}`,
+                        }).catch(() => {});
+                    }
+                    return res.json({ ok: true, status: 'accepted' });
                 }
                 if (doAct === 'friend-decline' || doAct === 'friend-cancel' || doAct === 'friend-remove') {
+                    const existingAccepted = await Connection.findOne({
+                        $or: [
+                            { requesterId: viewer._id, recipientId: id, status: 'accepted' },
+                            { requesterId: id, recipientId: viewer._id, status: 'accepted' },
+                        ],
+                    }).lean();
                     await Connection.deleteMany({ $or: [{ requesterId: viewer._id, recipientId: id }, { requesterId: id, recipientId: viewer._id }] });
+                    if (existingAccepted) {
+                        await User.updateMany({ _id: { $in: [viewer._id, id] }, connectionsCount: { $gt: 0 } }, { $inc: { connectionsCount: -1 } }).catch(() => {});
+                    }
                     return res.json({ ok: true });
                 }
 
@@ -471,22 +525,61 @@ async function handleUsersAjax(req, res) {
                 if (body.do === 'send') {
                     const rawRecip = body.recepients || body.recipients || body.recipient_id || [];
                     let recipients = [];
+                    const lookupTerms = [];
+                    const collectEntry = (entry) => {
+                        if (!entry) return;
+                        if (typeof entry === 'object') {
+                            const cand = String(entry.id || entry.user_id || '').trim();
+                            if (isOid(cand)) { recipients.push(cand); return; }
+                            const val = String(entry.value || entry.username || entry.name || '').trim();
+                            if (val) lookupTerms.push(val);
+                            return;
+                        }
+                        const s = String(entry).trim();
+                        if (isOid(s)) recipients.push(s);
+                        else if (s) lookupTerms.push(s);
+                    };
                     if (Array.isArray(rawRecip)) {
-                        recipients = rawRecip.map((r) => (typeof r === 'object' && r ? String(r.id || r.user_id || '') : String(r))).filter(isOid);
+                        rawRecip.forEach(collectEntry);
                     } else if (typeof rawRecip === 'string' && rawRecip.trim()) {
                         try {
                             const parsed = JSON.parse(rawRecip);
-                            if (Array.isArray(parsed)) {
-                                recipients = parsed.map((r) => (typeof r === 'object' && r ? String(r.id || r.user_id || '') : String(r))).filter(isOid);
-                            }
+                            if (Array.isArray(parsed)) parsed.forEach(collectEntry);
+                            else collectEntry(parsed);
                         } catch {
-                            if (isOid(rawRecip.trim())) recipients = [rawRecip.trim()];
+                            rawRecip.split(',').forEach(collectEntry);
                         }
                     }
+                    if (!recipients.length && lookupTerms.length) {
+                        for (const term of lookupTerms) {
+                            const clean = term.replace(/^@/, '').trim();
+                            if (!clean) continue;
+                            const parts = clean.split(/\s+/);
+                            const re = new RegExp(`^${clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+                            const found = await User.findOne({
+                                $or: [
+                                    { username: re },
+                                    ...(parts.length >= 2 ? [{ firstName: new RegExp(parts[0], 'i'), lastName: new RegExp(parts.slice(1).join(' '), 'i') }] : [{ firstName: re }]),
+                                ],
+                            }).select('_id').lean();
+                            if (found) recipients.push(String(found._id));
+                        }
+                    }
+                    recipients = [...new Set(recipients.filter((r) => isOid(r) && r !== String(viewer._id)))];
                     if (!recipients.length) {
                         return res.json({ error: true, message: 'Please select at least one member to send a merit to.' });
                     }
-                    let catName = String(body.category || 'Helpful Mentor').trim();
+                    // Verify monthly merit balance
+                    const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+                    const maxPerCycle = Number(req.platformConfig?.sngineOptions?.merits_peroid_max || 5);
+                    const sentThisMonth = await Merit.countDocuments({ senderId: viewer._id, createdAt: { $gte: startOfMonth } });
+                    if (sentThisMonth >= maxPerCycle) {
+                        return res.json({ error: true, message: `You have used all ${maxPerCycle} merits for this cycle.` });
+                    }
+                    let catName = String(body.category || '').trim();
+                    if (!catName) {
+                        return res.json({ error: true, message: 'Please select a merit category.' });
+                    }
                     if (isOid(catName)) {
                         const cDoc = await SystemCatalog.findById(catName).select('name').lean();
                         if (cDoc && cDoc.name) catName = cDoc.name;
@@ -499,16 +592,14 @@ async function handleUsersAjax(req, res) {
                         imageUrl: String(body.image || ''),
                     });
                     for (const rid of recipients) {
-                        if (rid !== String(viewer._id)) {
-                            await Notification.create({
-                                recipientId: rid,
-                                latestActorId: viewer._id,
-                                actorIds: [viewer._id],
-                                type: 'celebration',
-                                message: `${viewer.firstName} sent you a "${catName}" merit!`,
-                                actionUrl: '/merits',
-                            }).catch(() => {});
-                        }
+                        await Notification.create({
+                            recipientId: rid,
+                            latestActorId: viewer._id,
+                            actorIds: [viewer._id],
+                            type: 'celebration',
+                            message: `${viewer.firstName || viewer.username} sent you a "${catName}" merit!`,
+                            actionUrl: '/merits',
+                        }).catch(() => {});
                     }
                     return res.json({ success: true, message: 'Merit sent successfully!', callback: 'window.location.reload();' });
                 }

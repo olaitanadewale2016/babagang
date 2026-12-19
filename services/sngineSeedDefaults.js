@@ -410,12 +410,143 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
         });
     }
 
-    // 6. Static Pages & Default Anti-Spam Rules
+    // 6. Static Pages & Default Anti-Spam Rules (richly designed footer legal & info pages)
     const defaultStaticPages = [
-        { itemType: 'static_page', url: 'about', title: 'About Grovia', text: '<p>Grovia is the Pan-African social network built for students, creators, and professionals to connect, learn, discover jobs, and grow communities together.</p>', inFooter: true, order: 1 },
-        { itemType: 'static_page', url: 'privacy', title: 'Privacy Policy', text: '<p>Your privacy and data ownership come first at Grovia. We encrypt sessions, protect your media on Cloudflare R2, and never sell your personal data.</p>', inFooter: true, order: 2 },
-        { itemType: 'static_page', url: 'terms', title: 'Terms of Service', text: '<p>By using Grovia you agree to respectful community conduct, authentic profiles, and zero spam across all feeds, groups, pages, marketplace listings, and live streams.</p>', inFooter: true, order: 3 },
-        { itemType: 'static_page', url: 'cookies', title: 'Cookie Policy', text: '<p>Grovia uses essential session, language preference, theme mode, and CSRF security cookies to keep your experience fast and secure.</p>', inFooter: true, order: 4 },
+        {
+            itemType: 'static_page',
+            url: 'about',
+            title: 'About Grovia',
+            text: `<h2>Built for Africa's Next Generation of Students, Creators &amp; Professionals</h2>
+<p><strong>Grovia</strong> is a modern Pan-African social network and opportunity hub designed to connect ambitious university students, early-career builders, creators, educators, and industry leaders across Africa and the global diaspora.</p>
+<blockquote>Our mission is simple: turn everyday social connections into real knowledge, career opportunities, communities, and sustainable creator income.</blockquote>
+<h3>What You Can Do on Grovia</h3>
+<ul>
+  <li><strong>Real-Time Community Feeds &amp; Stories:</strong> Share posts, polls, photos, short Reels, long-form Watch videos, and 24-hour Stories with automatic English &harr; French translation.</li>
+  <li><strong>Groups, Pages &amp; Events:</strong> Launch campus tech clubs, professional societies, brand pages, and live online or in-person events.</li>
+  <li><strong>Careers, Learning &amp; Commerce:</strong> Discover internships and remote roles in <em>Jobs</em>, enroll in practical <em>Courses</em>, fund student projects in <em>Funding</em>, and trade safely in the <em>Marketplace</em>.</li>
+  <li><strong>Direct Messaging, Calls &amp; Live Broadcasts:</strong> Chat in real time with stickers, media sharing, voice/video calls, and interactive live workshops.</li>
+  <li><strong>Creator Economy &amp; Merits:</strong> Recognize standout contributors with monthly Merits, earn through Pro memberships and paid posts, and run affordable local-currency ad campaigns.</li>
+</ul>
+<h3>Our Values</h3>
+<ol>
+  <li><strong>Authenticity First:</strong> Verified badges, clear community moderation, and real human connections.</li>
+  <li><strong>Fast &amp; Data-Conscious:</strong> Engineered as an installable Progressive Web App (PWA) with lightweight media delivery so Grovia stays fast even on mobile networks.</li>
+  <li><strong>Local Currency, Global Reach:</strong> Seamless NGN and USD support powered by Paystack and built-in creator wallets.</li>
+</ol>
+<hr>
+<p>Have a partnership idea, campus ambassador request, or press inquiry? Visit our <a href="/contacts">Contact Us</a> page to reach the Grovia team directly.</p>`,
+            inFooter: true,
+            order: 1,
+        },
+        {
+            itemType: 'static_page',
+            url: 'privacy',
+            title: 'Privacy Policy',
+            text: `<p><em>Effective Date: January 1, 2026 &middot; Grovia Platform</em></p>
+<p>At <strong>Grovia</strong>, your privacy and ownership of your personal data come first. This Privacy Policy explains what information we collect, how we use and protect it, and the controls you have over your account at any time.</p>
+<h3>1. Information We Collect</h3>
+<ul>
+  <li><strong>Account &amp; Profile Details:</strong> Your name, username, email address, profile photo, optional education/work history, bio, and language preference.</li>
+  <li><strong>Content You Share:</strong> Posts, comments, polls, messages, stories, uploaded photos/videos, marketplace listings, job applications, and group activity.</li>
+  <li><strong>Technical &amp; Security Signals:</strong> Session identifiers, approximate city/country for feed relevance and local currency display, and device/browser headers used to prevent abuse and unauthorized logins.</li>
+</ul>
+<h3>2. How We Use Your Information</h3>
+<ul>
+  <li>Deliver personalized feeds, real-time messaging, notifications, and EN &harr; FR auto-translation.</li>
+  <li>Protect accounts with CSRF protection, encrypted password hashing, session tracking, and anti-spam safeguards.</li>
+  <li>Process voluntary wallet deposits, ad campaigns, Pro upgrades, and creator payouts transparently.</li>
+</ul>
+<h3>3. Storage, Security &amp; Data Ownership</h3>
+<p>You retain full ownership of the content you publish on Grovia. Uploaded media is stored securely on encrypted cloud object storage (Cloudflare R2) and database records are protected with transport encryption and strict access controls. <strong>We never sell your personal information to third-party data brokers.</strong></p>
+<h3>4. Your Privacy Controls</h3>
+<ul>
+  <li><strong>Profile Lock &amp; Audience Controls:</strong> Choose Public, Friends/Followers, or Only Me on posts and lock your profile anytime from <a href="/settings/privacy">Privacy Settings</a>.</li>
+  <li><strong>Blocking &amp; Session Management:</strong> Manage active sessions and blocked accounts directly in <a href="/settings/security/sessions">Security Settings</a>.</li>
+  <li><strong>Download or Delete Your Data:</strong> Export your account information or deactivate/delete your account from <a href="/settings/information">Your Information</a>.</li>
+</ul>
+<h3>5. Contact Privacy Team</h3>
+<p>If you have questions about this Privacy Policy or data protection rights (NDPR / GDPR), please reach us through our <a href="/contacts">Contact Page</a>.</p>`,
+            inFooter: true,
+            order: 2,
+        },
+        {
+            itemType: 'static_page',
+            url: 'terms',
+            title: 'Terms of Service',
+            text: `<p><em>Effective Date: January 1, 2026 &middot; Grovia Platform</em></p>
+<p>Welcome to <strong>Grovia</strong>. By creating an account or accessing any Grovia service (web or installable PWA), you agree to these Terms of Service and our community safety standards.</p>
+<h3>1. Eligibility &amp; Account Responsibility</h3>
+<ul>
+  <li>You must provide accurate registration details and keep your account credentials confidential.</li>
+  <li>You are responsible for all activity conducted under your account and agree to notify us immediately of any unauthorized access.</li>
+</ul>
+<h3>2. Community Conduct &amp; Acceptable Use</h3>
+<p>Grovia is built for constructive collaboration, learning, and networking. The following are strictly prohibited:</p>
+<ul>
+  <li>Harassment, hate speech, impersonation, or sharing non-consensual private information.</li>
+  <li>Spam, automated scraping, phishing links, fraudulent job/marketplace listings, or deceptive ad campaigns.</li>
+  <li>Uploading illegal, violent, or copyright-infringing media.</li>
+</ul>
+<h3>3. Content Rights &amp; License</h3>
+<p>You own all rights to the posts, articles, courses, products, and media you create on Grovia. You grant Grovia a limited, non-exclusive license to host, display, translate, and distribute that content solely to operate and improve the platform according to your chosen privacy settings.</p>
+<h3>4. Payments, Ads &amp; Creator Monetization</h3>
+<ul>
+  <li>Wallet top-ups, Pro memberships, sponsored ad campaigns, and marketplace orders are subject to clear upfront pricing in NGN or USD.</li>
+  <li>Ad spend is metered transparently based on verified clicks (CPC) or views (CPV) up to your set campaign budget.</li>
+</ul>
+<h3>5. Moderation &amp; Enforcement</h3>
+<p>Grovia moderators and administrators may hide content, suspend accounts, or remove listings that violate these terms. Members may submit an appeal or inquiry via our <a href="/contacts">Support &amp; Contact Page</a>.</p>`,
+            inFooter: true,
+            order: 3,
+        },
+        {
+            itemType: 'static_page',
+            url: 'cookies',
+            title: 'Cookie Policy',
+            text: `<p><em>Effective Date: January 1, 2026 &middot; Grovia Platform</em></p>
+<p>Grovia uses a minimal set of cookies and browser storage to keep your sessions secure, remember your language and light/dark theme preferences, and make page navigation fast on both desktop and mobile devices.</p>
+<h3>Cookies We Use</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Cookie / Storage</th>
+      <th>Category</th>
+      <th>Purpose</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>social.sid</code></td>
+      <td>Strictly Necessary</td>
+      <td>Maintains your authenticated Grovia session safely across page navigations.</td>
+    </tr>
+    <tr>
+      <td><code>CSRF Token</code></td>
+      <td>Security</td>
+      <td>Protects forms, messages, payments, and AJAX actions from cross-site request forgery.</td>
+    </tr>
+    <tr>
+      <td><code>s_lang</code> / <code>social_lang</code></td>
+      <td>Preferences</td>
+      <td>Remembers your chosen interface &amp; auto-translation language (English, French, etc.).</td>
+    </tr>
+    <tr>
+      <td><code>sngine_night_mode</code></td>
+      <td>Preferences</td>
+      <td>Preserves your light or dark mode appearance preference and PWA status bar color.</td>
+    </tr>
+    <tr>
+      <td><code>grovia_currency</code></td>
+      <td>Preferences</td>
+      <td>Remembers your preferred pricing currency (NGN or USD).</td>
+    </tr>
+  </tbody>
+</table>
+<h3>Managing Cookies</h3>
+<p>You can clear or block non-essential cookies through your browser settings at any time. Please note that disabling strictly necessary session or security cookies may prevent you from signing in or posting on Grovia.</p>`,
+            inFooter: true,
+            order: 4,
+        },
     ];
     for (const sp of defaultStaticPages) {
         await StaticPage.findOneAndUpdate(
@@ -491,91 +622,8 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
         ).catch(() => {});
     }
 
-    const defaultGames = [
-        {
-            title: '2048 Classic Puzzle',
-            slug: '2048-classic-puzzle',
-            description: 'Slide numbered tiles and merge matching numbers to reach the legendary 2048 tile. Fast, addictive brain workout between study sessions.',
-            source: 'https://play2048.co/',
-            thumbnail: '/images/post/4by3/01.jpg',
-            genres: ['Puzzle', 'Strategy'],
-        },
-        {
-            title: 'Hextris Arcade',
-            slug: 'hextris-arcade',
-            description: 'Fast-paced hexagonal block puzzle game inspired by Tetris. Rotate the hexagon to match 3 or more blocks of the same color.',
-            source: 'https://hextris.io/',
-            thumbnail: '/images/post/4by3/02.jpg',
-            genres: ['Arcade', 'Puzzle'],
-        },
-        {
-            title: 'Lichess Instant Chess',
-            slug: 'lichess-instant-chess',
-            description: 'Sharpen your tactical skills with classic strategy chess right inside Grovia — solve daily chess puzzles and challenge AI.',
-            source: 'https://lichess.org/training/frame?theme=brown&bg=dark',
-            thumbnail: '/images/post/4by3/03.jpg',
-            genres: ['Board', 'Strategy'],
-        },
-        {
-            title: 'Dino Runner Arcade',
-            slug: 'dino-runner-arcade',
-            description: 'Jump over obstacles, dodge hazards, and chase a new campus high score in this classic endless runner.',
-            source: 'https://chromedino.com/',
-            thumbnail: '/images/post/4by3/04.jpg',
-            genres: ['Arcade', 'Action'],
-        },
-        {
-            title: 'Sudoku Logic Master',
-            slug: 'sudoku-logic-master',
-            description: 'Classic 9x9 number placement puzzles from easy warm-ups to grandmaster logic grids.',
-            source: 'https://sudoku.com/',
-            thumbnail: '/images/post/4by3/05.jpg',
-            genres: ['Puzzle', 'Board'],
-        },
-        {
-            title: 'Flappy Cyber Dash',
-            slug: 'flappy-cyber-dash',
-            description: 'Tap with precision timing to navigate neon gates and compete for top leaderboard streaks.',
-            source: 'https://flappybird.io/',
-            thumbnail: '/images/events/01.jpg',
-            genres: ['Arcade', 'Action'],
-        },
-        {
-            title: 'Classic Pac-Man Maze',
-            slug: 'classic-pac-man-maze',
-            description: 'Chomp pellets, outsmart ghosts, and clear retro arcade mazes right in your browser.',
-            source: 'https://freepacman.org/',
-            thumbnail: '/images/events/02.jpg',
-            genres: ['Arcade', 'Adventure'],
-        },
-        {
-            title: 'Solitaire Klondike',
-            slug: 'solitaire-klondike',
-            description: 'Relax and build descending card stacks in this timeless browser solitaire edition.',
-            source: 'https://www.solitr.com/',
-            thumbnail: '/images/events/03.jpg',
-            genres: ['Card', 'Casual'],
-        },
-        {
-            title: 'Checkers Pro Arena',
-            slug: 'checkers-pro-arena',
-            description: 'Classic draughts strategy board game with crisp touch and mouse controls.',
-            source: 'https://cardgames.io/checkers/',
-            thumbnail: '/images/events/04.jpg',
-            genres: ['Board', 'Strategy'],
-        },
-        {
-            title: 'Minesweeper Classic',
-            slug: 'minesweeper-classic',
-            description: 'Use deductive logic to flag hidden mines and sweep the board in record time.',
-            source: 'https://minesweeper.online/',
-            thumbnail: '/images/post/3by2/01.jpg',
-            genres: ['Puzzle', 'Casual'],
-        },
-    ];
-    for (const g of defaultGames) {
-        await Game.findOneAndUpdate({ slug: g.slug }, { $setOnInsert: g }, { upsert: true }).catch(() => {});
-    }
+    // Note: Sngine PHP 5.1 install.php ships games_genres only (zero pre-seeded games).
+    // Admins can add games anytime from AdminCP -> Games -> Add New Game.
 
     if (await Movie.countDocuments() === 0) {
         await Movie.insertMany([
@@ -586,11 +634,12 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
                 source: 'https://www.youtube.com/embed/aqz-KE-bpKQ',
                 sourceType: 'youtube',
                 poster: '/images/events/02.jpg',
+                cover: '/images/post/16by9/big/01.jpg',
                 genres: ['Documentary', 'Tech & Innovation'],
                 stars: 'Lagos Builders Collective, Nairobi Founders',
                 releaseYear: 2026,
-                duration: 42,
-                views: 318,
+                duration: 112,
+                views: 1318,
             },
             {
                 title: 'Big Buck Bunny (Open Cinema HD)',
@@ -599,11 +648,12 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
                 source: 'https://www.youtube.com/embed/YE7VzlLtp-4',
                 sourceType: 'youtube',
                 poster: '/images/events/03.jpg',
-                genres: ['Comedy', 'Short Films'],
+                cover: '/images/post/16by9/big/02.jpg',
+                genres: ['Comedy', 'Animation'],
                 stars: 'Blender Studio',
                 releaseYear: 2025,
-                duration: 10,
-                views: 540,
+                duration: 98,
+                views: 2540,
             },
             {
                 title: 'Sintel — Fantasy Short Film',
@@ -612,11 +662,12 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
                 source: 'https://www.youtube.com/embed/eRsGyueVLvQ',
                 sourceType: 'youtube',
                 poster: '/images/events/04.jpg',
-                genres: ['Drama', 'Action', 'Short Films'],
+                cover: '/images/post/16by9/big/03.jpg',
+                genres: ['Drama', 'Action', 'Fantasy'],
                 stars: 'Halina Reijn, Thom Hoffman',
                 releaseYear: 2025,
-                duration: 15,
-                views: 412,
+                duration: 105,
+                views: 1812,
             },
             {
                 title: 'Tears of Steel — Sci-Fi Showcase',
@@ -625,11 +676,40 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
                 source: 'https://www.youtube.com/embed/R6MlUcmOul8',
                 sourceType: 'youtube',
                 poster: '/images/post/3by2/02.jpg',
-                genres: ['Tech & Innovation', 'Action'],
+                cover: '/images/post/3by2/01.jpg',
+                genres: ['Sci-Fi', 'Action'],
                 stars: 'Derek de Lint, Sergio Hasselbaink',
                 releaseYear: 2025,
-                duration: 12,
-                views: 289,
+                duration: 118,
+                views: 989,
+            },
+            {
+                title: 'Cosmos Laundromat — First Cycle',
+                slug: 'cosmos-laundromat',
+                description: 'On a desolate island, an imaginative journey sparks a whimsical adventure across alternate worlds.',
+                source: 'https://www.youtube.com/embed/Y-rmzh0PI3c',
+                sourceType: 'youtube',
+                poster: '/images/events/01.jpg',
+                cover: '/images/post/3by2/02.jpg',
+                genres: ['Adventure', 'Comedy', 'Sci-Fi'],
+                stars: 'Pierre Bokma, Reinout Scholten van Aschat',
+                releaseYear: 2024,
+                duration: 94,
+                views: 1120,
+            },
+            {
+                title: 'Spring — Animated Fantasy',
+                slug: 'spring-animated-fantasy',
+                description: 'The poetic story of a shepherd girl and her loyal companion confronting ancient spirits to bring back the change of seasons.',
+                source: 'https://www.youtube.com/embed/WhWc3b3KhnY',
+                sourceType: 'youtube',
+                poster: '/images/post/3by2/01.jpg',
+                cover: '/images/events/01.jpg',
+                genres: ['Fantasy', 'Animation', 'Drama'],
+                stars: 'Blender Open Movies',
+                releaseYear: 2026,
+                duration: 87,
+                views: 1640,
             },
         ]);
     }

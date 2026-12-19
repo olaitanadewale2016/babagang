@@ -133,6 +133,38 @@
         width: 3.5rem;
         height: 3.5rem;
       }
+      /* Mobile UI & PWA responsiveness polish */
+      html, body {
+        overflow-x: clip;
+        max-width: 100%;
+      }
+      select option {
+        background-color: var(--color-base-100, #ffffff);
+        color: var(--color-base-content, #111827);
+      }
+      @media (max-width: 767px) {
+        input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+        select,
+        textarea {
+          font-size: 16px !important;
+        }
+        #modal .modal__dialog,
+        #modal-stacked .modal__dialog {
+          width: calc(100vw - 1rem) !important;
+          max-width: calc(100vw - 1rem) !important;
+          max-height: calc(100dvh - 1.5rem) !important;
+          margin-inline: auto !important;
+        }
+        .sg-offcanvas {
+          height: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+        }
+        .lightbox .lightbox-container {
+          width: 100vw !important;
+          height: 100dvh !important;
+          max-height: 100dvh !important;
+          border-radius: 0 !important;
+        }
+      }
     </style>
 
     <!-- CSS Plugins -->

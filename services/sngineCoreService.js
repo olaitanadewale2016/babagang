@@ -187,7 +187,7 @@ function toSngineUser(u, opts = {}) {
         we_friends: Boolean(opts.friendsSet && opts.friendsSet.has(uid)),
         i_request: Boolean(opts.sentReqSet && opts.sentReqSet.has(uid)),
         he_request: Boolean(opts.recvReqSet && opts.recvReqSet.has(uid)),
-        connection: opts.friendsSet?.has(uid) ? 'friend' : (opts.sentReqSet?.has(uid) ? 'cancel' : (opts.recvReqSet?.has(uid) ? 'request' : 'add')),
+        connection: opts.friendsSet?.has(uid) ? 'remove' : (opts.sentReqSet?.has(uid) ? 'cancel' : (opts.recvReqSet?.has(uid) ? 'request' : 'add')),
         mutual_friends_count: 0,
         mutual_friends: [],
         has_story: hasStory,
@@ -383,14 +383,28 @@ function formatProductAsSnginePost(p) {
     });
 }
 
-function toSngineComment(c, viewerId, stickers = null) {
+function toSngineComment(c, viewerId, stickers = null, reactionCtx = null) {
     const author = c.authorId && typeof c.authorId === 'object' ? c.authorId : null;
     const fullName = author ? ([author.firstName, author.lastName].filter(Boolean).join(' ') || author.username) : 'Member';
     const rawMedia = String(c.mediaUrl || '').trim();
     const isAudio = Boolean(rawMedia && /\.(mp3|ogg|wav|m4a|opus|aac)(\?|$)/i.test(rawMedia));
-    const likesCount = Number(c.likesCount || 0);
+    const cid = String(c._id);
+    const rxMap = (reactionCtx && reactionCtx.breakdown) || {
+        like: Number(c.likesCount || 0),
+        love: 0,
+        haha: 0,
+        yay: 0,
+        wow: 0,
+        sad: 0,
+        angry: 0,
+    };
+    const totalRx = Math.max(
+        Number(c.likesCount || 0),
+        Object.values(rxMap).reduce((a, b) => a + (Number(b) || 0), 0)
+    );
+    const myRx = (reactionCtx && reactionCtx.myReaction) || '';
     return {
-        comment_id: String(c._id),
+        comment_id: cid,
         node_id: String(c.targetId || ''),
         node_type: c.targetType || 'post',
         user_id: author ? String(author._id) : String(c.authorId || ''),
@@ -406,17 +420,18 @@ function toSngineComment(c, viewerId, stickers = null) {
         voice_note: isAudio ? rawMedia : '',
         gif: '',
         time: c.createdAt ? new Date(c.createdAt).toISOString() : new Date().toISOString(),
-        reactions_total_count: likesCount,
-        reactions_total_count_formatted: String(likesCount),
-        reaction_like_count: likesCount,
-        reaction_love_count: 0,
-        reaction_haha_count: 0,
-        reaction_yay_count: 0,
-        reaction_wow_count: 0,
-        reaction_sad_count: 0,
-        reaction_angry_count: 0,
-        i_react: false,
-        i_reaction: '',
+        reactions: rxMap,
+        reactions_total_count: totalRx,
+        reactions_total_count_formatted: fmtNumShort(totalRx),
+        reaction_like_count: rxMap.like || 0,
+        reaction_love_count: rxMap.love || 0,
+        reaction_haha_count: rxMap.haha || 0,
+        reaction_yay_count: rxMap.yay || 0,
+        reaction_wow_count: rxMap.wow || 0,
+        reaction_sad_count: rxMap.sad || 0,
+        reaction_angry_count: rxMap.angry || 0,
+        i_react: Boolean(myRx),
+        i_reaction: myRx,
         replies: 0,
         edit_comment: Boolean(viewerId && author && String(author._id) === String(viewerId)),
         delete_comment: Boolean(viewerId && author && String(author._id) === String(viewerId)),
@@ -462,19 +477,18 @@ function toSnginePost(p, ctx = {}) {
     const isSaved = ctx.savedSet ? ctx.savedSet.has(pid) : false;
     const postComments = (ctx.commentsMap && ctx.commentsMap.get(pid)) || [];
 
+    const rb = p.reactionsBreakdown || {};
+    const rbSum = (rb.like || 0) + (rb.love || 0) + (rb.haha || 0) + (rb.yay || 0) + (rb.wow || 0) + (rb.sad || 0) + (rb.angry || 0);
     const reactionsSummary = {
-        like: p.reactionsBreakdown?.like || p.likesCount || 0,
-        love: p.reactionsBreakdown?.love || 0,
-        haha: p.reactionsBreakdown?.haha || 0,
-        yay: 0,
-        wow: p.reactionsBreakdown?.wow || 0,
-        sad: p.reactionsBreakdown?.sad || 0,
-        angry: 0,
+        like: rbSum > 0 ? (rb.like || 0) : (p.likesCount || 0),
+        love: rb.love || 0,
+        haha: rb.haha || 0,
+        yay: rb.yay || 0,
+        wow: rb.wow || 0,
+        sad: rb.sad || 0,
+        angry: rb.angry || 0,
     };
-    const totalReactions = Math.max(
-        p.likesCount || 0,
-        Object.values(reactionsSummary).reduce((a, b) => a + b, 0)
-    );
+    const totalReactions = rbSum > 0 ? rbSum : (p.likesCount || 0);
     const fmtNum = (n) => {
         const v = Number(n) || 0;
         if (v >= 1e6) return `${(v / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
@@ -582,6 +596,9 @@ function toSnginePost(p, ctx = {}) {
         views_formatted: fmtNum(viewsTotal),
         comments_disabled: Boolean(p.commentsDisabled),
         i_save: isSaved,
+        is_scheduled: Boolean(p.isScheduled),
+        scheduled_date: p.scheduledAt ? new Date(p.scheduledAt).toISOString() : '',
+        still_scheduled: Boolean(p.isScheduled && p.scheduledAt && new Date(p.scheduledAt) > new Date()),
         manage_post: Boolean(viewerId && (viewerId === authorIdStr || ctx.isAdmin)),
         author_id: authorIdStr,
         source: ctx.source || 'newsfeed',
@@ -735,13 +752,28 @@ async function getNewsfeedPosts(req, opts = {}) {
     const offset = Math.max(Number(opts.offset || 0), 0);
     const view = opts.view || 'newsfeed';
 
+    // Auto-publish any scheduled posts whose scheduledAt time has arrived
+    await Post.updateMany(
+        { isScheduled: true, scheduledAt: { $ne: null, $lte: new Date() } },
+        { $set: { isScheduled: false } }
+    ).catch(() => {});
+
     const filter = { isHiddenByMod: { $ne: true }, isPending: { $ne: true } };
+    if (view !== 'scheduled') {
+        filter.isScheduled = { $ne: true };
+    }
     if (rels.hiddenPostIds.length) filter._id = { $nin: rels.hiddenPostIds };
     if (opts.authorId && isOid(opts.authorId)) filter.authorId = opts.authorId;
     if (opts.pageId && isOid(opts.pageId)) filter.pageId = opts.pageId;
     if (opts.groupId && isOid(opts.groupId)) filter.groupId = opts.groupId;
     if (opts.eventId && isOid(opts.eventId)) filter.eventId = opts.eventId;
-    if (opts.filterType && opts.filterType !== 'all') filter.type = opts.filterType;
+    if (opts.filterType && opts.filterType !== 'all') {
+        const ft = String(opts.filterType).toLowerCase();
+        if (ft === 'photos' || ft === 'photo') filter.type = { $in: ['photos', 'photo'] };
+        else if (ft === 'video' || ft === 'videos') filter.$and = [...(filter.$and || []), { $or: [{ type: 'video' }, { 'media.mimeType': /^video\//i }] }];
+        else if (ft === 'reel' || ft === 'reels') filter.type = 'reel';
+        else filter.type = ft;
+    }
     if (opts.hashtag) filter.hashtags = String(opts.hashtag).toLowerCase().replace(/^#/, '');
 
     if (view === 'saved' && viewerId) {
@@ -757,7 +789,9 @@ async function getNewsfeedPosts(req, opts = {}) {
         filter.$or = [{ type: 'reel' }, { type: 'video' }];
     }
 
-    const sort = view === 'popular' ? { engagementScore: -1, likesCount: -1, createdAt: -1 } : { createdAt: -1 };
+    const sort = view === 'scheduled'
+        ? { scheduledAt: 1, createdAt: -1 }
+        : (view === 'popular' ? { engagementScore: -1, likesCount: -1, createdAt: -1 } : { createdAt: -1 });
     const [rawPosts, activeStoriesMeta] = await Promise.all([
         Post.find(filter)
             .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier lastActiveAt')

@@ -36,6 +36,7 @@ const {
     SystemCatalog,
     UserSocialMeta,
     Follow,
+    Connection,
     SessionActivity,
     LiveStream,
 } = require('../models');
@@ -59,7 +60,7 @@ const {
     getNewsfeedPosts,
     getNewsfeedSidebarContext,
 } = require('../services/sngineCoreService');
-const { formatConversation, formatMessage } = require('./sngineAjax/chat');
+const { formatConversation, formatMessage, getUnreadConversationSet } = require('./sngineAjax/chat');
 const { verifyPaystackTransaction } = require('../services/paystackService');
 
 const router = express.Router();
@@ -176,8 +177,24 @@ function mapEventDoc(e, rsvpMap, viewerId) {
 async function renderNewsfeedView(req, res, next, viewName = '') {
     try {
         const cfg = req.platformConfig || {};
-        if (!req.user && cfg.showLandingPage && !viewName && req.path === '/') {
-            return res.renderNova('index.tpl', { page: 'index', view: '', page_title: 'Grovia — Pan-African Student & Professional Network' });
+        const validLandings = ['nova', 'aurora', 'caelus', 'liquid', 'minimal', 'orbit', 'retro', 'studio', 'summit', 'terminal', 'vega'];
+        const previewLanding = req.query && typeof req.query.landing === 'string' && validLandings.includes(req.query.landing.toLowerCase())
+            ? req.query.landing.toLowerCase()
+            : '';
+        const shouldShowLanding = Boolean(
+            (!viewName && req.path === '/')
+            && (previewLanding || (!req.user && (cfg.showLandingPage || cfg.sngineOptions?.newsfeed_public === false)))
+        );
+        if (shouldShowLanding) {
+            const landingSlug = previewLanding || (validLandings.includes(String(cfg.sngineOptions?.landing || '').toLowerCase()) ? String(cfg.sngineOptions.landing).toLowerCase() : 'nova');
+            const { countries, genders } = await loadCountriesAndGenders();
+            return res.renderNova(`index.landing.${landingSlug}.tpl`, {
+                page: 'index',
+                view: '',
+                countries,
+                genders,
+                page_title: 'Grovia — Pan-African Student & Professional Network',
+            });
         }
         const [posts, sidebar] = await Promise.all([
             getNewsfeedPosts(req, { view: viewName || 'newsfeed', limit: 12, offset: 0 }),
@@ -268,29 +285,52 @@ router.get('/signout', (req, res) => {
 // =========================================================================
 async function renderMessagesPage(req, res, next, forceNew = false) {
     try {
-        const convs = await Conversation.find({ 'participants.userId': req.user._id })
+        const convs = await Conversation.find({
+            'participants.userId': req.user._id,
+            participants: { $elemMatch: { userId: req.user._id, isDeletedForUser: { $ne: true } } },
+        })
             .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
             .sort({ lastMessageAt: -1 })
             .limit(40)
             .lean();
-        const formattedConvs = convs.map((c) => formatConversation(c, req.user._id));
+        const unreadSet = await getUnreadConversationSet(convs.map((c) => c._id), req.user._id);
+        const formattedConvs = convs.map((c) => formatConversation(c, req.user._id, null, { unread: unreadSet.has(String(c._id)) }));
         const isNew = forceNew || req.params.cid === 'new';
-        const activeCid = !isNew && req.params.cid && isOid(req.params.cid) ? req.params.cid : (!isNew ? (formattedConvs[0]?.conversation_id || '') : '');
+        const explicitCid = !isNew && req.params.cid && isOid(req.params.cid) ? req.params.cid : '';
+        const activeCid = explicitCid || (!isNew ? (formattedConvs[0]?.conversation_id || '') : '');
         const activeConv = formattedConvs.find((c) => c.conversation_id === activeCid) || null;
         let messages = [];
+        let conversationProfile = null;
         if (activeCid && isOid(activeCid)) {
-            const rawMsgs = await Message.find({ conversationId: activeCid }).populate('senderId', 'firstName lastName username avatarUrl').sort({ createdAt: 1 }).limit(80).lean();
+            if (explicitCid) {
+                await Message.updateMany(
+                    { conversationId: activeCid, readBy: { $ne: req.user._id } },
+                    { $addToSet: { readBy: req.user._id } }
+                ).catch(() => {});
+                if (activeConv) activeConv.seen = true;
+            }
+            const rawMsgs = await Message.find({ conversationId: activeCid })
+                .populate('senderId', 'firstName lastName username avatarUrl')
+                .sort({ createdAt: 1 })
+                .limit(80)
+                .lean();
             messages = rawMsgs.map((m) => formatMessage(m, req.user._id, req.viewerLang || 'en', req.sngineStickers));
             if (activeConv) {
                 activeConv.messages = messages;
                 activeConv.total_messages = messages.length;
+                if (activeConv.user_id && isOid(activeConv.user_id)) {
+                    const pDoc = await User.findById(activeConv.user_id).lean();
+                    if (pDoc) conversationProfile = toSngineUser(pDoc);
+                }
             }
         }
         return res.renderNova('messages.tpl', {
             page: 'messages',
-            view: isNew || !activeConv ? 'new' : '',
+            view: isNew ? 'new' : 'message',
+            sub_view: (!isNew && !explicitCid) ? 'all' : '',
             conversations: formattedConvs,
             conversation: activeConv,
+            conversation_profile: conversationProfile,
             messages,
             page_title: 'Messages — Grovia',
         });
@@ -363,12 +403,21 @@ router.get(['/people', '/people/:view', '/connections'], async (req, res, next) 
             filter.isVerifiedBadge = { $ne: true };
             filter.planTier = { $ne: 'pro' };
         }
+        const ageFrom = Number(req.query.age_from || 0);
+        const ageTo = Number(req.query.age_to || 0);
+        if (ageFrom > 0 || ageTo > 0) {
+            const now = new Date();
+            const bFilter = {};
+            if (ageFrom > 0) bFilter.$lte = new Date(now.getFullYear() - ageFrom, now.getMonth(), now.getDate());
+            if (ageTo > 0) bFilter.$gte = new Date(now.getFullYear() - ageTo - 1, now.getMonth(), now.getDate());
+            filter.birthday = bFilter;
+        }
 
         const docs = await User.find(filter).sort({ followersCount: -1, createdAt: -1 }).limit(60).lean();
         const people = docs.map((u) => toSngineUser(u, { ...rels, storyUserSet, unviewedStorySet }));
         return res.renderNova('people.tpl', {
             page: 'people',
-            view: view || (qText || city || genderParam !== 'any' || countryParam !== 'none' ? 'find' : ''),
+            view: view || (qText || city || genderParam !== 'any' || countryParam !== 'none' || ageFrom > 0 || ageTo > 0 ? 'find' : ''),
             people: people.length ? people : null,
             countries,
             genders,
@@ -391,33 +440,79 @@ router.get(['/people', '/people/:view', '/connections'], async (req, res, next) 
 
 router.get(['/search', '/search/hashtag/:tag', '/search/hashtag/:tag/:tab', '/search/:query', '/search/:query/:tab'], async (req, res, next) => {
     try {
-        const query = String(req.params.tag || req.params.query || req.query.query || req.query.q || '').trim();
-        const tab = String(req.params.tab || req.query.tab || '').trim();
-        const isHashtag = Boolean(req.params.tag);
+        const rawQuery = String(req.params.tag || req.params.query || req.query.query || req.query.q || '').trim();
+        const query = rawQuery.replace(/^#/, '');
+        const allowedTabs = ['posts', 'blogs', 'users', 'pages', 'groups', 'events'];
+        const rawTab = String(req.params.tab || req.query.tab || 'posts').trim().toLowerCase();
+        const tab = allowedTabs.includes(rawTab) ? rawTab : 'posts';
+        const isHashtag = Boolean(req.params.tag || rawQuery.startsWith('#'));
         const re = query ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
-        const [posts, users, pages, groups, events, blogs] = await Promise.all([
-            query ? getNewsfeedPosts(req, isHashtag ? { hashtag: query } : {}) : Promise.resolve([]),
-            re ? User.find({ $or: [{ firstName: re }, { lastName: re }, { username: re }, { bio: re }] }).limit(24).lean() : Promise.resolve([]),
-            re ? Page.find({ $or: [{ displayName: re }, { pageName: re }, { about: re }] }).limit(16).lean() : Promise.resolve([]),
-            re ? Group.find({ $or: [{ name: re }, { description: re }] }).limit(16).lean() : Promise.resolve([]),
-            re ? Event.find({ $or: [{ title: re }, { description: re }, { location: re }] }).limit(16).lean() : Promise.resolve([]),
-            re ? BlogPost.find({ $or: [{ title: re }, { excerpt: re }] }).populate('authorId', 'firstName lastName username avatarUrl').limit(12).lean() : Promise.resolve([]),
+        const viewerId = req.user ? String(req.user._id) : null;
+
+        const [rels, { storyUserSet, unviewedStorySet }, likedDocs, memDocs, rsvpDocs] = await Promise.all([
+            getViewerRelations(viewerId),
+            getActiveStories(viewerId),
+            viewerId ? UserSocialMeta.find({ metaType: 'page_like', userId: viewerId }).select('nodeId').lean() : Promise.resolve([]),
+            viewerId ? GroupMember.find({ userId: viewerId }).select('groupId').lean() : Promise.resolve([]),
+            viewerId ? EventRsvp.find({ userId: viewerId }).lean() : Promise.resolve([]),
         ]);
-        const matchedPosts = isHashtag ? posts : posts.filter((p) => !re || re.test(p.text_plain || p.text || ''));
+        const likedSet = new Set(likedDocs.map((d) => String(d.nodeId)));
+        const joinedSet = new Set(memDocs.map((d) => String(d.groupId)));
+        const rsvpMap = new Map(rsvpDocs.map((r) => [String(r.eventId), r.status]));
+        const relOpts = { ...rels, storyUserSet, unviewedStorySet };
+
+        let tabResults = [];
+        if (query) {
+            if (tab === 'posts') {
+                let matchedPosts = [];
+                if (isHashtag) {
+                    matchedPosts = await getNewsfeedPosts(req, { hashtag: query, limit: 30 });
+                    if (!matchedPosts.length) {
+                        const allRecent = await getNewsfeedPosts(req, { limit: 40 });
+                        matchedPosts = allRecent.filter((p) => re && re.test(`${p.text_plain || ''} ${p.text || ''}`));
+                    }
+                } else {
+                    const allRecent = await getNewsfeedPosts(req, { limit: 40 });
+                    matchedPosts = allRecent.filter((p) => re && (
+                        re.test(p.text_plain || '')
+                        || re.test(p.post_author_name || '')
+                        || re.test(p.location || '')
+                    ));
+                }
+                tabResults = matchedPosts;
+            } else if (tab === 'blogs') {
+                const blogs = await BlogPost.find({ $or: [{ title: re }, { excerpt: re }, { bodyHtml: re }, { tags: re }] })
+                    .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier')
+                    .sort({ createdAt: -1 })
+                    .limit(24)
+                    .lean();
+                tabResults = blogs.map(formatBlogAsSnginePost);
+            } else if (tab === 'users') {
+                const users = await User.find({
+                    status: 'active',
+                    $or: [{ firstName: re }, { lastName: re }, { username: re }, { bio: re }, { designation: re }, { location: re }],
+                }).limit(30).lean();
+                tabResults = users.map((u) => toSngineUser(u, relOpts));
+            } else if (tab === 'pages') {
+                const pages = await Page.find({ $or: [{ displayName: re }, { pageName: re }, { about: re }, { category: re }] }).limit(24).lean();
+                tabResults = pages.map((p) => mapPageDoc(p, likedSet, viewerId));
+            } else if (tab === 'groups') {
+                const groups = await Group.find({ $or: [{ name: re }, { description: re }, { category: re }] }).limit(24).lean();
+                tabResults = groups.map((g) => mapGroupDoc(g, joinedSet, viewerId));
+            } else if (tab === 'events') {
+                const events = await Event.find({ $or: [{ title: re }, { description: re }, { location: re }, { category: re }] }).limit(24).lean();
+                tabResults = events.map((e) => mapEventDoc(e, rsvpMap, viewerId));
+            }
+        }
+
         return res.renderNova('search.tpl', {
             page: 'search',
             tab,
             query,
+            hashtag: isHashtag,
             is_hashtag: isHashtag,
-            results: {
-                posts: matchedPosts.length ? matchedPosts : null,
-                users: users.length ? users.map((u) => toSngineUser(u)) : null,
-                pages: pages.length ? pages.map((p) => mapPageDoc(p)) : null,
-                groups: groups.length ? groups.map((g) => mapGroupDoc(g)) : null,
-                events: events.length ? events.map((e) => mapEventDoc(e)) : null,
-                blogs: blogs.length ? blogs.map(formatBlogAsSnginePost) : null,
-            },
-            page_title: query ? `Search: ${query} — Grovia` : 'Search — Grovia',
+            results: tabResults.length ? tabResults : null,
+            page_title: query ? `${isHashtag ? '#' : ''}${query} — Search — Grovia` : 'Search — Grovia',
         });
     } catch (err) {
         return next(err);
@@ -602,9 +697,26 @@ async function renderPagesList(req, res, next, view = '') {
             if (currentCategory) filter.category = new RegExp(`^${currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
         }
         const q = String(req.query.query || '').trim();
+        const countryParam = String(req.query.country || '').trim();
+        const langParam = String(req.query.language || '').trim();
+        const enabledLangs = req.sngineEnabledLanguages || [];
+        const selectedCountry = (countryParam && countryParam !== 'all' && countryParam !== 'none')
+            ? (countries.find((c) => c.country_id === countryParam || c.country_name.toLowerCase() === countryParam.toLowerCase() || c.country_name_native.toLowerCase() === countryParam.toLowerCase()) || null)
+            : null;
+        const selectedLanguage = (langParam && langParam !== 'all' && langParam !== 'none')
+            ? (enabledLangs.find((l) => l.code === langParam || l.short === langParam.toLowerCase()) || null)
+            : null;
         if (q) {
             const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
             filter.$or = [{ displayName: re }, { pageName: re }, { about: re }];
+        }
+        if (selectedCountry) {
+            const cRe = new RegExp(selectedCountry.country_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$and = [...(filter.$and || []), { $or: [{ country: cRe }, { location: cRe }, { about: cRe }] }];
+        }
+        if (selectedLanguage && selectedLanguage.short !== 'en') {
+            const lRe = new RegExp(selectedLanguage.code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.language = lRe;
         }
         const docs = await Page.find(filter).sort({ followersCount: -1, createdAt: -1 }).limit(60).lean();
         const pages = docs.map((p) => mapPageDoc(p, likedSet, viewerId));
@@ -619,7 +731,9 @@ async function renderPagesList(req, res, next, view = '') {
             categories,
             current_category: currentCategory,
             countries,
-            languages: req.sngineEnabledLanguages || [],
+            selected_country: selectedCountry,
+            selected_language: selectedLanguage,
+            languages: enabledLangs,
             get: view === 'liked' ? 'liked_pages' : (view === 'manage' ? 'manage_pages' : 'suggested_pages'),
             page_title: `${viewTitleMap[view] || 'Pages'} — Grovia`,
         });
@@ -688,9 +802,29 @@ async function renderGroupsList(req, res, next, view = '') {
             if (currentCategory) filter.category = new RegExp(`^${currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
         }
         const q = String(req.query.query || '').trim();
+        const countryParam = String(req.query.country || '').trim();
+        const langParam = String(req.query.language || '').trim();
+        const privacyParam = String(req.query.privacy || '').trim().toLowerCase();
+        const enabledLangs = req.sngineEnabledLanguages || [];
+        const selectedCountry = (countryParam && countryParam !== 'all' && countryParam !== 'none')
+            ? (countries.find((c) => c.country_id === countryParam || c.country_name.toLowerCase() === countryParam.toLowerCase() || c.country_name_native.toLowerCase() === countryParam.toLowerCase()) || null)
+            : null;
+        const selectedLanguage = (langParam && langParam !== 'all' && langParam !== 'none')
+            ? (enabledLangs.find((l) => l.code === langParam || l.short === langParam.toLowerCase()) || null)
+            : null;
         if (q) {
             const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-            filter.$or = [{ name: re }, { description: re }];
+            filter.$or = [{ name: re }, { description: re }, { category: re }];
+        }
+        if (selectedCountry) {
+            const cRe = new RegExp(selectedCountry.country_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$and = [...(filter.$and || []), { $or: [{ country: cRe }, { location: cRe }, { description: cRe }] }];
+        }
+        if (selectedLanguage && selectedLanguage.short !== 'en') {
+            filter.language = new RegExp(selectedLanguage.code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        }
+        if (['public', 'private', 'closed', 'secret'].includes(privacyParam)) {
+            filter.privacy = privacyParam === 'closed' ? 'private' : privacyParam;
         }
         const docs = await Group.find(filter).sort({ membersCount: -1, createdAt: -1 }).limit(60).lean();
         const groups = docs.map((g) => mapGroupDoc(g, joinedSet, viewerId));
@@ -705,7 +839,9 @@ async function renderGroupsList(req, res, next, view = '') {
             categories,
             current_category: currentCategory,
             countries,
-            languages: req.sngineEnabledLanguages || [],
+            selected_country: selectedCountry,
+            selected_language: selectedLanguage,
+            languages: enabledLangs,
             get: view === 'joined' ? 'joined_groups' : (view === 'manage' ? 'manage_groups' : 'suggested_groups'),
             page_title: `${viewTitleMap[view] || 'Groups'} — Grovia`,
         });
@@ -777,6 +913,24 @@ async function renderEventsList(req, res, next, view = '') {
             currentCategory = categories.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug) || null;
             if (currentCategory) filter.category = new RegExp(`^${currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
         }
+        const q = String(req.query.query || '').trim();
+        const countryParam = String(req.query.country || '').trim();
+        const langParam = String(req.query.language || '').trim();
+        const enabledLangs = req.sngineEnabledLanguages || [];
+        const selectedCountry = (countryParam && countryParam !== 'all' && countryParam !== 'none')
+            ? (countries.find((c) => c.country_id === countryParam || c.country_name.toLowerCase() === countryParam.toLowerCase() || c.country_name_native.toLowerCase() === countryParam.toLowerCase()) || null)
+            : null;
+        const selectedLanguage = (langParam && langParam !== 'all' && langParam !== 'none')
+            ? (enabledLangs.find((l) => l.code === langParam || l.short === langParam.toLowerCase()) || null)
+            : null;
+        if (q) {
+            const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$or = [{ title: re }, { description: re }, { location: re }];
+        }
+        if (selectedCountry) {
+            const cRe = new RegExp(selectedCountry.country_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            filter.$and = [...(filter.$and || []), { $or: [{ location: cRe }, { description: cRe }] }];
+        }
         const docs = await Event.find(filter).sort({ startAt: 1 }).limit(60).lean();
         const events = docs.map((e) => mapEventDoc(e, rsvpMap, viewerId));
         const viewTitleMap = { going: 'Going Events', interested: 'Interested Events', invited: 'Invited Events', manage: 'My Events', category: currentCategory?.category_name || 'Events', '': 'Discover Events' };
@@ -790,7 +944,9 @@ async function renderEventsList(req, res, next, view = '') {
             categories,
             current_category: currentCategory,
             countries,
-            languages: req.sngineEnabledLanguages || [],
+            selected_country: selectedCountry,
+            selected_language: selectedLanguage,
+            languages: enabledLangs,
             page_title: `${viewTitleMap[view] || 'Events'} — Grovia`,
         });
     } catch (err) { return next(err); }
@@ -937,9 +1093,30 @@ router.get(['/forums/:id', '/forums/:id/:slug'], (req, res, next) => renderForum
 
 router.get('/merits', async (req, res, next) => {
     try {
-        const [meritCats, meritsDocs, usersDocs] = await Promise.all([
-            loadDomainCategories('merits'),
-            Merit.find().populate('senderId', 'firstName lastName username avatarUrl isVerifiedBadge').populate('recipientIds', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(60).lean(),
+        const meritCats = await loadDomainCategories('merits');
+        const catParam = String(req.query.category || '').trim();
+        const startParam = String(req.query.start_date || '').trim();
+        const endParam = String(req.query.end_date || '').trim();
+        const mFilter = {};
+        if (catParam && catParam !== 'all') {
+            const matchedCat = meritCats.find((c) => c.category_id === catParam || c.category_name.toLowerCase() === catParam.toLowerCase());
+            if (matchedCat) mFilter.category = new RegExp(`^${matchedCat.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+            else mFilter.category = new RegExp(catParam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        }
+        if (startParam || endParam) {
+            mFilter.createdAt = {};
+            if (startParam) {
+                const sd = new Date(startParam);
+                if (!Number.isNaN(sd.getTime())) mFilter.createdAt.$gte = sd;
+            }
+            if (endParam) {
+                const ed = new Date(`${endParam}T23:59:59.999Z`);
+                if (!Number.isNaN(ed.getTime())) mFilter.createdAt.$lte = ed;
+            }
+            if (!Object.keys(mFilter.createdAt).length) delete mFilter.createdAt;
+        }
+        const [meritsDocs, usersDocs] = await Promise.all([
+            Merit.find(mFilter).populate('senderId', 'firstName lastName username avatarUrl isVerifiedBadge').populate('recipientIds', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(100).lean(),
             User.find({ status: 'active' }).limit(20).lean(),
         ]);
         const tally = new Map();
@@ -955,19 +1132,20 @@ router.get('/merits', async (req, res, next) => {
             .filter((x) => x.user && typeof x.user === 'object')
             .sort((a, b) => b.count - a.count)
             .map((x) => ({ ...toSngineUser(x.user), count: x.count }));
-        if (!ranked.length) {
+        const hasFilter = Boolean((catParam && catParam !== 'all') || startParam || endParam);
+        if (!ranked.length && !hasFilter) {
             ranked = usersDocs.slice(0, 5).map((u, idx) => ({ ...toSngineUser(u), count: Math.max(1, 5 - idx) }));
         }
         const now = new Date();
-        const startDate = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-        const endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+        const cycleStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+        const cycleEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
         return res.renderNova('merits.tpl', {
             page: 'merits',
             merits: meritsDocs,
             merits_categories: meritCats,
-            merits_ranking_users: ranked,
-            config: { category: String(req.query.category || ''), start_date: startDate, end_date: endDate },
-            merits_cycle: { start_date: startDate, end_date: endDate },
+            merits_ranking_users: ranked.length ? ranked : null,
+            config: hasFilter ? { category: catParam, start_date: startParam, end_date: endParam } : null,
+            merits_cycle: { start_date: cycleStart, end_date: cycleEnd },
             page_title: 'Merits — Grovia',
         });
     } catch (err) { return next(err); }
@@ -991,11 +1169,20 @@ async function renderMarketPage(req, res, next, view = '') {
             if (currentCategory) filter.category = new RegExp(currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
         }
         const q = String(req.params.query || req.query.query || '').trim();
+        const sortParam = String(req.query.sort || 'latest');
+        const countryParam = String(req.query.country || '').trim();
+        const selectedCountry = (countryParam && countryParam !== 'all' && countryParam !== 'none')
+            ? (countries.find((c) => c.country_id === countryParam || c.country_name.toLowerCase() === countryParam.toLowerCase()) || null)
+            : null;
         if (q) {
             const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
             filter.$or = [{ name: re }, { description: re }, { location: re }];
         }
-        const products = await MarketProduct.find(filter).populate('sellerId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(60).lean();
+        if (selectedCountry) {
+            filter.location = new RegExp(selectedCountry.country_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        }
+        const sortSpec = sortParam === 'price-high' ? { price: -1 } : (sortParam === 'price-low' ? { price: 1 } : { createdAt: -1 });
+        const products = await MarketProduct.find(filter).populate('sellerId', 'firstName lastName username avatarUrl isVerifiedBadge').sort(sortSpec).limit(60).lean();
         const rows = products.map(formatProductAsSnginePost);
 
         let cart = null;
@@ -1061,11 +1248,17 @@ async function renderJobsPage(req, res, next, view = '') {
             if (currentCategory) filter.category = new RegExp(currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
         }
         const q = String(req.params.query || req.query.query || '').trim();
+        const sortParam = String(req.query.sort || 'latest');
+        const typeParam = String(req.query.type || '').trim();
         if (q) {
             const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
             filter.$or = [{ title: re }, { description: re }, { location: re }];
         }
-        const jobs = await JobListing.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(60).lean();
+        if (typeParam && typeParam !== 'all') {
+            filter.jobType = typeParam;
+        }
+        const sortSpec = sortParam === 'salary-high' ? { salaryMaximum: -1 } : (sortParam === 'salary-low' ? { salaryMinimum: 1 } : { createdAt: -1 });
+        const jobs = await JobListing.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort(sortSpec).limit(60).lean();
         const rows = jobs.map(formatJobAsSnginePost);
         return res.renderNova('jobs.tpl', {
             page: 'jobs',
@@ -1101,11 +1294,13 @@ async function renderCoursesPage(req, res, next, view = '') {
             if (currentCategory) filter.category = new RegExp(currentCategory.category_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
         }
         const q = String(req.params.query || req.query.query || '').trim();
+        const sortParam = String(req.query.sort || 'latest');
         if (q) {
             const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
             filter.$or = [{ title: re }, { description: re }, { location: re }];
         }
-        const courses = await CourseListing.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(60).lean();
+        const sortSpec = sortParam === 'fees-high' ? { fees: -1 } : (sortParam === 'fees-low' ? { fees: 1 } : { createdAt: -1 });
+        const courses = await CourseListing.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort(sortSpec).limit(60).lean();
         const rows = courses.map(formatCourseAsSnginePost);
         return res.renderNova('courses.tpl', {
             page: 'courses',
@@ -1313,6 +1508,41 @@ router.get(['/ads', '/ads/:view', '/ads/:view/:id'], requireAuth, async (req, re
                 };
             }
         }
+        const mappedCampaigns = campaigns.map((c) => {
+            const budget = Number(c.budgetAmount || 0);
+            const spend = Number(c.spentAmount || 0);
+            const views = Number(c.impressions || c.views || 0);
+            const clicks = Number(c.clicks || 0);
+            const isApproved = c.status === 'approved' || c.status === 'active';
+            const isDeclined = c.status === 'rejected' || c.status === 'declined';
+            const isActive = isApproved && c.status !== 'paused' && (budget <= 0 || spend < budget);
+            return {
+                campaign_id: String(c._id),
+                campaign_title: c.title,
+                campaign_budget: budget,
+                campaign_spend: spend,
+                campaign_spend_percent: budget > 0 ? Math.min(100, Math.round((spend / budget) * 100)) : 0,
+                campaign_bidding: c.biddingType || 'click',
+                campaign_start_date: c.startsAt ? new Date(c.startsAt).toISOString().slice(0, 10) : (c.createdAt ? new Date(c.createdAt).toISOString().slice(0, 10) : ''),
+                campaign_end_date: c.endsAt ? new Date(c.endsAt).toISOString().slice(0, 10) : '',
+                campaign_created_date: c.createdAt ? new Date(c.createdAt).toISOString().slice(0, 10) : '',
+                campaign_views: views,
+                campaign_clicks: clicks,
+                campaign_is_approved: isApproved,
+                campaign_is_declined: isDeclined,
+                campaign_is_active: isActive,
+                ads_type: c.adsType || 'url',
+                ads_placement: c.placement || 'newsfeed',
+                ads_image: c.imageUrl || '',
+            };
+        });
+        const campaignsStats = {
+            total: mappedCampaigns.length,
+            active: mappedCampaigns.filter((c) => c.campaign_is_active).length,
+            spend: mappedCampaigns.reduce((s, c) => s + c.campaign_spend, 0),
+            clicks: mappedCampaigns.reduce((s, c) => s + c.campaign_clicks, 0),
+            views: mappedCampaigns.reduce((s, c) => s + c.campaign_views, 0),
+        };
         return res.renderNova('ads.tpl', {
             page: 'ads',
             view,
@@ -1322,17 +1552,8 @@ router.get(['/ads', '/ads/:view', '/ads/:view/:id'], requireAuth, async (req, re
             pages: myPages.map((p) => ({ page_id: String(p._id), page_title: p.displayName || p.pageName || p.name })),
             groups: myGroups.map((g) => ({ group_id: String(g._id), group_title: g.name })),
             events: myEvents.map((e) => ({ event_id: String(e._id), event_title: e.title })),
-            campaigns: campaigns.map((c) => ({
-                campaign_id: String(c._id),
-                campaign_title: c.title,
-                campaign_budget: c.budgetAmount || 0,
-                campaign_spend: c.spentAmount || 0,
-                campaign_views: c.impressions || c.views || 0,
-                campaign_clicks: c.clicks || 0,
-                campaign_is_approved: c.status === 'approved',
-                campaign_is_declined: c.status === 'rejected',
-                campaign_is_active: c.status === 'approved',
-            })),
+            campaigns: mappedCampaigns,
+            campaigns_stats: campaignsStats,
             page_title: 'Ads Manager — Grovia',
         });
     } catch (err) { return next(err); }
@@ -1528,9 +1749,10 @@ async function handleMoviesPage(req, res, next, forceSingle = false) {
             filter.$or = [{ title: re }, { description: re }, { stars: re }];
         }
         const sortSpec = sortFilter === 'recent' ? { createdAt: -1 } : { views: -1, createdAt: -1 };
-        const [docs, trendingDocs] = await Promise.all([
+        const [docs, trendingDocs, allYearsDocs] = await Promise.all([
             Movie.find(filter).sort(sortSpec).limit(60).lean(),
             Movie.find().sort({ views: -1, createdAt: -1 }).limit(12).lean(),
+            Movie.distinct('releaseYear'),
         ]);
         const mapped = docs.map(mapMovie);
         const trendingMapped = trendingDocs.map(mapMovie);
@@ -1538,8 +1760,78 @@ async function handleMoviesPage(req, res, next, forceSingle = false) {
         const genreRows = genres.map((g) => ({
             genre: g,
             movies: mapped.filter((m) => m.genres_list.some((mg) => mg.genre_name.toLowerCase() === g.genre_name.toLowerCase())),
-        })).filter((r) => r.movies.length > 0);
-        const featuredList = mapped.slice(0, 5);
+        })).filter((r) => r.movies.length > 0).slice(0, 6);
+
+        // Prepare Sngine v5.1 stacked featured hero slides (each slide carries the next two as its stack!)
+        const featuredSource = mapped.slice(0, 5);
+        const featuredList = featuredSource.map((item, idx) => {
+            const stack = [];
+            if (featuredSource.length > 1) stack.push(featuredSource[(idx + 1) % featuredSource.length]);
+            if (featuredSource.length > 2) stack.push(featuredSource[(idx + 2) % featuredSource.length]);
+            return { ...item, stack };
+        });
+
+        const baseUrl = isGenreView && activeGenre ? `/movies/genre/${activeGenre.genre_id}/${activeGenre.genre_url}` : '/movies';
+        const effectiveSort = sortFilter || 'recent';
+        const qsObj = {};
+        if (q) qsObj.query = q;
+        if (!isGenreView && activeGenre) qsObj.genre = activeGenre.genre_id;
+        if (priceFilter) qsObj.price = priceFilter;
+        if (yearFilter > 1900) qsObj.year = String(yearFilter);
+        if (effectiveSort) qsObj.sort = effectiveSort;
+        const buildFilterUrl = (base, overrides = {}) => {
+            const merged = { ...qsObj, ...overrides };
+            const sp = new URLSearchParams();
+            for (const [k, v] of Object.entries(merged)) {
+                if (v !== '' && v !== null && v !== undefined) sp.set(k, String(v));
+            }
+            const qs = sp.toString();
+            return qs ? `${base}?${qs}` : base;
+        };
+
+        const filterMenus = [];
+        if (genres.length) {
+            const gMenu = { name: 'genre', label: 'Genre', icon: 'icon-[tabler--category-2]', value: '', clear: '', options: [] };
+            for (const g of genres) {
+                const active = Boolean(activeGenre && activeGenre.genre_id === g.genre_id);
+                const url = isGenreView
+                    ? buildFilterUrl(`/movies/genre/${g.genre_id}/${g.genre_url}`, { genre: '' })
+                    : buildFilterUrl(baseUrl, { genre: g.genre_id });
+                gMenu.options.push({ label: g.genre_name, url, active });
+                if (active) gMenu.value = g.genre_name;
+            }
+            if (gMenu.value) {
+                gMenu.clear = isGenreView ? buildFilterUrl('/movies', { genre: '' }) : buildFilterUrl(baseUrl, { genre: '' });
+            }
+            filterMenus.push(gMenu);
+        }
+        const priceMenu = { name: 'price', label: 'Price', icon: 'icon-[tabler--coin]', value: '', clear: '', options: [] };
+        for (const [val, lbl] of [['free', 'Free'], ['paid', 'Paid']]) {
+            const active = priceFilter === val;
+            priceMenu.options.push({ label: lbl, url: buildFilterUrl(baseUrl, { price: val }), active });
+            if (active) { priceMenu.value = lbl; priceMenu.clear = buildFilterUrl(baseUrl, { price: '' }); }
+        }
+        filterMenus.push(priceMenu);
+        const years = allYearsDocs.map(Number).filter((y) => y > 1900).sort((a, b) => b - a);
+        if (years.length) {
+            const yMenu = { name: 'year', label: 'Year', icon: 'icon-[tabler--calendar]', value: '', clear: '', options: [] };
+            for (const yr of years) {
+                const active = yearFilter === yr;
+                yMenu.options.push({ label: String(yr), url: buildFilterUrl(baseUrl, { year: yr }), active });
+                if (active) { yMenu.value = String(yr); yMenu.clear = buildFilterUrl(baseUrl, { year: '' }); }
+            }
+            filterMenus.push(yMenu);
+        }
+        const sortsMap = { recent: 'Most Recent', trending: 'Trending' };
+        const sortMenu = Object.entries(sortsMap).map(([val, lbl]) => ({
+            label: lbl,
+            url: buildFilterUrl(baseUrl, { sort: val }),
+            active: effectiveSort === val,
+        }));
+        const filtersActiveCount = [activeGenre ? 1 : 0, priceFilter ? 1 : 0, yearFilter > 1900 ? 1 : 0].reduce((a, b) => a + b, 0);
+        const browseKeep = { ...qsObj };
+        delete browseKeep.query;
+
         const browseRail = isHome
             ? 'discover'
             : (priceFilter === 'free' ? 'free' : (priceFilter === 'paid' ? 'paid' : (sortFilter === 'trending' ? 'trending' : 'all')));
@@ -1558,11 +1850,16 @@ async function handleMoviesPage(req, res, next, forceSingle = false) {
             row_recent: [...mapped].sort((a, b) => (b.release_year || 0) - (a.release_year || 0)).slice(0, 8),
             genre_rows: genreRows,
             total: mapped.length,
+            filter_menus: filterMenus,
+            sort_menu: sortMenu,
+            sort_label: sortsMap[effectiveSort] || 'Most Recent',
+            filters_active: filtersActiveCount,
+            filters_clear_url: buildFilterUrl('/movies', { genre: '', price: '', year: '' }),
+            search_clear_url: buildFilterUrl(baseUrl, { query: '' }),
             browse_rail: browseRail,
-            browse_base: '/movies',
-            browse_keep: {},
+            browse_base: baseUrl,
+            browse_keep: browseKeep,
             browse_query: q,
-            search_clear_url: '/movies',
             page_title: activeGenre ? `${activeGenre.genre_name} Movies — Grovia` : 'Movies — Grovia',
         });
     } catch (err) { return next(err); }
@@ -2003,35 +2300,49 @@ async function renderProfileView(req, res, next, usernameParam, viewParam = '') 
         if (!target) return next();
 
         const viewerId = req.user ? String(req.user._id) : null;
-        const [rels, { storyUserSet, unviewedStorySet }, posts, followersDocs, followingDocs, myPages, myGroups, myEvents] = await Promise.all([
+        const [rels, { storyUserSet, unviewedStorySet }, posts, followersDocs, followingDocs, myPages, myGroups, myEvents, acceptedConns, totalReelsCount, totalVideosCount] = await Promise.all([
             getViewerRelations(viewerId),
             getActiveStories(viewerId),
-            getNewsfeedPosts(req, { authorId: target._id, view: 'posts_profile' }),
+            getNewsfeedPosts(req, { authorId: target._id, view: 'posts_profile', limit: 30 }),
             Follow.find({ targetType: 'user', targetId: target._id }).populate('followerId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').limit(40).lean(),
             Follow.find({ followerId: target._id, targetType: 'user' }).select('targetId').limit(40).lean(),
             Page.find({ ownerId: target._id }).limit(12).lean(),
             Group.find({ creatorId: target._id }).limit(12).lean(),
             Event.find({ creatorId: target._id }).limit(12).lean(),
+            Connection.find({ status: 'accepted', $or: [{ requesterId: target._id }, { recipientId: target._id }] }).limit(40).lean(),
+            Post.countDocuments({ authorId: target._id, type: 'reel', isHiddenByMod: { $ne: true } }),
+            Post.countDocuments({ authorId: target._id, $or: [{ type: 'video' }, { 'media.mimeType': /^video\//i }], isHiddenByMod: { $ne: true } }),
         ]);
         const followingIds = followingDocs.map((f) => f.targetId).filter(Boolean);
-        const followingUsers = followingIds.length ? await User.find({ _id: { $in: followingIds } }).select('firstName lastName username avatarUrl isVerifiedBadge planTier').lean() : [];
+        const friendIds = acceptedConns.map((c) => (String(c.requesterId) === String(target._id) ? c.recipientId : c.requesterId)).filter(Boolean);
+        const [followingUsers, friendUsers] = await Promise.all([
+            followingIds.length ? User.find({ _id: { $in: followingIds } }).select('firstName lastName username avatarUrl isVerifiedBadge planTier').lean() : Promise.resolve([]),
+            friendIds.length ? User.find({ _id: { $in: friendIds } }).select('firstName lastName username avatarUrl isVerifiedBadge planTier').lean() : Promise.resolve([]),
+        ]);
 
         const relOpts = { ...rels, storyUserSet, unviewedStorySet };
         const baseUser = toSngineUser(target, relOpts);
         const followersList = followersDocs.filter((f) => f.followerId).map((f) => toSngineUser(f.followerId, relOpts));
         const followingsList = followingUsers.map((u) => toSngineUser(u, relOpts));
+        const friendsList = friendUsers.length ? friendUsers.map((u) => toSngineUser(u, relOpts)) : followersList;
+        const photosList = posts.flatMap((p) => p.photos || []).slice(0, 24);
+        const videosList = posts.filter((p) => p.video && p.post_type !== 'reel').map((p) => p.video);
+        const reelsList = posts.filter((p) => p.reel || p.post_type === 'reel').map((p) => p.reel || p.video).filter(Boolean);
         const profile = {
             ...baseUser,
             followers: followersList.length ? followersList : null,
             followers_count: Math.max(baseUser.followers_count, followersList.length),
             followings: followingsList.length ? followingsList : null,
             followings_count: Math.max(baseUser.followings_count, followingsList.length),
-            friends: followersList.length ? followersList : null,
-            friends_count: Math.max(baseUser.friends_count, followersList.length),
-            photos: posts.flatMap((p) => p.photos || []).slice(0, 12),
+            friends: friendsList.length ? friendsList : null,
+            friends_count: Math.max(baseUser.friends_count, friendsList.length),
+            photos: photosList.length ? photosList : null,
+            photos_count: photosList.length,
             albums: [],
-            videos: posts.filter((p) => p.video).map((p) => p.video),
-            reels: posts.filter((p) => p.reel).map((p) => p.reel),
+            videos: videosList.length ? videosList : null,
+            videos_count: Math.max(totalVideosCount, videosList.length),
+            reels: reelsList.length ? reelsList : null,
+            reels_count: Math.max(totalReelsCount, reelsList.length),
             pages: myPages.map((p) => mapPageDoc(p, new Set(), viewerId)),
             groups: myGroups.map((g) => mapGroupDoc(g, new Set(), viewerId)),
             events: myEvents.map((e) => mapEventDoc(e, new Map(), viewerId)),

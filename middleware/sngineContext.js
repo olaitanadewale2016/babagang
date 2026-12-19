@@ -5,8 +5,38 @@ const path = require('path');
 const ejs = require('ejs');
 const { hasMinRole } = require('../config/permissions');
 const { SNGINE_LANGUAGES, resolveLanguageMeta, getDictionary } = require('../config/i18n');
-const { SystemCatalog, User, Gift } = require('../models');
+const { SystemCatalog, User, Gift, Merit, StaticPage } = require('../models');
 const { getStickers, getStickersSync } = require('../services/stickerService');
+
+const VALID_LANDINGS = ['nova', 'aurora', 'caelus', 'liquid', 'minimal', 'orbit', 'retro', 'studio', 'summit', 'terminal', 'vega'];
+let cachedStaticPages = null;
+let cachedStaticPagesAt = 0;
+
+async function getFooterStaticPages() {
+    if (cachedStaticPages && (Date.now() - cachedStaticPagesAt) < 60000) {
+        return cachedStaticPages;
+    }
+    try {
+        const docs = await StaticPage.find({ itemType: 'static_page' }).sort({ order: 1, title: 1 }).lean();
+        if (docs && docs.length) {
+            cachedStaticPages = docs.map((p) => ({
+                page_id: String(p._id),
+                page_url: p.url,
+                url: `/static/${p.url}`,
+                page_title: p.title,
+                page_in_footer: p.inFooter !== false,
+            }));
+            cachedStaticPagesAt = Date.now();
+            return cachedStaticPages;
+        }
+    } catch {}
+    return [
+        { page_url: 'about', url: '/static/about', page_title: 'About', page_in_footer: true },
+        { page_url: 'terms', url: '/static/terms', page_title: 'Terms', page_in_footer: true },
+        { page_url: 'privacy', url: '/static/privacy', page_title: 'Privacy', page_in_footer: true },
+        { page_url: 'cookies', url: '/static/cookies', page_title: 'Cookies', page_in_footer: true },
+    ];
+}
 
 let cachedLanguages = null;
 let cachedLanguagesAt = 0;
@@ -423,6 +453,14 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         ? String(req.headers['x-forwarded-host'] || req.headers.host).split(',')[0].trim()
         : '';
     const baseUrl = rawHost ? `${rawProto}://${rawHost}` : 'http://localhost:3000';
+    const reqLanding = req.query && typeof req.query.landing === 'string' ? req.query.landing.trim().toLowerCase() : '';
+    const rawLanding = VALID_LANDINGS.includes(reqLanding)
+        ? reqLanding
+        : (VALID_LANDINGS.includes(String(sng.landing || '').toLowerCase()) ? String(sng.landing).toLowerCase() : 'nova');
+    const defaultClickCost = currencyCode === 'USD' ? 0.05 : 5;
+    const defaultViewCost = currencyCode === 'USD' ? 0.01 : 1;
+    const resolvedClickCost = Number(sng.ads_cost_click) > 0 ? Number(sng.ads_cost_click) : defaultClickCost;
+    const resolvedViewCost = Number(sng.ads_cost_view) > 0 ? Number(sng.ads_cost_view) : defaultViewCost;
 
     return {
         // Core Brand (Grovia Lock)
@@ -472,13 +510,16 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
             { reaction: 'sad', title: 'Sad', color: '#f3b715', image_url: '/content/themes/nova/images/reactions/sad.png' },
             { reaction: 'angry', title: 'Angry', color: '#e74c3c', image_url: '/content/themes/nova/images/reactions/angry.png' },
         ],
-        landing: 'nova',
-        landing_preview: false,
+        landing: rawLanding,
+        landing_template: `index.landing.${rawLanding}.tpl`,
+        landing_preview: Boolean(VALID_LANDINGS.includes(reqLanding)),
         DEBUGGING: false,
         smooth_infinite_scroll: true,
         desktop_infinite_scroll: true,
         mobile_infinite_scroll: true,
         newsfeed_results: 10,
+        search_results: 10,
+        people_results: 12,
         max_results: 10,
         posts_read_more_lines: 5,
         auto_play_videos: false,
@@ -562,6 +603,9 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         wallet_transfer_enabled: true,
         wallet_withdrawal_enabled: true,
         ads_enabled: true,
+        ads_cost_click: resolvedClickCost,
+        ads_cost_view: resolvedViewCost,
+        ads_approval_enabled: Boolean(sng.ads_approval_enabled),
         packages_enabled: true,
         packages_ads_free_enabled: true,
         tips_enabled: true,
@@ -690,6 +734,10 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         system_logo: sng.system_logo || 'images/logo.svg',
         system_logo_dark: sng.system_logo_dark || 'images/logo-dark.svg',
         system_favicon: sng.system_favicon || 'images/favicon.svg',
+        landing: rawLanding,
+        landing_template: `index.landing.${rawLanding}.tpl`,
+        ads_cost_click: resolvedClickCost,
+        ads_cost_view: resolvedViewCost,
     };
 }
 
@@ -702,7 +750,7 @@ function resLocalsPusherEnabled(req) {
     }
 }
 
-function mapUserToSngine(u, stickers = null, conversations = null) {
+function mapUserToSngine(u, stickers = null, conversations = null, meritsBalance = null) {
     const stickerList = Array.isArray(stickers) && stickers.length > 0 ? stickers : getStickersSync();
     if (!u) {
         return {
@@ -813,7 +861,7 @@ function mapUserToSngine(u, stickers = null, conversations = null) {
             can_pick_categories: true,
             can_create_ads: true,
             can_invite_users: true,
-            merits_balance: {
+            merits_balance: meritsBalance || {
                 max: 5,
                 remining: 5,
                 sent: 0,
@@ -863,7 +911,7 @@ function buildSngineContext(req, res, extra = {}) {
     const cfg = req.platformConfig || {};
     const system = buildSystemObject(req, cfg, req.sngineEnabledLanguages);
     const convs = Array.isArray(extra?.conversations) ? extra.conversations : (req.sngineConversations || null);
-    const user = mapUserToSngine(req.user, req.sngineStickers, convs);
+    const user = mapUserToSngine(req.user, req.sngineStickers, convs, req.sngineMeritsBalance || null);
     const langCode = system.language?.code || 'en_us';
     const dict = typeof getDictionary === 'function' ? getDictionary(langCode) : {};
 
@@ -877,7 +925,10 @@ function buildSngineContext(req, res, extra = {}) {
 
     const print_money = (amount, customSym = null) => {
         const sym = customSym || system.system_currency_symbol || '₦';
-        const formatted = numberFormat(Number(amount) || 0, system.system_currency === 'USD' ? 2 : 0);
+        const num = Number(amount) || 0;
+        const hasFraction = Math.abs(num - Math.round(num)) > 0.0001;
+        const decimals = (system.system_currency === 'USD' || hasFraction) ? 2 : 0;
+        const formatted = numberFormat(num, decimals);
         return system.system_currency_dir === 'right' ? `${formatted}${sym}` : `${sym}${formatted}`;
     };
 
@@ -1034,7 +1085,7 @@ function buildSngineContext(req, res, extra = {}) {
         control_panel: { url: user._is_admin ? 'admincp' : 'modcp' },
         secret: res.locals.csrfToken || '',
         csrfToken: res.locals.csrfToken || '',
-        static_pages: [
+        static_pages: req.sngineStaticPages || [
             { page_url: 'about', url: '/static/about', page_title: 'About', page_in_footer: true },
             { page_url: 'terms', url: '/static/terms', page_title: 'Terms', page_in_footer: true },
             { page_url: 'privacy', url: '/static/privacy', page_title: 'Privacy', page_in_footer: true },
@@ -1222,9 +1273,14 @@ function buildSngineContext(req, res, extra = {}) {
             const fn = compileNovaTemplate(norm);
             if (!fn) return `<!-- missing nova partial: ${escapeHtml(norm)} -->`;
             const localKeys = new Set(Object.keys(props || {}));
+            const protectedPageVars = new Set([
+                'static_page', 'conversation', 'conversations', 'post', 'posts',
+                'profile', 'group', 'spage', 'event', 'movie', 'game', 'campaign',
+                'user', 'system', 'results', 'data', 'rows',
+            ]);
             const childRaw = Object.assign(Object.create(parentScope), props || {});
-            // Match Smarty `{include}` semantics: assignments to non-local variables (e.g. $_site_shell in _header.tpl)
-            // propagate to the shared page scope so sibling partials (_footer.tpl) observe them.
+            // Match Smarty `{include}` semantics: layout/helper vars (e.g. $_site_shell in _header.tpl)
+            // propagate to sibling partials, while child foreach loops never clobber page controller objects.
             const childL = new Proxy(childRaw, {
                 get(target, prop) {
                     if (prop in target) return target[prop];
@@ -1232,7 +1288,12 @@ function buildSngineContext(req, res, extra = {}) {
                 },
                 set(target, prop, value) {
                     target[prop] = value;
-                    if (!localKeys.has(prop) && typeof prop === 'string' && !prop.startsWith('__loop_')) {
+                    if (
+                        !localKeys.has(prop)
+                        && typeof prop === 'string'
+                        && !prop.startsWith('__loop_')
+                        && !(protectedPageVars.has(prop) && baseData[prop] !== undefined && baseData[prop] !== null)
+                    ) {
                         baseData[prop] = value;
                     }
                     return true;
@@ -1273,12 +1334,28 @@ function renderNova(req, res, tplName, extra = {}, statusCode = 200) {
 
 async function sngineContextMiddleware(req, res, next) {
     try {
-        const [langs, stickers] = await Promise.all([
+        const [langs, stickers, staticPages] = await Promise.all([
             getEnabledLanguages(),
             getStickers(),
+            getFooterStaticPages(),
         ]);
         req.sngineEnabledLanguages = langs;
         req.sngineStickers = stickers;
+        req.sngineStaticPages = staticPages;
+        if (req.user && req.user._id && (!req.path.startsWith('/includes/ajax/') || req.path.includes('merits'))) {
+            const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+            const maxMerits = Number(req.platformConfig?.sngineOptions?.merits_peroid_max || 5);
+            const [sentMerits, recvMerits] = await Promise.all([
+                Merit.countDocuments({ senderId: req.user._id, createdAt: { $gte: startOfMonth } }).catch(() => 0),
+                Merit.countDocuments({ recipientIds: req.user._id }).catch(() => 0),
+            ]);
+            req.sngineMeritsBalance = {
+                max: maxMerits,
+                sent: sentMerits,
+                received: recvMerits,
+                remining: Math.max(0, maxMerits - sentMerits),
+            };
+        }
         if (req.user && req.user._id && !req.path.startsWith('/includes/ajax/')) {
             const [contacts, giftDocs] = await Promise.all([
                 User.find({ _id: { $ne: req.user._id }, status: 'active' })

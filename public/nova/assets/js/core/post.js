@@ -839,7 +839,48 @@ function load_livekit() {
 
 
 // run live stream
-async function join(channel_name, token, uid, provider) {
+async function join(channel_name, token, uid, provider, meta) {
+  if (provider == "webrtc" || (provider != "livekit" && (!agora_app_id || !String(agora_app_id).trim()))) {
+    var stage = $('#js_live-video');
+    stage.empty();
+    var videoUrl = meta && meta.stream_video_url ? meta.stream_video_url : '';
+    var thumbUrl = meta && meta.stream_thumbnail ? meta.stream_thumbnail : '/images/events/01.jpg';
+    var title = meta && meta.stream_title ? meta.stream_title : 'Live on Grovia';
+    var hostName = meta && meta.host_name ? meta.host_name : 'Grovia Creator';
+    if (videoUrl) {
+      var vid = document.createElement('video');
+      vid.className = 'size-full object-contain bg-black';
+      vid.src = videoUrl;
+      vid.poster = thumbUrl;
+      vid.autoplay = true;
+      vid.playsInline = true;
+      vid.controls = true;
+      vid.loop = true;
+      vid.setAttribute('data-grovia-preload-ok', '1');
+      stage.append(vid);
+      vid.play().catch(function () {
+        vid.muted = true;
+        vid.play().catch(function () {});
+      });
+    } else {
+      stage.html(
+        '<div class="relative flex size-full flex-col items-center justify-center overflow-hidden bg-slate-950 p-6 text-center text-white">' +
+        '<img src="' + thumbUrl + '" alt="" class="pointer-events-none absolute inset-0 size-full object-cover opacity-35 blur-sm">' +
+        '<div class="relative z-10 flex flex-col items-center gap-3">' +
+        '<span class="inline-flex items-center gap-2 rounded-full bg-error px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-white shadow">' +
+        '<span class="size-2 rounded-full bg-white animate-pulse"></span> LIVE' +
+        '</span>' +
+        '<h3 class="max-w-md text-lg font-bold">' + $('<div>').text(title).html() + '</h3>' +
+        '<p class="text-sm text-white/80">Streaming live with ' + $('<div>').text(hostName).html() + ' &middot; Live chat active</p>' +
+        '</div></div>'
+      );
+    }
+    live_audience_started();
+    if (meta && meta.viewers_count) {
+      $('#js_live-counter-number').html(meta.viewers_count);
+    }
+    return;
+  }
   if (provider == "livekit") {
     await join_livekit(token);
     return;
@@ -2010,13 +2051,24 @@ $(function () {
         }
         /* release the loading status */
         posts_stream.removeData('loading');
-        if (response.approval) {
+        if (response.scheduled) {
+          if (publisher.data('modal-mode')) {
+            close_publisher_modal();
+          }
+          modal('#modal-success', { title: __['Scheduled'] || 'Scheduled', message: response.message || 'Your post has been scheduled and will publish automatically.' });
+        } else if (response.approval) {
           modal('#modal-success', { title: __['Under Review'], message: __['Your post is under review now, We will let you know when it is ready!'] });
         } else if (response.processing) {
           modal('#modal-success', { title: __['Processing'], message: __['Your video is being processed, We will let you know when it is ready!'] });
         } else {
-          /* attache the new post */
-          target_stream.find('ul:first').prepend(response.post);
+          /* attach the new post */
+          var streamList = target_stream.find('ul:first');
+          if (!streamList.length) {
+            streamList = $('<ul class="m-0 flex list-none flex-col gap-5 p-0"></ul>').prependTo(target_stream);
+          }
+          streamList.prepend(response.post);
+          if (typeof run_moment === 'function') run_moment(streamList);
+          if (typeof initialize === 'function') initialize();
           /* close the publisher modal */
           if (publisher.data('modal-mode')) {
             close_publisher_modal();
@@ -2587,8 +2639,8 @@ $(function () {
           /* show live status */
           $('#js_live-status').html('<span class="icon-[tabler--alert-circle] size-5 shrink-0" aria-hidden="true"></span>' + __['Live Ended']).addClass("error");
         } else {
-          /* init agora client */
-          await join(response.agora_channel_name, (response.live_provider == "livekit") ? response.livekit_token : response.agora_audience_token, response.agora_audience_uid, response.live_provider);
+          /* init live viewer stream */
+          await join(response.agora_channel_name, (response.live_provider == "livekit") ? response.livekit_token : response.agora_audience_token, response.agora_audience_uid, response.live_provider, response);
         }
       }
     }, 'json');

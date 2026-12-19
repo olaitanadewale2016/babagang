@@ -1070,29 +1070,37 @@ function tagify_ajax(selector) {
     const element = this;
     const handle = $(element).data('handle');
     if (element.nodeName !== "TAGS" && !element.__tagify) {
-      const tagify = new Tagify(element, {
-        id: guid(),
-        duplicates: false,
-        addTagOnBlur: false,
-        dropdown: {
-          classname: 'z-[100001]! [--tagify-dd-color-primary:var(--color-primary)] [--tagify-dd-bg-color:var(--color-base-100)] [--tagify-dd-text-color:var(--color-base-content)]'
-        }
-      }).on("input", function (e) {
-        const tagName = e.detail.value;
-        $.post(api['users/tagify'], { query: tagName, handle: handle }, function (response) {
+      const fetchTagifySuggestions = function (tagName) {
+        $.post(api['users/tagify'], { query: tagName || '', handle: handle }, function (response) {
           /* check the response */
           if (response.callback) {
             eval(response.callback);
           } else {
             if (response.list !== undefined) {
               tagify.settings.whitelist = JSON.parse(response.list);
-              tagify.dropdown.show.call(tagify, tagName);
+              tagify.dropdown.show.call(tagify, tagName || '');
             }
           }
         }, 'json')
           .fail(function () {
             show_error_modal();
           });
+      };
+      const tagify = new Tagify(element, {
+        id: guid(),
+        duplicates: false,
+        addTagOnBlur: false,
+        dropdown: {
+          enabled: 0,
+          maxItems: 12,
+          classname: 'z-[100001]! [--tagify-dd-color-primary:var(--color-primary)] [--tagify-dd-bg-color:var(--color-base-100)] [--tagify-dd-text-color:var(--color-base-content)]'
+        }
+      }).on("focus", function () {
+        if (!tagify.settings.whitelist || !tagify.settings.whitelist.length) {
+          fetchTagifySuggestions('');
+        }
+      }).on("input", function (e) {
+        fetchTagifySuggestions(e.detail.value);
       });
     }
   });
@@ -2906,6 +2914,8 @@ $(function () {
         button_status(_this, "reset");
         if (response.callback) {
           eval(response.callback);
+        } else if (response.error) {
+          show_error_modal(response.message);
         } else {
           connection_button(_this, (_do == 'friend-add') ? 'friend_sent' : 'friend_add');
         }
@@ -2938,6 +2948,8 @@ $(function () {
         button_status(_this, "reset");
         if (response.callback) {
           eval(response.callback);
+        } else if (response.error) {
+          show_error_modal(response.message);
         } else if (_this.hasClass('js_follow-author')) {
           /* hide the follow buttons of this author */
           $('.js_follow-author[data-author="' + _this.data('author') + '"]').remove();

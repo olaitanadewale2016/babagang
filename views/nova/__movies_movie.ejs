@@ -110,12 +110,12 @@
             <iframe src="https://player.vimeo.com/video/<%- (get_vimeo_id(L.movie?.["source"])) ?? '' %>" title="<%- (L.movie?.["title"]) ?? '' %>" frameborder="0" allow="autoplay; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
           </div>
         <% } else if (L.movie?.["source_type"] == "link") { %>
-          <video class="js_video-plyr w-full" id="video-<%- (L.movie?.["movie_id"]) ?? '' %>" playsinline controls preload="false">
+          <video class="js_video-plyr w-full" id="video-<%- (L.movie?.["movie_id"]) ?? '' %>" data-grovia-preload-ok="1" playsinline controls preload="metadata">
             <source src="<%- (L.movie?.["source"]) ?? '' %>" type="video/mp4">
             <source src="<%- (L.movie?.["source"]) ?? '' %>" type="video/webm">
           </video>
         <% } else if (L.movie?.["source_type"] == "uploaded") { %>
-          <video class="js_video-plyr w-full" id="video-<%- (L.movie?.["movie_id"]) ?? '' %>" playsinline controls preload="false">
+          <video class="js_video-plyr w-full" id="video-<%- (L.movie?.["movie_id"]) ?? '' %>" data-grovia-preload-ok="1" playsinline controls preload="metadata">
             <source src="<%- _mediaUrl(L.system?.["system_uploads"], (L.movie?.["source"])) %>" type="video/mp4">
             <source src="<%- _mediaUrl(L.system?.["system_uploads"], (L.movie?.["source"])) %>" type="video/webm">
           </video>

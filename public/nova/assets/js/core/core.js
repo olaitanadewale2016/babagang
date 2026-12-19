@@ -97,9 +97,18 @@ function run_moment(scope) {
   elements.each(function () {
     var _this = $(this);
     var time_utc = _this.data('time');
+    if (time_utc === undefined || time_utc === null || String(time_utc).trim() === '') {
+      return;
+    }
+    var raw = String(time_utc).trim();
     var locale = $('html').data('lang') || 'en-us';
-    var offset = moment().utcOffset();
-    var time = moment(time_utc, ["YYYY-MM-DD HH:mm:ss", "YYYY-MM-DD H:mm:ss", moment.ISO_8601]).add({ minutes: offset }).locale(locale);
+    var isIsoWithTz = /([zZ]|[+-]\d{2}:?\d{2})$/.test(raw);
+    var time = isIsoWithTz
+      ? moment(raw).locale(locale)
+      : moment(raw, ["YYYY-MM-DD HH:mm:ss", "YYYY-MM-DD H:mm:ss", moment.ISO_8601]).add({ minutes: moment().utcOffset() }).locale(locale);
+    if (!time.isValid()) {
+      return;
+    }
     _this.text(time.fromNow()).attr('title', time.format("dddd, MMMM D, YYYY h:mm a"));
   });
 }
@@ -1152,7 +1161,7 @@ $(function () {
       $.getJSON(ajax_path + url, function (response) {
         /* check the response */
         if (!response || request_id !== modal_state.request_id || modal_layer(stacked).classList.contains('hidden')) return;
-        /* check if there is a callback */
+        /* check if there is a callback or modal HTML */
         if (response.callback) {
           modal_state.stacked_content = stacked;
           try {
@@ -1160,6 +1169,15 @@ $(function () {
           } finally {
             modal_state.stacked_content = false;
           }
+        } else if (response.modal) {
+          modal_state.stacked_content = stacked;
+          try {
+            modal_content(response.modal, true);
+          } finally {
+            modal_state.stacked_content = false;
+          }
+        } else if (response.error) {
+          show_error_modal(response.message);
         }
       })
         .fail(function () {
@@ -1683,7 +1701,7 @@ $(function () {
     if (typeof attachment_upload_busy === 'function' && attachment_upload_busy(element)) return false;
     var url = element.data('url');
     var submit = element.find('button[type="submit"]');
-    var error = element.find('.alert.alert-danger');
+    var error = element.find('.alert.alert-danger, .alert.alert-error');
     var success = element.find('.alert.alert-success');
     /* show any collapsed section if any */
     if (element.find('.js_hidden-section').length > 0 && !element.find('.js_hidden-section').is(':visible')) {
@@ -1705,18 +1723,29 @@ $(function () {
       /* handle response */
       if (response.error) {
         if (success.is(":visible")) success.hide(); // hide previous alert
-        error.html(response.message).slideDown();
+        if (error.length) {
+          error.html(response.message).slideDown();
+        } else {
+          show_error_modal(response.message);
+        }
       } else if (response.success) {
         if (typeof attachment_upload_clear === 'function') attachment_upload_clear(element);
         if (error.is(":visible")) error.hide(); // hide previous alert
-        success.html(response.message).slideDown();
+        if (success.length && response.message) {
+          success.html(response.message).slideDown();
+        }
+        if (response.callback) {
+          setTimeout(function () { eval(response.callback); }, (success.length && response.message) ? 650 : 0);
+        }
       } else if (response.download) {
         var blob = new Blob([response.data], { type: response.type });
         var link = document.createElement('a');
         link.href = window.URL.createObjectURL(blob);
         link.download = response.filename;
         link.click();
-      } else {
+      } else if (response.modal) {
+        modal_content(response.modal, true);
+      } else if (response.callback) {
         eval(response.callback);
       }
       /* check if grecaptcha object exists */
@@ -1750,10 +1779,12 @@ $(function () {
   // run search-forms
   $('body').on('submit', '.js_search-forms', function (e) {
     e.preventDefault();
-    const query = $('input[name="query"]').val();
+    const query = $(this).find('input[name="query"]').val() || '';
     const currentUrl = new URL(window.location.href);
     currentUrl.searchParams.delete('query');
-    currentUrl.searchParams.append('query', query);
+    if (String(query).trim()) {
+      currentUrl.searchParams.append('query', String(query).trim());
+    }
     window.location.href = currentUrl;
   });
 

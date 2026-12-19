@@ -1465,12 +1465,43 @@ async function getAdminViewData(req, view, subView, id, system) {
     }
 
     if (view === 'themes') {
-        base.rows = [{
+        const cfg = await PlatformConfig.findOne({ key: 'global' }).lean().catch(() => null);
+        const sng = (cfg && cfg.sngineOptions) || {};
+        const activeLanding = String(sng.landing || 'nova').toLowerCase();
+        const novaLandings = [
+            { landing_id: 'nova', slug: 'nova', title: 'Nova (Default)', is_default: '1', is_core: true, thumbnail_light: 'nova/images/landing/nova/thumbnail.webp', thumbnail_dark: 'nova/images/landing/nova/thumbnail-dark.webp' },
+            { landing_id: 'aurora', slug: 'aurora', title: 'Aurora', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/aurora/thumbnail.webp', thumbnail_dark: 'nova/images/landing/aurora/thumbnail-dark.webp' },
+            { landing_id: 'caelus', slug: 'caelus', title: 'Caelus', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/caelus/thumbnail.webp', thumbnail_dark: 'nova/images/landing/caelus/thumbnail-dark.webp' },
+            { landing_id: 'liquid', slug: 'liquid', title: 'Liquid', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/liquid/thumbnail.webp', thumbnail_dark: 'nova/images/landing/liquid/thumbnail-dark.webp' },
+            { landing_id: 'minimal', slug: 'minimal', title: 'Minimal', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/minimal/thumbnail.webp', thumbnail_dark: 'nova/images/landing/minimal/thumbnail-dark.webp' },
+            { landing_id: 'orbit', slug: 'orbit', title: 'Orbit', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/orbit/thumbnail.webp', thumbnail_dark: 'nova/images/landing/orbit/thumbnail-dark.webp' },
+            { landing_id: 'retro', slug: 'retro', title: 'Retro', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/retro/thumbnail.webp', thumbnail_dark: 'nova/images/landing/retro/thumbnail-dark.webp' },
+            { landing_id: 'studio', slug: 'studio', title: 'Studio', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/studio/thumbnail.webp', thumbnail_dark: 'nova/images/landing/studio/thumbnail-dark.webp' },
+            { landing_id: 'summit', slug: 'summit', title: 'Summit', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/summit/thumbnail.webp', thumbnail_dark: 'nova/images/landing/summit/thumbnail-dark.webp' },
+            { landing_id: 'terminal', slug: 'terminal', title: 'Terminal', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/terminal/thumbnail.webp', thumbnail_dark: 'nova/images/landing/terminal/thumbnail-dark.webp' },
+            { landing_id: 'vega', slug: 'vega', title: 'Vega', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/vega/thumbnail.webp', thumbnail_dark: 'nova/images/landing/vega/thumbnail-dark.webp' },
+        ];
+        const novaRow = {
             theme_id: 'nova',
             name: 'nova',
-            title: 'Grovia Nova',
+            title: sng.theme_title || 'Grovia Nova',
+            version: '5.1.0',
             default: true,
-        }];
+            enabled: true,
+            licensed: true,
+            thumbnail_light: `nova/images/landing/${activeLanding}/thumbnail.webp`,
+            thumbnail_dark: `nova/images/landing/${activeLanding}/thumbnail-dark.webp`,
+            landing: activeLanding,
+            landings: novaLandings,
+            fluid_design: Boolean(sng.fluid_design),
+            css_customized: Boolean(sng.css_customized),
+            css_custome_css: String(sng.css_custome_css || ''),
+        };
+        base.rows = [novaRow];
+        base.toolbar = { layout: 'grid', base: '/admincp/themes', targets: {} };
+        if (subView === 'edit') {
+            base.data = novaRow;
+        }
         return base;
     }
 

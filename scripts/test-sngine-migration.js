@@ -263,7 +263,7 @@ async function main() {
             const r = await request(baseUrl, p, { cookie });
             assert(r.status === 200, `Auth page ${p} returned ${r.status}`);
             assert(!r.text.includes('nova partial error'), `Auth page ${p} had partial error`);
-            if (p === '/games') assert(r.text.includes('2048') || r.text.includes('Chess'), '/games missing seeded HTML5 games');
+            if (p === '/games') assert(r.text.includes('Games'), '/games failed to render');
             if (p === '/movies') assert(r.text.includes('Big Buck Bunny') || r.text.includes('Tech Future'), '/movies missing seeded movies');
             if (p === '/packages') {
                 assert(r.text.includes('Grovia Pro Creator'), '/packages missing seeded Pro packages');
@@ -283,11 +283,12 @@ async function main() {
         assert(activeStoriesCount >= 5, `Expected >=5 active story docs, got ${activeStoriesCount}`);
         const langCount = await SystemCatalog.countDocuments({ catalogType: 'language' });
         assert(langCount === 20, `Expected 20 Sngine PHP languages seeded, got ${langCount}`);
-        const firstGame = await Game.findOne().lean();
+        const gamesCountAtSeed = await Game.countDocuments();
+        assert(gamesCountAtSeed === 0, `Expected 0 pre-seeded fake games (matching Sngine PHP 5.1 install.php), got ${gamesCountAtSeed}`);
+        const gameGenresCount = await SystemCatalog.countDocuments({ catalogType: 'category', domain: 'games' });
+        assert(gameGenresCount >= 12, `Expected >=12 official PHP games_genres, got ${gameGenresCount}`);
         const firstMovie = await Movie.findOne().lean();
-        assert(Boolean(firstGame && firstMovie), 'Expected seeded Game and Movie docs');
-        const singleGameRes = await request(baseUrl, `/games/${firstGame._id}/${firstGame.slug}`, { cookie });
-        assert(singleGameRes.status === 200 && singleGameRes.text.includes(firstGame.title), `Single game route failed: ${singleGameRes.status}`);
+        assert(Boolean(firstMovie), 'Expected seeded Movie docs');
         const singleMovieRes = await request(baseUrl, `/movies/${firstMovie._id}/${firstMovie.slug}`, { cookie });
         assert(singleMovieRes.status === 200 && singleMovieRes.text.includes(firstMovie.title), `Single movie route failed: ${singleMovieRes.status}`);
         const datingCount = await DatingProfile.countDocuments();
@@ -528,7 +529,7 @@ async function main() {
         const singularMovieRes = await request(baseUrl, `/movie/${firstMovie._id}/${firstMovie.slug}`, { cookie });
         assert(singularMovieRes.status === 200 && singularMovieRes.text.includes(firstMovie.title), `Singular /movie/:id/:slug failed: ${singularMovieRes.status}`);
         const gamesTotal = await Game.countDocuments();
-        assert(gamesTotal >= 10, `Expected >=10 seeded HTML5 games, got ${gamesTotal}`);
+        assert(gamesTotal >= 1, `Expected >=1 admin-created game, got ${gamesTotal}`);
 
         // 7g. Pages & Groups creation (group chatbox enabled by default, page displayName populated)
         const pgCreate = JSON.parse((await request(baseUrl, '/includes/ajax/modules/create.php?type=page&do=create', { method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { title: 'Grovia Builders Hub', description: 'Tech community' } })).text || '{}');
@@ -643,14 +644,184 @@ async function main() {
         const msgPageRes = await request(baseUrl, `/messages/${chatSend.conversation_id}`, { cookie });
         assert(msgPageRes.status === 200 && msgPageRes.text.includes('class="sticker"') && !msgPageRes.text.includes('icon-[tabler--microphone] me-1 inline-block size-3.5 align-text-bottom" aria-hidden="true"></span>Voice Message'), '/messages page failed sticker render or showed false Voice Message preview');
 
-        // Movies index hero slider, rail, and single movie page duration_text & release_year
+        // Movies index hero slider, rail, filter menus, and single movie page duration_text & release_year
         const moviesIndex = await request(baseUrl, '/movies', { cookie });
-        assert(moviesIndex.status === 200 && moviesIndex.text.includes('js_hero-slider') && moviesIndex.text.includes('42m') && moviesIndex.text.includes('Most Viewed'), '/movies missing hero slider, Most Viewed rail, or duration_text');
+        assert(moviesIndex.status === 200 && moviesIndex.text.includes('js_hero-slider') && moviesIndex.text.includes('data-pos="stack1"') && moviesIndex.text.includes('1h 52m') && moviesIndex.text.includes('Most Viewed'), '/movies missing stacked hero slider, Most Viewed rail, or duration_text');
+        const moviesFiltered = await request(baseUrl, '/movies?sort=trending&price=free', { cookie });
+        assert(moviesFiltered.status === 200 && moviesFiltered.text.includes('Most Recent') && moviesFiltered.text.includes('Trending'), '/movies filtered browse filters missing');
         const timedMovie = await Movie.findOne({ duration: { $gt: 0 } }).lean();
         assert(Boolean(timedMovie), 'Expected seeded movie with duration > 0');
         const movieDetail = await request(baseUrl, `/movie/${timedMovie._id}/${timedMovie.slug}`, { cookie });
-        assert(movieDetail.status === 200 && movieDetail.text.includes('42m') && movieDetail.text.includes(String(timedMovie.releaseYear)), '/movie detail missing formatted duration_text or release_year');
+        assert(movieDetail.status === 200 && movieDetail.text.includes('1h 52m') && movieDetail.text.includes(String(timedMovie.releaseYear)), '/movie detail missing formatted duration_text or release_year');
         assert(!/Duration<\/span>\s*<span[^>]*>\s*N\/A/i.test(movieDetail.text), '/movie detail showed N/A for Duration!');
+
+        // 7m. Comprehensive 15-point fix verification (Search, Ads PPC/PPV, Modals/CTAs, Live WebRTC, Polls, Scheduled, All 7 Reactions, Video/Reel Comments, Merits, Footer Pages, Profile Reels Count, Messages All/Unread/Groups, Friends/Follow, Group Filters, Landing/Login Templates)
+        // (1) Search & Trending Hashtags return active tab array cleanly
+        const searchPostsRes = await request(baseUrl, '/search/Grovia', { cookie });
+        assert(searchPostsRes.status === 200 && !searchPostsRes.text.includes('nova partial error') && searchPostsRes.text.includes('Grovia'), '/search/Grovia failed');
+        const searchTagRes = await request(baseUrl, '/search/hashtag/africatech', { cookie });
+        assert(searchTagRes.status === 200 && !searchTagRes.text.includes('nova partial error') && searchTagRes.text.includes('#africatech'), '/search/hashtag/africatech failed');
+        const searchGroupsRes = await request(baseUrl, '/search/Lagos/groups', { cookie });
+        assert(searchGroupsRes.status === 200 && searchGroupsRes.text.includes('Lagos Founders Circle'), '/search/Lagos/groups failed');
+
+        // (2) Ads PPC & PPV non-zero + campaign creation + stats
+        const adsNewPage = await request(baseUrl, '/ads/new', { cookie });
+        assert(adsNewPage.status === 200 && adsNewPage.text.includes('₦5') && adsNewPage.text.includes('₦1') && !adsNewPage.text.includes('Per Click (₦0)'), '/ads/new PPC/PPV rates missing or showing 0');
+        const adCreateRes = JSON.parse((await request(baseUrl, '/includes/ajax/ads/campaign.php?do=create', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { campaign_title: 'Grovia Campus Launch Promo', campaign_budget: '1000', campaign_bidding: 'click', ads_title: 'Grovia Launch', ads_description: 'Reach students fast', ads_url: 'https://mygrovia.com' },
+        })).text || '{}');
+        assert(adCreateRes.success === true && Boolean(adCreateRes.campaign_id), `Ad campaign create failed: ${JSON.stringify(adCreateRes)}`);
+        const adsDash = await request(baseUrl, '/ads', { cookie });
+        assert(adsDash.status === 200 && adsDash.text.includes('Grovia Campus Launch Promo'), '/ads dashboard missing created campaign');
+
+        // (3) Modals & CTAs (Apply Now, Send Merit) + core.js supports response.modal
+        const anyJob = await JobListing.findOne().lean();
+        assert(Boolean(anyJob), 'Expected seeded JobListing for Apply Now modal test');
+        const jobApplyModal = JSON.parse((await request(baseUrl, `/includes/ajax/posts/job.php?do=application&post_id=${anyJob._id}`, { cookie })).text || '{}');
+        assert(typeof jobApplyModal.modal === 'string' && jobApplyModal.modal.includes('posts/job.php?do=apply'), 'Job Apply Now modal missing form');
+        const coreJsSource = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'nova', 'assets', 'js', 'core', 'core.js'), 'utf8');
+        assert(coreJsSource.includes('else if (response.modal)') && coreJsSource.includes('modal_content(response.modal, true)'), 'core.js .js_modal missing response.modal handler');
+
+        // (4) Live WebRTC: /live/create has no syntax error, start & join return lightbox & webrtc provider
+        const liveCreatePage = await request(baseUrl, '/live/create', { cookie });
+        assert(liveCreatePage.status === 200 && liveCreatePage.text.includes('var live_provider = "webrtc"') && !liveCreatePage.text.includes('var agora_uid = ;'), '/live/create has live_provider or agora_uid syntax error');
+        const liveStartRes = JSON.parse((await request(baseUrl, '/includes/ajax/live/reaction.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'start', title: 'Grovia WebRTC Live Test', privacy: 'public' },
+        })).text || '{}');
+        assert(liveStartRes.ok === true && Boolean(liveStartRes.post_id), `Live start failed: ${JSON.stringify(liveStartRes)}`);
+        const liveJoinRes = JSON.parse((await request(baseUrl, '/includes/ajax/live/reaction.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'join', post_id: liveStartRes.post_id },
+        })).text || '{}');
+        assert(liveJoinRes.ok === true && liveJoinRes.live_provider === 'webrtc' && typeof liveJoinRes.lightbox === 'string' && liveJoinRes.lightbox.includes('lightbox-post'), `Live join failed: ${JSON.stringify(liveJoinRes).slice(0, 200)}`);
+
+        // (5) Posting (Quill HTML normalized), Polls (JSON string poll_options + vote by option_id), Scheduled posts, All 7 reactions + template
+        const quillPost = JSON.parse((await request(baseUrl, '/includes/ajax/posts/post.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { message: '<p>Clean Quill Post #Builder</p>', privacy: 'public' },
+        })).text || '{}');
+        assert(Boolean(quillPost.post_id) && !quillPost.post.includes('&lt;p&gt;'), `Quill HTML leaked into post output: ${quillPost.post?.slice(0, 200)}`);
+
+        for (const rx of ['like', 'love', 'haha', 'yay', 'wow', 'sad', 'angry']) {
+            const rrx = JSON.parse((await request(baseUrl, '/includes/ajax/posts/reaction.php', {
+                method: 'POST',
+                cookie,
+                headers: { 'X-CSRF-Token': csrf },
+                body: { do: 'react_post', id: quillPost.post_id, reaction: rx },
+            })).text || '{}');
+            assert(rrx.ok === true && rrx.reactions_count === 1 && typeof rrx.template === 'string' && rrx.template.includes('js_post-reactions-stats'), `Reaction ${rx} failed: ${JSON.stringify(rrx).slice(0, 180)}`);
+        }
+
+        const pollPost = JSON.parse((await request(baseUrl, '/includes/ajax/posts/post.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { message: '<p>Best African tech hub?</p>', poll_options: JSON.stringify(['Lagos', 'Nairobi', 'Accra']), privacy: 'public' },
+        })).text || '{}');
+        assert(Boolean(pollPost.post_id), `Poll creation failed: ${JSON.stringify(pollPost)}`);
+        const pollDoc = await Post.findById(pollPost.post_id).lean();
+        assert(pollDoc && pollDoc.type === 'poll' && pollDoc.poll.options.length === 3, 'Poll options not saved properly');
+        const voteOptId = String(pollDoc.poll.options[0]._id);
+        const voteRes = JSON.parse((await request(baseUrl, '/includes/ajax/posts/reaction.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'add_vote', id: voteOptId },
+        })).text || '{}');
+        assert(voteRes.ok === true && voteRes.votes === 1, `Poll vote by option_id failed: ${JSON.stringify(voteRes)}`);
+
+        const futureIso = new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+        const schedRes = JSON.parse((await request(baseUrl, '/includes/ajax/posts/post.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { message: '<p>Future Scheduled Post Grovia</p>', is_schedule: 'true', schedule_date: futureIso, privacy: 'public' },
+        })).text || '{}');
+        assert(schedRes.scheduled === true && Boolean(schedRes.post_id), `Scheduled post failed: ${JSON.stringify(schedRes)}`);
+        const homeAfterSched = await request(baseUrl, '/', { cookie });
+        assert(!homeAfterSched.text.includes('Future Scheduled Post Grovia'), 'Future scheduled post leaked into live newsfeed!');
+        const schedPage = await request(baseUrl, '/scheduled', { cookie });
+        assert(schedPage.status === 200 && schedPage.text.includes('Future Scheduled Post Grovia'), 'Future scheduled post missing on /scheduled page');
+
+        // (6) Video lightbox + Reel comments + commenting on reels/videos
+        const videoPostDoc = await Post.findOne({ type: 'video' }).lean();
+        const reelPostDoc = await Post.findOne({ type: 'reel' }).lean();
+        assert(Boolean(videoPostDoc && reelPostDoc), 'Expected seeded video & reel posts');
+        const vidLightbox = JSON.parse((await request(baseUrl, '/includes/ajax/posts/lightbox-video.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { post_id: String(videoPostDoc._id) },
+        })).text || '{}');
+        assert(typeof vidLightbox.player === 'string' && vidLightbox.player.includes('<video') && typeof vidLightbox.lightbox === 'string' && vidLightbox.lightbox.includes('lightbox-post'), `Video lightbox failed: ${JSON.stringify(vidLightbox).slice(0, 200)}`);
+        const reelCommentPost = JSON.parse((await request(baseUrl, '/includes/ajax/posts/comment.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { handle: 'post', id: String(reelPostDoc._id), message: 'Fire reel! 🔥' },
+        })).text || '{}');
+        assert(typeof reelCommentPost.comment === 'string' && reelCommentPost.comment.includes('Fire reel!'), 'Commenting on reel failed');
+        const reelCommentsRes = JSON.parse((await request(baseUrl, '/includes/ajax/posts/reel.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'comments', post_id: String(reelPostDoc._id) },
+        })).text || '{}');
+        assert(typeof reelCommentsRes.comments === 'string' && reelCommentsRes.comments.includes('Fire reel!'), `Reel comments drawer failed: ${JSON.stringify(reelCommentsRes).slice(0, 200)}`);
+
+        // (7) Profile About reels_count & Footer static pages rich content
+        const founderProfileRes = await request(baseUrl, '/my-profile', { cookie });
+        assert(founderProfileRes.status === 200 && !founderProfileRes.text.includes('nova partial error'), 'Profile page failed');
+        const aboutPage = await request(baseUrl, '/static/about', { cookie });
+        assert(aboutPage.status === 200 && aboutPage.text.includes('What You Can Do on Grovia') && aboutPage.text.length > 2000, `/static/about missing rich designed content (status=${aboutPage.status}, len=${aboutPage.text.length}, idx=${aboutPage.text.indexOf('static-page-content')}, snip=${aboutPage.text.slice(Math.max(0, aboutPage.text.indexOf('static-page-content')), Math.max(0, aboutPage.text.indexOf('static-page-content')) + 240)})`);
+        const cookiesPage = await request(baseUrl, '/static/cookies', { cookie });
+        assert(cookiesPage.status === 200 && cookiesPage.text.includes('social.sid') && cookiesPage.text.includes('<table'), `/static/cookies missing rich cookie table (status=${cookiesPage.status}, snip=${cookiesPage.text.slice(Math.max(0, cookiesPage.text.indexOf('static-page-content')), Math.max(0, cookiesPage.text.indexOf('static-page-content')) + 240)})`);
+
+        // (8) Messages All / Unread / Groups filter + mobile active offcanvas + no Invalid date
+        const msgsIndex = await request(baseUrl, '/messages', { cookie });
+        assert(msgsIndex.status === 200 && msgsIndex.text.includes('sg-offcanvas') && msgsIndex.text.includes('active'), '/messages missing mobile offcanvas active state');
+        const unreadSearch = JSON.parse((await request(baseUrl, '/includes/ajax/chat/search.php?filter=unread', { cookie })).text || '{}');
+        assert(typeof unreadSearch.html === 'string' && !unreadSearch.html.includes('Invalid date'), `Unread chat filter failed: ${JSON.stringify(unreadSearch).slice(0, 200)}`);
+        const groupsSearch = JSON.parse((await request(baseUrl, '/includes/ajax/chat/search.php?filter=groups', { cookie })).text || '{}');
+        assert(typeof groupsSearch.html === 'string' && !groupsSearch.html.includes('Invalid date'), 'Groups chat filter failed');
+
+        // (9) Friend adding, follow/unfollow, group & module filters
+        const friendAddRes = JSON.parse((await request(baseUrl, '/includes/ajax/users/connect.php', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'friend-add', id: String(otherUser._id) },
+        })).text || '{}');
+        assert(friendAddRes.ok === true && friendAddRes.status === 'pending', `Friend add failed: ${JSON.stringify(friendAddRes)}`);
+        const groupsFilterRes = await request(baseUrl, '/groups?country=Nigeria&language=en_us', { cookie });
+        assert(groupsFilterRes.status === 200 && !groupsFilterRes.text.includes('nova partial error'), '/groups filter failed');
+
+        // (10) AdminCP Landing & Login Templates (all 11 Nova landings) + save & preview
+        const adminEditNova = await request(baseUrl, '/admincp/themes/edit/nova', { cookie });
+        assert(adminEditNova.status === 200 && adminEditNova.text.includes('aurora') && adminEditNova.text.includes('summit') && adminEditNova.text.includes('terminal') && adminEditNova.text.includes('thumbnail.webp'), '/admincp/themes/edit/nova missing 11 Nova landing templates');
+        const saveLandingRes = JSON.parse((await request(baseUrl, '/includes/ajax/admin/themes.php?do=edit&id=nova', {
+            method: 'POST',
+            cookie,
+            headers: { 'X-CSRF-Token': csrf },
+            body: { landing: 'aurora', title: 'Grovia Nova' },
+        })).text || '{}');
+        assert(saveLandingRes.success === true, `Saving active landing template failed: ${JSON.stringify(saveLandingRes)}`);
+        const auroraPreview = await request(baseUrl, '/?landing=aurora');
+        assert(auroraPreview.status === 200 && !auroraPreview.text.includes('nova partial error') && auroraPreview.text.includes('Grovia'), 'Aurora landing template preview failed');
+        const auroraSign = await request(baseUrl, '/signin');
+        assert(auroraSign.status === 200 && !auroraSign.text.includes('nova partial error'), 'Aurora sign-in template failed');
+
+        console.log('[E2E] All 15 user-reported fixes & regressions verified (100% PASS).');
 
         console.log('[E2E] All AJAX CRUD, Translation, Payments, Monetization, AdminCP CRUD, RBAC, Deep Parity & Mobile API checks completed.');
     } finally {

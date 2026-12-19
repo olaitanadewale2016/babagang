@@ -36,11 +36,14 @@
         if (shield) shield.style.background = color;
     }
 
-    // 3. Enforce data-saver preload="none" on feed videos so videos don't burn mobile data
+    // 3. Enforce data-saver preload="metadata" on feed videos while allowing active players/reels/lightbox to play smoothly
     function enforceVideoDataSaver() {
         document.querySelectorAll('video').forEach(function (vid) {
-            if (!vid.hasAttribute('data-grovia-preload-ok') && vid.preload !== 'none') {
-                vid.setAttribute('preload', 'none');
+            if (vid.hasAttribute('data-grovia-preload-ok')) return;
+            if (vid.closest('.reel, .reels-player, .lightbox, .lightbox-video-stage, #movie-player, .plyr, .js_reels-stage')) return;
+            if (vid.classList.contains('js_video-plyr') || vid.classList.contains('js_reel-video') || vid.classList.contains('lightbox-plyr')) return;
+            if (!vid.getAttribute('preload') || vid.preload === 'auto') {
+                vid.setAttribute('preload', 'metadata');
             }
         });
     }

@@ -914,10 +914,15 @@ function open_messages_thread(conversation_id, name, picture) {
     /* handle response */
     $(".js_conversation-container").html(response.conversation_html);
     flyonui_init();
+    if (typeof run_moment === 'function') run_moment('.js_conversation-container');
+    $('.sg-offcanvas').removeClass('active');
     /* update the thread as seen */
     $('.js_live-messages-alt .js_chat-start[data-cid="' + conversation_id + '"]').closest('li.feeds-item').removeClass('unread');
-    $('.panel-messages').attr("data-color", response.conversation.color);
-    color_chat_box($('.panel-messages'), response.conversation.color);
+    mark_active_chat_thread();
+    if (response.conversation && response.conversation.color) {
+      $('.panel-messages').attr("data-color", response.conversation.color);
+      color_chat_box($('.panel-messages'), response.conversation.color);
+    }
     requestAnimationFrame(function () {
       size_messages_scroller(true);
       setTimeout(function () {

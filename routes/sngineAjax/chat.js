@@ -1,6 +1,6 @@
 'use strict';
 
-const { Conversation, Message, User, UserSocialMeta } = require('../../models');
+const { Conversation, Message, User, UserSocialMeta, Reaction } = require('../../models');
 const { CHANNELS, triggerEvent } = require('../../config/pusher');
 const { translateBiDirectional } = require('../../services/translationService');
 const { isOid, toSngineUser } = require('../../services/sngineCoreService');
@@ -68,7 +68,7 @@ function formatMessage(m, viewerId, viewerLang = 'en', stickers = null) {
     };
 }
 
-function formatConversation(conv, viewerId, messagesList = null) {
+function formatConversation(conv, viewerId, messagesList = null, opts = {}) {
     const rawParts = Array.isArray(conv.participants) ? conv.participants : [];
     const participants = rawParts.map((p) => (p && p.userId && typeof p.userId === 'object' ? p.userId : null)).filter(Boolean);
     const others = participants.filter((p) => String(p._id) !== String(viewerId));
@@ -76,13 +76,15 @@ function formatConversation(conv, viewerId, messagesList = null) {
     const primaryName = [primary.firstName, primary.lastName].filter(Boolean).join(' ') || primary.username || 'Member';
     const name = conv.title || others.map((p) => [p.firstName, p.lastName].filter(Boolean).join(' ') || p.username).join(', ') || primaryName;
     const isOnline = Boolean(primary.lastActiveAt && (Date.now() - new Date(primary.lastActiveAt).getTime()) < 600000);
-    const lastSeen = primary.lastActiveAt ? new Date(primary.lastActiveAt).toISOString() : '';
+    const lastSeenDt = primary.lastActiveAt ? new Date(primary.lastActiveAt) : null;
+    const lastSeen = (lastSeenDt && !Number.isNaN(lastSeenDt.getTime())) ? lastSeenDt.toISOString() : '';
     const link = primary.username || '';
     const formattedMsgs = Array.isArray(messagesList) ? messagesList : [];
     const lastSeenMsg = formattedMsgs.slice().reverse().find((m) => m.is_mine && m.seen);
     const lastMsgItem = formattedMsgs.length ? formattedMsgs[formattedMsgs.length - 1] : null;
-    const lastTime = (lastMsgItem && lastMsgItem.time)
-        || (conv.lastMessageAt ? new Date(conv.lastMessageAt).toISOString() : new Date().toISOString());
+    const fallbackDt = conv.lastMessageAt ? new Date(conv.lastMessageAt) : (conv.updatedAt ? new Date(conv.updatedAt) : (conv.createdAt ? new Date(conv.createdAt) : new Date()));
+    const safeFallbackIso = !Number.isNaN(fallbackDt.getTime()) ? fallbackDt.toISOString() : new Date().toISOString();
+    const lastTime = (lastMsgItem && lastMsgItem.time) || safeFallbackIso;
     const lastPreviewText = formatStickerPreviewText(conv.lastMessageText || (lastMsgItem ? lastMsgItem.message_orginal_decoded : ''));
     const lastMessageObj = lastMsgItem || {
         message_id: '',
@@ -97,18 +99,21 @@ function formatConversation(conv, viewerId, messagesList = null) {
         media: null,
         time: lastTime,
     };
+    const isGroup = conv.type === 'group' || others.length > 1;
+    const isUnread = Boolean(opts.unread);
 
     return {
         conversation_id: String(conv._id),
         user_id: primary._id ? String(primary._id) : '',
+        type: isGroup ? 'group' : 'direct',
         link,
         name,
         name_html: link ? `<a href="/${link}">${name}</a>` : name,
         name_list: name,
-        multiple_recipients: others.length > 1,
-        picture: primary.avatarUrl || '/images/avatar/placeholder.jpg',
+        multiple_recipients: isGroup,
+        picture: isGroup ? '' : (primary.avatarUrl || '/images/avatar/placeholder.jpg'),
         picture_left: others[0]?.avatarUrl || '/images/avatar/placeholder.jpg',
-        picture_right: others[1]?.avatarUrl || '/images/avatar/placeholder.jpg',
+        picture_right: others[1]?.avatarUrl || primary.avatarUrl || '/images/avatar/placeholder.jpg',
         user_online: isOnline,
         user_is_online: isOnline,
         user_last_seen: lastSeen,
@@ -117,7 +122,7 @@ function formatConversation(conv, viewerId, messagesList = null) {
         last_message_text: lastPreviewText,
         message: lastPreviewText,
         time: lastTime,
-        seen: true,
+        seen: !isUnread,
         color: conv.color || '#0f6fec',
         last_seen_message_id: lastSeenMsg ? lastSeenMsg.message_id : null,
         seen_name_list: others.map((u) => u.firstName || u.username).join(', '),
@@ -130,6 +135,16 @@ function formatConversation(conv, viewerId, messagesList = null) {
             user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
         })),
     };
+}
+
+async function getUnreadConversationSet(convIds, viewerId) {
+    if (!viewerId || !Array.isArray(convIds) || !convIds.length) return new Set();
+    const unreadIds = await Message.distinct('conversationId', {
+        conversationId: { $in: convIds },
+        senderId: { $ne: viewerId },
+        readBy: { $ne: viewerId },
+    }).catch(() => []);
+    return new Set(unreadIds.map((id) => String(id)));
 }
 
 function parseRecipientIds(raw, fallbackUid) {
@@ -386,6 +401,23 @@ async function handleChatAjax(req, res) {
                     await Message.deleteOne({ _id: body.id || body.message_id, senderId: viewer._id });
                     return res.json({ ok: true });
                 }
+                if ((doAct === 'react_message' || doAct === 'unreact_message') && isOid(body.id || body.message_id)) {
+                    const mid = String(body.id || body.message_id);
+                    const rx = String(body.reaction || 'like');
+                    if (doAct === 'unreact_message') {
+                        await Reaction.deleteOne({ userId: viewer._id, targetType: 'message', targetId: mid });
+                    } else {
+                        await Reaction.findOneAndUpdate(
+                            { userId: viewer._id, targetType: 'message', targetId: mid },
+                            { $set: { type: ['like', 'love', 'haha', 'yay', 'wow', 'sad', 'angry'].includes(rx) ? rx : 'like' } },
+                            { upsert: true }
+                        );
+                    }
+                    const rxDocs = await Reaction.find({ targetType: 'message', targetId: mid }).select('type').lean();
+                    const reactions = {};
+                    for (const r of rxDocs) reactions[r.type] = (reactions[r.type] || 0) + 1;
+                    return res.json({ ok: true, reactions, reactions_total_count: rxDocs.length });
+                }
                 if (isOid(cid)) {
                     if (doAct === 'delete') {
                         await Conversation.updateOne({ _id: cid, 'participants.userId': viewer._id }, { $set: { 'participants.$.isDeletedForUser': true } });
@@ -437,19 +469,29 @@ async function handleChatAjax(req, res) {
 
             case 'search': {
                 const q = String(body.query || '').trim();
+                const filterMode = String(body.filter || 'all').toLowerCase();
                 const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
-                const convDocs = await Conversation.find({ 'participants.userId': viewer._id })
+                const convDocs = await Conversation.find({
+                    'participants.userId': viewer._id,
+                    'participants': { $elemMatch: { userId: viewer._id, isDeletedForUser: { $ne: true } } },
+                })
                     .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
                     .sort({ lastMessageAt: -1 })
-                    .limit(30)
+                    .limit(50)
                     .lean();
+                const unreadSet = await getUnreadConversationSet(convDocs.map((c) => c._id), viewer._id);
                 const conversations = convDocs
-                    .map((c) => formatConversation(c, viewer._id))
-                    .filter((c) => !re || re.test(c.name) || re.test(c.last_message_text || ''));
+                    .map((c) => formatConversation(c, viewer._id, null, { unread: unreadSet.has(String(c._id)) }))
+                    .filter((c) => {
+                        if (filterMode === 'unread' && c.seen) return false;
+                        if (filterMode === 'groups' && !c.multiple_recipients) return false;
+                        if (re && !re.test(c.name) && !re.test(c.last_message_text || '')) return false;
+                        return true;
+                    });
                 const html = res.renderNovaHtml('ajax.chat.search.tpl', {
-                    conversations,
+                    conversations: conversations.length ? conversations : null,
                     query: q,
-                    filter: body.filter || 'all',
+                    filter: filterMode,
                     active_cid: body.active_cid || '',
                     has_more: false,
                 });
@@ -468,4 +510,4 @@ async function handleChatAjax(req, res) {
     }
 }
 
-module.exports = { handleChatAjax, formatConversation, formatMessage };
+module.exports = { handleChatAjax, formatConversation, formatMessage, getUnreadConversationSet };

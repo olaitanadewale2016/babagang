@@ -97,7 +97,7 @@
       /* live */
       var live_enabled = <% if (L.system?.["live_enabled"]) { %>true<% } else { %>false<% } %>;
       <% if (L.system?.["live_enabled"]) { %>
-        var live_provider = "<% if (L.system?.["live_provider"] == "livekit") { %>livekit<% } else { %>agora<% } %>";
+        var live_provider = "<%- (L.system?.["live_provider"]) || "webrtc" %>";
         var agora_app_id = "<%- (L.system?.["agora_app_id"]) ?? '' %>";
         var livekit_live_ws_url = "<%- (L.system?.["livekit_live_ws_url"]) ?? '' %>";
         <% if (L.page == "live" && L.view == "create") { %>
@@ -105,7 +105,7 @@
             var livekit_live_token = "<%- (L.livekit?.["token"]) ?? '' %>";
             var livekit_live_room = "<%- (L.livekit?.["room"]) ?? '' %>";
           <% } else { %>
-            var agora_uid = <%- (L.agora?.["uid"]) ?? '' %>;
+            var agora_uid = <%- Number(L.agora?.["uid"] || 0) %>;
             var agora_token = "<%- (L.agora?.["token"]) ?? '' %>";
             var agora_channel_name = "<%- (L.agora?.["channel_name"]) ?? '' %>";
           <% } %>

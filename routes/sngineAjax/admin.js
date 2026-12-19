@@ -975,12 +975,30 @@ async function handleAdminAjax(req, res) {
                 return res.send(csv);
             }
 
+            case 'themes': {
+                const cfg = await PlatformConfig.findOneAndUpdate(
+                    { key: 'global' },
+                    { $setOnInsert: { key: 'global' } },
+                    { upsert: true, new: true }
+                );
+                const sng = { ...(cfg.sngineOptions || {}) };
+                if (req.body.landing) sng.landing = String(req.body.landing).trim().toLowerCase();
+                if (req.body.title) sng.theme_title = String(req.body.title).trim();
+                if (req.body.fluid_design !== undefined) sng.fluid_design = parseBool(req.body.fluid_design);
+                if (req.body.css_customized !== undefined) sng.css_customized = parseBool(req.body.css_customized);
+                if (req.body.css_custome_css !== undefined) sng.css_custome_css = String(req.body.css_custome_css || '');
+                if (req.body.themes_demo_enabled !== undefined) sng.themes_demo_enabled = parseBool(req.body.themes_demo_enabled);
+                cfg.sngineOptions = sng;
+                cfg.markModified('sngineOptions');
+                await cfg.save();
+                return res.json({ success: true, message: 'Theme & landing template settings saved successfully!' });
+            }
+
             case 'newsletter':
             case 'notifications':
             case 'sitemap':
             case 'tools':
             case 'test':
-            case 'themes':
             case 'plugins':
             case 'reset': {
                 return res.json({ success: true, message: `Grovia AdminCP "${action}" operation completed.` });

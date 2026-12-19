@@ -39,6 +39,83 @@ function parseJsonSafe(raw, fallback) {
     try { return JSON.parse(String(raw || '')); } catch { return fallback; }
 }
 
+function normalizePublisherText(raw) {
+    let s = String(raw || '');
+    if (!s.trim()) return '';
+    if (/<\/?(p|div|br|h[1-6]|li|ul|ol|strong|em|u|s|a|span)\b/i.test(s)) {
+        s = s
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<\/(p|div|h[1-6]|li)>/gi, '\n')
+            .replace(/<[^>]+>/g, '')
+            .replace(/&nbsp;/gi, ' ')
+            .replace(/&amp;/gi, '&')
+            .replace(/&lt;/gi, '<')
+            .replace(/&gt;/gi, '>')
+            .replace(/&quot;/gi, '"')
+            .replace(/&#39;/gi, "'");
+    }
+    return s.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function parseScheduleDate(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return null;
+    const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(s) ? `${s.replace(' ', 'T')}Z` : s;
+    const dt = new Date(normalized);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+async function computeReactionBreakdown(targetType, targetId) {
+    const docs = await Reaction.find({ targetType, targetId }).select('type').lean();
+    const breakdown = { like: 0, love: 0, haha: 0, yay: 0, wow: 0, sad: 0, angry: 0 };
+    for (const d of docs) {
+        const t = String(d.type || 'like');
+        if (Object.prototype.hasOwnProperty.call(breakdown, t)) breakdown[t] += 1;
+        else breakdown.like += 1;
+    }
+    return { breakdown, total: docs.length };
+}
+
+async function fetchPopulatedSnginePost(req, pid, viewer) {
+    if (!isOid(pid)) return null;
+    const post = await Post.findById(pid)
+        .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier lastActiveAt')
+        .populate({
+            path: 'repostOfId',
+            populate: { path: 'authorId', select: 'firstName lastName username avatarUrl isVerifiedBadge planTier' },
+        })
+        .lean();
+    if (!post) return null;
+    const viewerId = viewer ? String(viewer._id) : null;
+    const [myReaction, savedDoc, commentDocs] = await Promise.all([
+        viewerId ? Reaction.findOne({ userId: viewerId, targetType: 'post', targetId: post._id }).lean() : Promise.resolve(null),
+        viewerId ? SavedPost.findOne({ userId: viewerId, postId: post._id }).lean() : Promise.resolve(null),
+        Comment.find({ targetType: 'post', targetId: post._id, parentCommentId: null })
+            .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier')
+            .sort({ createdAt: -1 })
+            .limit(30)
+            .lean(),
+    ]);
+    const reactionMap = new Map();
+    if (myReaction) reactionMap.set(String(post._id), myReaction.type || 'like');
+    const savedSet = new Set();
+    if (savedDoc) savedSet.add(String(post._id));
+    const commentsMap = new Map();
+    commentsMap.set(
+        String(post._id),
+        commentDocs.map((c) => toSngineComment(c, viewerId, req.sngineStickers))
+    );
+    return toSnginePost(post, {
+        viewerId,
+        viewerLang: req.viewerLang || 'en',
+        isAdmin: Boolean(viewer && ['admin', 'super_admin'].includes(viewer.role)),
+        reactionMap,
+        savedSet,
+        commentsMap,
+        stickers: req.sngineStickers || null,
+    });
+}
+
 function extractPhotoUrls(raw) {
     const parsed = parseJsonSafe(raw, null);
     const urls = [];
@@ -117,15 +194,17 @@ async function handlePostsAjax(req, res) {
         switch (action) {
             case 'post': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Please sign in to post.' });
-                const message = String(body.message || body.text || '').trim();
+                const message = normalizePublisherText(body.message || body.text || '');
                 const photosObj = parseJsonSafe(body.photos, {});
                 const videoObj = parseJsonSafe(body.video, null);
                 const reelObj = parseJsonSafe(body.reel, null);
                 const audioObj = parseJsonSafe(body.audio, null);
+                const voiceObj = parseJsonSafe(body.voice_notes, null);
                 const fileObj = parseJsonSafe(body.file, null);
                 const linkObj = parseJsonSafe(body.link, null);
-                const pollOptions = Array.isArray(body.poll_options)
-                    ? body.poll_options.map((x) => String(x || '').trim()).filter(Boolean)
+                const rawPoll = parseJsonSafe(body.poll_options, body.poll_options);
+                const pollOptions = Array.isArray(rawPoll)
+                    ? rawPoll.map((x) => String(x || '').trim()).filter(Boolean)
                     : [];
 
                 const media = [];
@@ -136,10 +215,17 @@ async function handlePostsAjax(req, res) {
                     }
                 }
                 if (videoObj && videoObj.source) {
-                    media.push({ url: videoObj.source, thumbUrl: videoObj.thumbnail || '', mimeType: 'video/mp4' });
+                    media.push({ url: videoObj.source, thumbUrl: body.video_thumbnail || videoObj.thumbnail || '', mimeType: 'video/mp4' });
                 }
                 if (reelObj && reelObj.source) {
-                    media.push({ url: reelObj.source, thumbUrl: reelObj.thumbnail || '', mimeType: 'video/mp4' });
+                    media.push({ url: reelObj.source, thumbUrl: body.reel_thumbnail || reelObj.thumbnail || '', mimeType: 'video/mp4' });
+                }
+
+                const voiceSource = typeof voiceObj === 'string' ? voiceObj : (voiceObj && voiceObj.source ? voiceObj.source : '');
+                const audioSource = (audioObj && audioObj.source) || voiceSource || '';
+
+                if (!message && !media.length && pollOptions.length < 2 && !audioSource && !(fileObj && fileObj.source) && !(linkObj && linkObj.source_url) && !body.feeling_value && !body.location) {
+                    return res.json({ error: true, message: 'Please write something or attach media before posting.' });
                 }
 
                 let type = 'text';
@@ -148,11 +234,21 @@ async function handlePostsAjax(req, res) {
                 else if (media.length) type = 'photos';
                 else if (pollOptions.length >= 2) type = 'poll';
                 else if (body.colored_pattern) type = 'colored';
-                else if (audioObj && audioObj.source) type = 'audio';
+                else if (audioSource) type = 'audio';
                 else if (fileObj && fileObj.source) type = 'file';
                 else if (linkObj && linkObj.source_url) type = 'link';
 
                 const tr = message ? await translateBiDirectional(message).catch(() => ({ detectedLang: 'en', translations: {} })) : { detectedLang: 'en', translations: {} };
+
+                const wantsSchedule = body.is_schedule === 'true' || body.is_schedule === true || body.is_schedule === '1' || body.is_schedule === 'on';
+                const parsedSchedDate = wantsSchedule ? parseScheduleDate(body.schedule_date) : null;
+                if (wantsSchedule && !parsedSchedDate) {
+                    return res.json({ error: true, message: 'Please pick a valid future date and time to schedule your post.' });
+                }
+                const isScheduledFuture = Boolean(wantsSchedule && parsedSchedDate && parsedSchedDate.getTime() > Date.now());
+
+                const privacyMap = { me: 'only_me', only_me: 'only_me', friends: 'friends', public: 'public' };
+                const audience = privacyMap[String(body.privacy || 'public')] || 'public';
 
                 const created = await Post.create({
                     authorId: viewer._id,
@@ -167,36 +263,51 @@ async function handlePostsAjax(req, res) {
                     feelingActivity: body.feeling_value || body.feeling_action || '',
                     locationCheckIn: body.location || viewer.location || '',
                     geo: viewer.geo || {},
-                    audience: ['public', 'friends', 'only_me'].includes(body.privacy) ? body.privacy : 'public',
+                    audience,
                     media,
-                    poll: pollOptions.length >= 2 ? { question: message, options: pollOptions.map((text) => ({ text, votesCount: 0 })) } : undefined,
+                    poll: pollOptions.length >= 2 ? { question: message || 'Poll', options: pollOptions.map((text) => ({ text, votesCount: 0 })), voters: [] } : undefined,
                     coloredPatternId: isOid(body.colored_pattern) ? body.colored_pattern : null,
-                    audioMeta: audioObj && audioObj.source ? { url: audioObj.source } : undefined,
+                    audioMeta: audioSource ? { url: audioSource } : undefined,
                     fileMeta: fileObj && fileObj.source ? { url: fileObj.source, name: fileObj.name || 'File' } : undefined,
                     linkMeta: linkObj && linkObj.source_url ? { url: linkObj.source_url, host: linkObj.source_host || '', title: linkObj.source_title || '', text: linkObj.source_text || '', thumbnail: linkObj.source_thumbnail || '' } : undefined,
                     isAnonymous: body.is_anonymous === 'true' || body.is_anonymous === 'on',
+                    isAdult: body.for_adult === 'true' || body.for_adult === 'on',
                     isPaid: body.is_paid === 'true' || Number(body.post_price || 0) > 0,
                     paidPrice: Number(body.post_price || 0),
-                    isScheduled: Boolean(body.schedule_date),
-                    scheduledAt: body.schedule_date ? new Date(body.schedule_date) : null,
+                    paidText: String(body.paid_text || '').trim(),
+                    isScheduled: isScheduledFuture,
+                    scheduledAt: parsedSchedDate,
                 });
 
                 await User.updateOne({ _id: viewer._id }, { $inc: { postsCount: 1 } });
-                const populated = await Post.findById(created._id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier lastActiveAt').lean();
-                const sngPost = toSnginePost(populated, { viewerId: String(viewer._id), viewerLang: req.viewerLang || 'en', isAdmin: ['admin', 'super_admin'].includes(viewer.role) });
+                const sngPost = await fetchPopulatedSnginePost(req, String(created._id), viewer);
                 const html = res.renderNovaHtml('__feeds_post.tpl', { post: sngPost, standalone: false });
+                if (isScheduledFuture) {
+                    return res.json({
+                        scheduled: true,
+                        post_id: String(created._id),
+                        message: 'Your post has been scheduled and will be published automatically. You can view it under Scheduled Posts.',
+                    });
+                }
                 return res.json({ post: html, post_id: String(created._id) });
             }
 
             case 'reaction': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Please sign in first.' });
                 const doAct = String(body.do || '');
-                const pid = String(body.id || '');
+                const rawId = String(body.id || '');
+                const pid = rawId.includes('_') ? rawId.split('_')[0] : rawId;
+                const ALLOWED_RX = ['like', 'love', 'haha', 'yay', 'wow', 'sad', 'angry'];
+
+                if (doAct === 'update_video_size') {
+                    return res.json({ ok: true });
+                }
+
                 if (!isOid(pid)) return res.json({ error: true, message: 'Invalid ID.' });
 
-                if (doAct === 'react_post' || doAct === 'unreact_post') {
-                    const rxType = String(body.reaction || 'like');
-                    if (doAct === 'unreact_post') {
+                if (doAct === 'react_post' || doAct === 'unreact_post' || doAct === 'react_photo' || doAct === 'unreact_photo') {
+                    const rxType = ALLOWED_RX.includes(String(body.reaction || 'like')) ? String(body.reaction || 'like') : 'like';
+                    if (doAct === 'unreact_post' || doAct === 'unreact_photo') {
                         await Reaction.deleteOne({ userId: viewer._id, targetType: 'post', targetId: pid });
                     } else {
                         await Reaction.findOneAndUpdate(
@@ -205,9 +316,18 @@ async function handlePostsAjax(req, res) {
                             { upsert: true }
                         );
                     }
-                    const count = await Reaction.countDocuments({ targetType: 'post', targetId: pid });
-                    await Post.updateOne({ _id: pid }, { $set: { likesCount: count } });
-                    return res.json({ ok: true, reactions_total_count: count });
+                    const { breakdown, total } = await computeReactionBreakdown('post', pid);
+                    await Post.updateOne({ _id: pid }, { $set: { likesCount: total, reactionsBreakdown: breakdown } });
+                    const sngPost = await fetchPopulatedSnginePost(req, pid, viewer);
+                    const template = sngPost
+                        ? res.renderNovaHtml('__feeds_post.reactions_stats.tpl', { post: sngPost })
+                        : '<div class="js_post-reactions-stats"></div>';
+                    return res.json({
+                        ok: true,
+                        reactions_count: total,
+                        reactions_total_count: total,
+                        template,
+                    });
                 }
 
                 if (doAct === 'save_post') {
@@ -231,7 +351,6 @@ async function handlePostsAjax(req, res) {
                     const postFilter = isStaff ? { _id: pid } : { _id: pid, authorId: viewer._id };
                     const delPost = await Post.deleteOne(postFilter);
                     if (!delPost.deletedCount) {
-                        // Also allow deleting universal listings (Blog, Job, Course, Funding, Offer, Product)
                         const sellerFilter = isStaff ? { _id: pid } : { _id: pid, sellerId: viewer._id };
                         await Promise.all([
                             BlogPost.deleteOne(postFilter),
@@ -259,28 +378,61 @@ async function handlePostsAjax(req, res) {
                     await Post.updateOne({ _id: pid, authorId: viewer._id }, { $set: { commentsDisabled: doAct === 'disable_comments' } });
                     return res.json({ ok: true });
                 }
-                if (doAct === 'add_vote') {
-                    const post = await Post.findById(pid);
-                    const optId = String(body.option_id || body.id_option || '');
-                    if (post && post.poll && post.poll.options) {
-                        const opt = post.poll.options.id(optId);
-                        if (opt) {
-                            const already = (post.poll.voters || []).some((v) => String(v.userId) === String(viewer._id));
-                            if (!already) {
-                                opt.votesCount = (opt.votesCount || 0) + 1;
-                                post.poll.voters.push({ userId: viewer._id, optionId: opt._id });
-                                await post.save();
-                            }
+                if (doAct === 'add_vote' || doAct === 'delete_vote' || doAct === 'change_vote') {
+                    // Sngine post.js sends { do: 'add_vote'|'delete_vote'|'change_vote', id: OPTION_ID, checked_id?: OLD_OPTION_ID }
+                    let post = await Post.findOne({ 'poll.options._id': pid });
+                    let optId = pid;
+                    if (!post && body.option_id) {
+                        post = await Post.findById(pid);
+                        optId = String(body.option_id || body.id_option || '');
+                    }
+                    if (!post || !post.poll || !post.poll.options) {
+                        return res.json({ error: true, message: 'Poll not found.' });
+                    }
+                    const viewerStr = String(viewer._id);
+                    const voters = Array.isArray(post.poll.voters) ? post.poll.voters : [];
+                    // Remove any existing vote by this user for this poll (supports change_vote and delete_vote cleanly)
+                    for (let i = voters.length - 1; i >= 0; i -= 1) {
+                        if (String(voters[i].userId) === viewerStr) {
+                            const prevOpt = post.poll.options.id(voters[i].optionId);
+                            if (prevOpt && prevOpt.votesCount > 0) prevOpt.votesCount -= 1;
+                            voters.splice(i, 1);
                         }
                     }
-                    return res.json({ ok: true });
+                    if (doAct !== 'delete_vote') {
+                        const targetOpt = post.poll.options.id(optId);
+                        if (targetOpt) {
+                            targetOpt.votesCount = (targetOpt.votesCount || 0) + 1;
+                            voters.push({ userId: viewer._id, optionId: targetOpt._id });
+                        }
+                    }
+                    post.poll.voters = voters;
+                    post.markModified('poll');
+                    await post.save();
+                    const totalVotes = post.poll.options.reduce((sum, o) => sum + (o.votesCount || 0), 0);
+                    return res.json({ ok: true, votes: totalVotes });
                 }
                 if (doAct === 'react_comment' || doAct === 'unreact_comment') {
-                    if (doAct === 'unreact_comment') await Reaction.deleteOne({ userId: viewer._id, targetType: 'comment', targetId: pid });
-                    else await Reaction.findOneAndUpdate({ userId: viewer._id, targetType: 'comment', targetId: pid }, { $set: { type: body.reaction || 'like' } }, { upsert: true });
-                    const cnt = await Reaction.countDocuments({ targetType: 'comment', targetId: pid });
-                    await Comment.updateOne({ _id: pid }, { $set: { likesCount: cnt } });
-                    return res.json({ ok: true });
+                    const rxType = ALLOWED_RX.includes(String(body.reaction || 'like')) ? String(body.reaction || 'like') : 'like';
+                    if (doAct === 'unreact_comment') {
+                        await Reaction.deleteOne({ userId: viewer._id, targetType: 'comment', targetId: pid });
+                    } else {
+                        await Reaction.findOneAndUpdate(
+                            { userId: viewer._id, targetType: 'comment', targetId: pid },
+                            { $set: { type: rxType } },
+                            { upsert: true }
+                        );
+                    }
+                    const { breakdown, total } = await computeReactionBreakdown('comment', pid);
+                    await Comment.updateOne({ _id: pid }, { $set: { likesCount: total } });
+                    const commentDoc = await Comment.findById(pid).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean();
+                    const fmtComment = commentDoc
+                        ? toSngineComment(commentDoc, viewer._id, req.sngineStickers, { breakdown, myReaction: doAct === 'unreact_comment' ? '' : rxType })
+                        : null;
+                    const template = fmtComment
+                        ? res.renderNovaHtml('__feeds_comment.reactions_stats.tpl', { _comment: fmtComment })
+                        : '';
+                    return res.json({ ok: true, reactions_count: total, template });
                 }
                 if (doAct === 'delete_comment') {
                     const isStaff = ['admin', 'super_admin', 'moderator'].includes(viewer.role);
@@ -299,7 +451,8 @@ async function handlePostsAjax(req, res) {
 
             case 'comment': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Please sign in to comment.' });
-                const targetId = String(body.id || '');
+                const rawTargetId = String(body.id || body.post_id || '');
+                const targetId = rawTargetId.includes('_') ? rawTargetId.split('_')[0] : rawTargetId;
                 const message = String(body.message || '').trim();
                 const photo = parseJsonSafe(body.photo, null);
                 const voiceNote = parseJsonSafe(body.voice_note, null);
@@ -410,15 +563,48 @@ async function handlePostsAjax(req, res) {
 
             case 'lightbox':
             case 'lightbox-video': {
-                const pid = String(body.id || '').split('_')[0];
-                const post = isOid(pid)
-                    ? await Post.findById(pid).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean()
-                    : null;
-                const sngPost = post ? toSnginePost(post, { viewerId: viewer ? String(viewer._id) : null }) : null;
-                const tpl = action === 'lightbox-video' ? 'ajax.lightbox.video.tpl' : 'ajax.lightbox.tpl';
-                const html = res.renderNovaHtml(tpl, {
+                const rawId = String(body.post_id || body.id || '');
+                const pid = rawId.split('_')[0];
+                const sngPost = await fetchPopulatedSnginePost(req, pid, viewer);
+                if (action === 'lightbox-video') {
+                    if (!sngPost) return res.json({ error: true, message: 'Video post not found.' });
+                    const player = res.renderNovaHtml('__video_player.tpl', { post: sngPost });
+                    const lightbox = res.renderNovaHtml('ajax.lightbox-video.tpl', { post: sngPost });
+                    return res.json({
+                        player,
+                        download: (sngPost.video && sngPost.video.source) || `/posts/${sngPost.post_id}`,
+                        lightbox,
+                    });
+                }
+                const photoObj = (sngPost && sngPost.photos && sngPost.photos[0])
+                    ? {
+                        ...sngPost.photos[0],
+                        post: sngPost,
+                        is_single: true,
+                        reactions: sngPost.reactions,
+                        reactions_total_count: sngPost.reactions_total_count,
+                        reactions_total_count_formatted: sngPost.reactions_total_count_formatted,
+                        i_react: sngPost.i_react,
+                        i_reaction: sngPost.i_reaction,
+                        comments: sngPost.comments,
+                        comments_formatted: sngPost.comments_formatted,
+                        photo_comments: sngPost.post_comments,
+                    }
+                    : {
+                        photo_id: rawId || pid,
+                        source: body.image || '',
+                        post: sngPost || {},
+                        is_single: true,
+                        reactions: {},
+                        reactions_total_count: 0,
+                        reactions_total_count_formatted: '0',
+                        comments: 0,
+                        comments_formatted: '0',
+                        photo_comments: [],
+                    };
+                const html = res.renderNovaHtml('ajax.lightbox.tpl', {
                     post: sngPost || {},
-                    photo: sngPost && sngPost.photos && sngPost.photos[0] ? sngPost.photos[0] : { source: body.image || '' },
+                    photo: photoObj,
                     is_single: true,
                 });
                 return res.json({ lightbox: html });
@@ -793,8 +979,25 @@ async function handlePostsAjax(req, res) {
                 return res.json({ link: { source_url: url, source_host: host, source_title: host, source_text: url, source_thumbnail: '' } });
             }
 
-            case 'reel':
+            case 'reel': {
+                const doAct = String(body.do || '');
+                const pid = String(body.post_id || body.id || '');
+                if (!isOid(pid)) return res.json({ error: true, message: 'Invalid reel ID.' });
+                if (doAct === 'comments') {
+                    const sngPost = await fetchPopulatedSnginePost(req, pid, viewer);
+                    if (!sngPost) return res.json({ error: true, message: 'Reel not found.' });
+                    const comments = res.renderNovaHtml('ajax.reel-comments.tpl', { post: sngPost });
+                    return res.json({
+                        comments,
+                        count: sngPost.comments_formatted || String(sngPost.comments || 0),
+                    });
+                }
+                if (doAct === 'view') {
+                    await Post.updateOne({ _id: pid }, { $inc: { viewsCount: 1 } }).catch(() => {});
+                    return res.json({ ok: true });
+                }
                 return res.json({ ok: true });
+            }
 
             default:
                 return res.json({ ok: true });
