@@ -79,6 +79,10 @@ async function main() {
     };
 
     try {
+        // 0. Freshly seeded DB must have 0 active fake live streams (Admin is never falsely shown live)
+        const initialActiveLives = await require('../models').LiveStream.countDocuments({ isLive: true });
+        assert(initialActiveLives === 0, `Expected 0 active seeded live streams on fresh DB, found ${initialActiveLives}`);
+
         // 1. Static assets & logos
         const assets = [
             '/images/logo.svg',
@@ -1083,6 +1087,104 @@ async function main() {
             && homeStickyCheck.text.includes('xl:sticky xl:bottom-4 xl:block xl:min-h-[calc(100dvh-6.5rem)] xl:self-end'),
             'Newsfeed right sidebar missing exact PHP v5.1 xl:sticky xl:bottom-4 xl:self-end classes'
         );
+
+        // (14) Photos & Video Post Publisher, Ended Live Parity, Sidebar Protection, Profile Avatar Clip, Group Chat, Messages SVG Icon, Themes
+        // 14a. Publisher modal exposes Photos & Video uploaders + posting Photos, Video, Colored Post works end-to-end
+        const pubCheck = JSON.parse((await request(baseUrl, '/includes/ajax/posts/publisher.php?handle=me', { cookie })).text || '{}');
+        assert(
+            typeof pubCheck.publisher === 'string'
+            && pubCheck.publisher.includes('data-tab="photos"')
+            && pubCheck.publisher.includes('data-tab="video"')
+            && pubCheck.publisher.includes('data-tab="album"'),
+            'Publisher modal missing Photos/Video/Album upload tabs'
+        );
+        const photoPost = JSON.parse((await request(baseUrl, '/includes/ajax/posts/post.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { handle: 'me', message: 'Fresh photo post', photos: JSON.stringify({ '/images/post/4by3/01.jpg': { source: '/images/post/4by3/01.jpg' } }), photo_layout: 'classic', privacy: 'public' },
+        })).text || '{}');
+        assert(Boolean(photoPost.post_id && photoPost.post && photoPost.post.includes('/images/post/4by3/01.jpg')), `Photo post failed: ${JSON.stringify(photoPost).slice(0, 180)}`);
+
+        const videoPost = JSON.parse((await request(baseUrl, '/includes/ajax/posts/post.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { handle: 'me', message: 'Fresh video post', video: JSON.stringify({ source: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4', width: 1280, height: 720 }), privacy: 'public' },
+        })).text || '{}');
+        assert(Boolean(videoPost.post_id && videoPost.post && videoPost.post.includes('js_lightbox-video')), `Video post failed: ${JSON.stringify(videoPost).slice(0, 180)}`);
+
+        const coloredPost = JSON.parse((await request(baseUrl, '/includes/ajax/posts/post.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { handle: 'me', message: 'Colored announcement on Grovia!', colored_pattern: '1', privacy: 'public' },
+        })).text || '{}');
+        assert(Boolean(coloredPost.post_id && coloredPost.post && coloredPost.post.includes('post-colored')), `Colored post failed: ${JSON.stringify(coloredPost).slice(0, 180)}`);
+
+        // 14b. No hardcoded 'Founders Fireside' + ended live view returns HTTP 200 (never 404/error)
+        const livePageRes = await request(baseUrl, '/live', { cookie });
+        assert(livePageRes.status === 200 && !livePageRes.text.includes('Founders Fireside'), '/live page still shows hardcoded Founders Fireside');
+        const startLiveRes = JSON.parse((await request(baseUrl, '/includes/ajax/live/reaction.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'start', title: 'E2E Live Test', category_id: 'Tech Talks' },
+        })).text || '{}');
+        assert(Boolean(startLiveRes.post_id && startLiveRes.live_id), `live/start failed: ${JSON.stringify(startLiveRes)}`);
+        const endLiveRes = JSON.parse((await request(baseUrl, '/includes/ajax/live/reaction.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'end', post_id: startLiveRes.post_id },
+        })).text || '{}');
+        assert(endLiveRes.ok === true, 'live/end failed');
+        const joinEndedRes = JSON.parse((await request(baseUrl, '/includes/ajax/live/reaction.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'join', post_id: startLiveRes.post_id },
+        })).text || '{}');
+        assert(joinEndedRes.ok === true && joinEndedRes.live_ended === true && typeof joinEndedRes.lightbox === 'string', `Joining ended live failed: ${JSON.stringify(joinEndedRes).slice(0, 200)}`);
+        const endedLivePostPage = await request(baseUrl, `/posts/${startLiveRes.post_id}`, { cookie });
+        assert(endedLivePostPage.status === 200 && endedLivePostPage.text.includes('Live Ended'), `Viewing ended live post failed (status=${endedLivePostPage.status})`);
+        const endedLiveByStreamId = await request(baseUrl, `/posts/${startLiveRes.live_id}`, { cookie });
+        assert(endedLiveByStreamId.status === 200 && endedLiveByStreamId.text.includes('Live Ended'), `Viewing ended live by LiveStream ID failed (status=${endedLiveByStreamId.status})`);
+
+        // 14c. Sidebar visibility on modal open + Profile avatar strict containment + Beautiful Messages SVG icon
+        assert(
+            homeStickyCheck.text.includes('id="site-sidebar" data-overlay-options=\'{ "isLayoutAffect": true }\'')
+            && homeStickyCheck.text.includes('"isClosePrev": false')
+            && homeStickyCheck.text.includes('msg-grad-front'),
+            'Homepage missing sidebar modal protection or custom Messages SVG module icon'
+        );
+        const msgSvgRes = await request(baseUrl, '/nova/images/svg/modules/messages.svg');
+        assert(msgSvgRes.status === 200 && msgSvgRes.text.includes('<svg') && msgSvgRes.text.includes('mi-bg'), 'messages.svg module icon missing or invalid');
+        assert(
+            founderProfileRes.text.includes('profile-avatar-wrapper') && founderProfileRes.text.includes('rounded-[inherit]'),
+            'Profile header avatar missing strict rounded-[inherit] containment'
+        );
+
+        // 14d. Group chat full lifecycle: create group -> group modal -> rename -> add member -> remove member
+        const thirdUser = await User.findOne({ username: 'kofimensah_e2e' }).lean();
+        const extraUser = await User.findOne({ _id: { $nin: [otherUser._id, thirdUser._id] }, email: { $ne: 'admin@mygrovia.com' } }).lean();
+        const groupMsgRes = JSON.parse((await request(baseUrl, '/includes/ajax/chat/post.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { recipients: JSON.stringify([String(otherUser._id), String(thirdUser._id)]), message: 'Welcome to Grovia Group!' },
+        })).text || '{}');
+        assert(Boolean(groupMsgRes.conversation_id && groupMsgRes.multiple_recipients === true), `Group chat creation failed: ${JSON.stringify(groupMsgRes).slice(0, 200)}`);
+        const gCid = groupMsgRes.conversation_id;
+        const groupModalRes = JSON.parse((await request(baseUrl, `/includes/ajax/chat/conversation.php?do=group&conversation_id=${gCid}`, { cookie })).text || '{}');
+        assert(typeof groupModalRes.template === 'string' && groupModalRes.template.includes('js_chat-group-rename') && groupModalRes.template.includes('Kofi'), `chat/conversation?do=group failed: ${JSON.stringify(groupModalRes).slice(0, 200)}`);
+        const renameRes = JSON.parse((await request(baseUrl, '/includes/ajax/chat/actions.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'rename', conversation_id: gCid, name: 'Grovia Builders Hub' },
+        })).text || '{}');
+        assert(renameRes.ok === true && renameRes.conversation && renameRes.conversation.name === 'Grovia Builders Hub', `Group rename failed: ${JSON.stringify(renameRes)}`);
+        if (extraUser) {
+            const addMemRes = JSON.parse((await request(baseUrl, '/includes/ajax/chat/actions.php', {
+                method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+                body: { do: 'add', conversation_id: gCid, user_id: String(extraUser._id) },
+            })).text || '{}');
+            assert(addMemRes.ok === true && addMemRes.added_user_id === String(extraUser._id), `Group add member failed: ${JSON.stringify(addMemRes)}`);
+            const remMemRes = JSON.parse((await request(baseUrl, '/includes/ajax/chat/actions.php', {
+                method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+                body: { do: 'remove', conversation_id: gCid, user_id: String(extraUser._id) },
+            })).text || '{}');
+            assert(remMemRes.ok === true && remMemRes.removed_user_id === String(extraUser._id), `Group remove member failed: ${JSON.stringify(remMemRes)}`);
+        }
+
+        // 14e. AdminCP Themes Demo modal & theme appearance save
+        const themesDemoRes = JSON.parse((await request(baseUrl, '/includes/ajax/core/themes_demo.php', { cookie })).text || '{}');
+        assert(typeof themesDemoRes.modal === 'string' && themesDemoRes.modal.includes('Grovia Nova'), `themes_demo.php modal failed: ${JSON.stringify(themesDemoRes).slice(0, 200)}`);
 
         console.log('[E2E] All 16 user-reported fixes & regressions verified (100% PASS).');
 

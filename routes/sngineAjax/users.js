@@ -350,7 +350,20 @@ async function handleUsersAjax(req, res) {
                 const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
                 let skippedIds = [];
                 if (body.skipped_ids) {
-                    try { skippedIds = JSON.parse(String(body.skipped_ids)).filter(isOid); } catch {}
+                    if (Array.isArray(body.skipped_ids)) {
+                        skippedIds = body.skipped_ids.map((x) => String(x || '').trim()).filter(isOid);
+                    } else {
+                        const rawSkipped = String(body.skipped_ids).trim();
+                        try {
+                            const parsed = JSON.parse(rawSkipped);
+                            skippedIds = (Array.isArray(parsed) ? parsed : [parsed]).map((x) => String(x || '').trim()).filter(isOid);
+                        } catch {
+                            skippedIds = rawSkipped.split(',').map((x) => x.trim()).filter(isOid);
+                        }
+                    }
+                }
+                if (viewer && body.type === 'tags' && !skippedIds.includes(String(viewer._id))) {
+                    skippedIds.push(String(viewer._id));
                 }
                 const filter = {};
                 if (re) filter.$or = [{ firstName: re }, { lastName: re }, { username: re }];

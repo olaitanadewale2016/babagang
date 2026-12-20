@@ -45,8 +45,8 @@ function streamToBuffer(stream) {
 
 function guessMimeFromExt(ext, fallbackMime) {
     const map = {
-        '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp',
-        '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4v': 'video/x-m4v', '.ogg': 'video/ogg',
+        '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.heic': 'image/heic', '.heif': 'image/heif',
+        '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4v': 'video/x-m4v', '.ogg': 'video/ogg', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo', '.3gp': 'video/3gpp',
         '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
         '.pdf': 'application/pdf', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         '.xls': 'application/vnd.ms-excel', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -126,39 +126,48 @@ async function handleDataAjax(req, res) {
                     return res.json({ ok: true, status: 'chunk_uploaded', chunkIndex, totalChunks });
                 }
 
-                // Assemble all chunks in order
-                const assembledParts = [];
-                for (let i = 0; i < totalChunks; i += 1) {
-                    const partName = String(i).padStart(5, '0');
-                    let partBuf = null;
-                    if (storedInR2 && typeof getR2ObjectStream === 'function') {
-                        try {
-                            const obj = await getR2ObjectStream(`_chunks/${chunkGuid}/${partName}`);
-                            if (obj && obj.stream) partBuf = await streamToBuffer(obj.stream);
-                        } catch {}
+                // Assemble all chunks in order (parallelized in batches of 8 for fast serverless R2 assembly)
+                const assembledParts = new Array(totalChunks);
+                const BATCH_SIZE = 8;
+                for (let b = 0; b < totalChunks; b += BATCH_SIZE) {
+                    const batchIndices = [];
+                    for (let i = b; i < Math.min(totalChunks, b + BATCH_SIZE); i += 1) batchIndices.push(i);
+                    const batchResults = await Promise.all(batchIndices.map(async (i) => {
+                        const partName = String(i).padStart(5, '0');
+                        let partBuf = null;
+                        if (storedInR2 && typeof getR2ObjectStream === 'function') {
+                            try {
+                                const obj = await getR2ObjectStream(`_chunks/${chunkGuid}/${partName}`);
+                                if (obj && obj.stream) partBuf = await streamToBuffer(obj.stream);
+                            } catch {}
+                        }
+                        if (!partBuf) {
+                            const tmpPath = path.join(os.tmpdir(), 'grovia-chunks', chunkGuid, `${partName}.part`);
+                            if (fs.existsSync(tmpPath)) partBuf = fs.readFileSync(tmpPath);
+                        }
+                        return { i, partBuf };
+                    }));
+                    for (const { i, partBuf } of batchResults) {
+                        if (!partBuf) {
+                            return res.json({ error: true, message: 'Upload chunk missing. Please try uploading again.' });
+                        }
+                        assembledParts[i] = partBuf;
                     }
-                    if (!partBuf) {
-                        const tmpPath = path.join(os.tmpdir(), 'grovia-chunks', chunkGuid, `${partName}.part`);
-                        if (fs.existsSync(tmpPath)) partBuf = fs.readFileSync(tmpPath);
-                    }
-                    if (!partBuf) {
-                        return res.json({ error: true, message: 'Upload chunk missing. Please try uploading again.' });
-                    }
-                    assembledParts.push(partBuf);
                 }
                 const fullBuf = Buffer.concat(assembledParts);
                 const key = `${uploadType}/${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}${ext}`;
                 const publicUrl = await storeFinalBuffer({ buf: fullBuf, key, uploadType, ext, mime });
 
-                // Best-effort cleanup of staged chunks
-                for (let i = 0; i < totalChunks; i += 1) {
+                // Best-effort parallel cleanup of staged chunks (fire-and-forget so response returns immediately)
+                Promise.all(Array.from({ length: totalChunks }, (_, i) => {
                     const partName = String(i).padStart(5, '0');
-                    if (storedInR2 && typeof deleteR2Object === 'function') {
-                        deleteR2Object(`_chunks/${chunkGuid}/${partName}`).catch(() => {});
-                    }
                     const tmpPath = path.join(os.tmpdir(), 'grovia-chunks', chunkGuid, `${partName}.part`);
                     try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
-                }
+                    if (storedInR2 && typeof deleteR2Object === 'function') {
+                        return deleteR2Object(`_chunks/${chunkGuid}/${partName}`).catch(() => {});
+                    }
+                    return Promise.resolve();
+                })).catch(() => {});
 
                 await MediaAsset.create({
                     ownerId: viewer._id,

@@ -180,18 +180,14 @@ async function init_geocomplete() {
 }
 
 
-// initialize the modal plugins
+// initialize the modal plugins (scoped strictly to active modal containers for instant modal opens)
 function initialize_modal() {
+  var scope = $('#modal, #modal-stacked');
   // run scroll
-  $('.js_scroller').each(function () {
+  scope.find('.js_scroller').each(function () {
     var _this = $(this);
     var ini_height = _this.attr('data-slimScroll-height') || '280px';
     var ini_start = _this.attr('data-slimScroll-start') || 'top';
-    /* return if the scroll already running  */
-    if (_this.parent().hasClass('custom-scrollbar')) {
-      //return;
-    }
-    /* run if not */
     _this.parent().addClass('custom-scrollbar');
     _this.css({ "overflow-y": "auto", "height": ini_height });
     if (ini_start == "bottom") {
@@ -199,10 +195,13 @@ function initialize_modal() {
     }
   });
   // run geocomplete plugin
-  init_geocomplete();
+  if (scope.find('.js_geocomplete').length > 0) {
+    init_geocomplete();
+  }
   // run tagify
-  if ($(".js_tagify").length > 0) {
-    $('.js_tagify').each(function () {
+  var tagifyEls = scope.find('.js_tagify');
+  if (tagifyEls.length > 0) {
+    tagifyEls.each(function () {
       if (!$(this).hasClass('tagify')) {
         new Tagify(this, {
           duplicates: false,
@@ -211,16 +210,22 @@ function initialize_modal() {
       }
     });
   }
-  tagify_ajax('.js_tagify-ajax');
-  // run FlyonUI searchable selects (data-select), dropdowns, collapses inside modals
-  if (typeof flyonui_init === 'function') {
-    try { flyonui_init(); } catch (e) {}
+  if (scope.find('.js_tagify-ajax').length > 0) {
+    tagify_ajax('#modal .js_tagify-ajax, #modal-stacked .js_tagify-ajax');
   }
-  if (window.HSStaticMethods && typeof window.HSStaticMethods.autoInit === 'function') {
-    try { window.HSStaticMethods.autoInit(['select', 'dropdown', 'collapse', 'tabs']); } catch (e) {}
+  // run FlyonUI searchable selects (data-select), dropdowns, collapses inside modals only if present
+  if (scope.find('[data-select], .dropdown, [data-collapse], [data-tabs], [data-tab]').length > 0) {
+    if (typeof flyonui_init === 'function') {
+      try { flyonui_init(); } catch (e) {}
+    }
+    if (window.HSStaticMethods && typeof window.HSStaticMethods.autoInit === 'function') {
+      try { window.HSStaticMethods.autoInit(['select', 'dropdown', 'collapse', 'tabs']); } catch (e) {}
+    }
   }
-  // run uploader 
-  initialize_uploader();
+  // run uploader inside modals
+  if (scope.find('.js_x-uploader').length > 0) {
+    initialize_uploader();
+  }
 }
 
 
@@ -590,7 +595,7 @@ function attachment_upload_next(queue) {
         var source = result && (typeof result === 'string' ? result : result.source);
         if (typeof source !== 'string' || !source || /^(blob:|data:)/i.test(source)) return failed();
         item.result = result;
-        if (item.previewFailed && item.type === 'photos') item.card.find('.js_upload-media img').attr('src', uploads_path + '/' + source);
+        if (item.previewFailed && item.type === 'photos') item.card.find('.js_upload-media img').attr('src', resolve_upload_url(source));
         item.state = 'ready';
         item.progress = 100;
         item.unknownProgress = false;
@@ -601,7 +606,12 @@ function attachment_upload_next(queue) {
         attachment_upload_refresh(queue);
         attachment_upload_next(queue);
       },
-      error: function () { failed(); }
+      error: function (xhr) {
+        var msg = (xhr && xhr.responseJSON && xhr.responseJSON.message)
+          ? xhr.responseJSON.message
+          : (xhr && xhr.status === 413 ? (__['File chunk exceeded server limit. Please retry.'] || 'File too large for a single upload chunk.') : undefined);
+        failed(msg);
+      }
     });
   }
   attachment_upload_validate(item)
@@ -1284,7 +1294,7 @@ function tinymce_editor_options(selector) {
           reject(json.error);
           return;
         }
-        resolve(uploads_path + '/' + json.file);
+        resolve(resolve_upload_url(json.file));
       };
       formData = new FormData();
       formData.append('secret', secret);
@@ -1363,7 +1373,7 @@ function init_tinymce_advanced_editor() {
             reject(json.error);
             return;
           }
-          resolve(uploads_path + '/' + json.file);
+          resolve(resolve_upload_url(json.file));
         };
         formData = new FormData();
         formData.append('secret', secret);
@@ -2246,12 +2256,12 @@ $(function () {
           if (handle == "cover-user" || handle == "cover-page" || handle == "cover-group" || handle == "cover-event") {
             /* update (user|page|group|event) cover */
             if (handle == "cover-user") profile_photo_pending['cover'] = (response.pending) ? true : false;
-            var image_path = uploads_path + '/' + response.file;
+            var image_path = resolve_upload_url(response.file);
             change_cover_picture(image_path);
           } else if (handle == "picture-user" || handle == "picture-page" || handle == "picture-group") {
             /* update (user|page|group) picture */
             if (handle == "picture-user") profile_photo_pending['picture'] = (response.pending) ? true : false;
-            var image_path = uploads_path + '/' + response.file;
+            var image_path = resolve_upload_url(response.file);
             change_profile_picture(image_path);
           } else if (handle == "publisher") {
             /* remove upload loader */
@@ -2266,7 +2276,7 @@ $(function () {
               files[response.files[i]['source']] = response.files[i];
               /* add publisher-attachments */
               if (!photo_layout_enabled) {
-                var image_path = uploads_path + '/' + response.files[i]['source'];
+                var image_path = resolve_upload_url(response.files[i]['source']);
                 attachments.find('ul').append(render_template("#uploader-attachments-image-item", { 'src': response.files[i]['source'], 'image_path': image_path }));
               }
             }
@@ -2288,7 +2298,7 @@ $(function () {
             for (var i in response.files) {
               files[response.files[i]['source']] = response.files[i];
               /* add publisher-attachments */
-              var image_path = uploads_path + '/' + response.files[i]['source'];
+              var image_path = resolve_upload_url(response.files[i]['source']);
               attachments.find('ul').append(render_template("#uploader-attachments-image-item", { 'src': response.files[i]['source'], 'image_path': image_path, 'mini': true }));
             }
             publisher.data('photos', files);
@@ -2314,7 +2324,7 @@ $(function () {
             comment.find('.x-form-tools-attach').hide();
             comment.find('.x-form-tools-voice').hide();
             /* add comment-attachments */
-            var image_path = uploads_path + '/' + response.file;
+            var image_path = resolve_upload_url(response.file);
             attachments.find('ul').append(render_template("#comment-attachments-item", { 'src': response.file, 'image_path': image_path }));
           } else if (handle == "chat") {
             /* add the attachment to chat widget data */
@@ -2323,11 +2333,11 @@ $(function () {
             chat_widget.find('.x-form-tools-attach').hide();
             chat_widget.find('.x-form-tools-voice').hide();
             /* add chat-attachments */
-            var image_path = uploads_path + '/' + response.file;
+            var image_path = resolve_upload_url(response.file);
             attachments.find('ul').append(render_template("#chat-attachments-item", { 'src': response.file, 'image_path': image_path }));
           } else if (handle == "x-image") {
             /* update x-image picture */
-            var image_path = uploads_path + '/' + response.file;
+            var image_path = resolve_upload_url(response.file);
             parent.css("background-image", 'url(' + image_path + ')');
             /* add the image to input */
             parent.find('.js_x-uploader-input').val(response.file).trigger('change');
@@ -2701,7 +2711,7 @@ $(function () {
       } else {
         /* update (user|page|group) picture */
         if (type == "user") profile_photo_pending['picture'] = (response.pending) ? true : false;
-        var image_path = uploads_path + '/' + image;
+        var image_path = resolve_upload_url(image);
         change_profile_picture(image_path);
       }
     }, 'json')
@@ -2728,7 +2738,7 @@ $(function () {
       } else {
         /* update (user|page|group|event) cover */
         if (type == "user") profile_photo_pending['cover'] = (response.pending) ? true : false;
-        var image_path = uploads_path + '/' + image;
+        var image_path = resolve_upload_url(image);
         change_cover_picture(image_path);
       }
     }, 'json')

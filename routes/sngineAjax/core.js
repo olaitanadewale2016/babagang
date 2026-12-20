@@ -147,10 +147,29 @@ async function handleCoreAjax(req, res) {
                 const lang = String(body.lang || req.query.lang || '').toLowerCase();
                 if (lang === 'fr' || lang === 'fr_fr') {
                     res.cookie('social_lang', 'fr', { maxAge: 365 * 24 * 60 * 60 * 1000, path: '/', sameSite: 'lax' });
-                } else if (lang === 'en' || lang === 'en_us') {
-                    res.cookie('social_lang', 'en', { maxAge: 365 * 24 * 60 * 60 * 1000, path: '/', sameSite: 'lax' });
+                    return res.json({ callback: 'window.location.reload();' });
                 }
-                return res.json({ callback: 'window.location.reload();' });
+                if (lang === 'en' || lang === 'en_us') {
+                    res.cookie('social_lang', 'en', { maxAge: 365 * 24 * 60 * 60 * 1000, path: '/', sameSite: 'lax' });
+                    return res.json({ callback: 'window.location.reload();' });
+                }
+                const activeLanding = String(req.platformConfig?.sngineOptions?.landing || 'nova').toLowerCase();
+                const slugs = ['nova', 'aurora', 'caelus', 'liquid', 'minimal', 'orbit', 'retro', 'studio', 'summit', 'terminal', 'vega'];
+                const themes = [{
+                    title: req.platformConfig?.sngineOptions?.theme_title || 'Grovia Nova',
+                    url: '/?theme=nova',
+                    active: true,
+                    thumbnail_light: `nova/images/landing/${activeLanding}/thumbnail.webp`,
+                    thumbnail_dark: `nova/images/landing/${activeLanding}/thumbnail-dark.webp`,
+                }];
+                const landings = slugs.map((slug) => ({
+                    title: slug.charAt(0).toUpperCase() + slug.slice(1),
+                    url: `/?landing=${slug}`,
+                    active: slug === activeLanding,
+                    thumbnail: `nova/images/landing/${slug}/thumbnail.webp`,
+                }));
+                const modal = res.renderNovaHtml('ajax.themes_demo.tpl', { themes, landings });
+                return res.json({ modal });
             }
 
             case 'contact': {

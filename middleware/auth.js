@@ -19,7 +19,7 @@ const { normalizeLanguage, createTranslator } = require('../config/i18n');
 let roleCache = { map: null, loadedAt: 0 };
 let configCache = { doc: null, loadedAt: 0 };
 const authUserCache = new Map();
-const AUTH_CACHE_TTL_MS = 2500;
+const AUTH_CACHE_TTL_MS = 20000;
 
 function invalidateAuthCache(userId) {
     if (!userId) {

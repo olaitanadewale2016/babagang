@@ -657,13 +657,14 @@ async function resolveUniversalPost(id, req) {
         return toSnginePost(postDoc, { viewerId, isAdmin, viewerLang: req.viewerLang || 'en', commentsMap, liveStreamMap });
     }
 
-    const [job, course, fund, offer, prod, blog] = await Promise.all([
+    const [job, course, fund, offer, prod, blog, liveStream] = await Promise.all([
         JobListing.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
         CourseListing.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
         FundingCampaign.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
         OfferListing.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
         MarketProduct.findById(id).populate('sellerId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
         BlogPost.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
+        LiveStream.findById(id).populate('hostId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean(),
     ]);
 
     let formatted = null;
@@ -673,6 +674,53 @@ async function resolveUniversalPost(id, req) {
     else if (offer) formatted = formatOfferAsSnginePost(offer, viewerId, isAdmin);
     else if (prod) formatted = formatProductAsSnginePost(prod, viewerId, isAdmin);
     else if (blog) formatted = formatBlogAsSnginePost(blog, viewerId, isAdmin);
+    else if (liveStream) {
+        if (liveStream.postId && isOid(liveStream.postId)) {
+            const linkedPost = await Post.findById(liveStream.postId).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean();
+            if (linkedPost) {
+                const commentsMap = new Map([[String(linkedPost._id), commentsMapped]]);
+                const liveStreamMap = new Map([[String(linkedPost._id), liveStream]]);
+                return toSnginePost(linkedPost, { viewerId, isAdmin, viewerLang: req.viewerLang || 'en', commentsMap, liveStreamMap });
+            }
+        }
+        const h = liveStream.hostId && typeof liveStream.hostId === 'object' ? liveStream.hostId : null;
+        const hName = h ? ([h.firstName, h.lastName].filter(Boolean).join(' ') || h.username) : 'Grovia Creator';
+        const thumb = (liveStream.videoThumbnail && liveStream.videoThumbnail !== 'data:,') ? liveStream.videoThumbnail : '/images/events/01.jpg';
+        const catRaw = String(liveStream.categoryId || liveStream.category || '').trim();
+        formatted = {
+            post_id: String(liveStream.postId || liveStream._id),
+            share_link: `/posts/${liveStream.postId || liveStream._id}`,
+            post_type: 'live',
+            can_get_details: true,
+            user_type: 'user',
+            user_id: h ? String(h._id) : '',
+            post_author_id: h ? String(h._id) : '',
+            post_author_name: hName,
+            post_author_url: h ? `/${h.username}` : '/',
+            post_author_picture: h?.avatarUrl || '/images/avatar/placeholder.jpg',
+            post_author_verified: Boolean(h?.isVerifiedBadge || h?.planTier === 'pro'),
+            text: liveStream.description || liveStream.title || 'Live on Grovia',
+            text_plain: liveStream.description || liveStream.title || 'Live on Grovia',
+            time: liveStream.startedAt ? new Date(liveStream.startedAt).toISOString() : (liveStream.createdAt ? new Date(liveStream.createdAt).toISOString() : new Date().toISOString()),
+            privacy: 'public',
+            reactions: { like: 0, love: 0, haha: 0, yay: 0, wow: 0, sad: 0, angry: 0 },
+            reactions_total_count: 0,
+            reactions_total_count_formatted: '0',
+            shares: 0,
+            shares_formatted: '0',
+            manage_post: Boolean(viewerId && (String(liveStream.hostId?._id || liveStream.hostId) === viewerId || isAdmin)),
+            author_id: h ? String(h._id) : '',
+            live: {
+                live_id: String(liveStream._id),
+                live_title: liveStream.title || 'Live on Grovia',
+                video_thumbnail: thumb,
+                live_ended: !liveStream.isLive,
+                live_recorded: false,
+                live_viewers: Math.max(1, (liveStream.viewers || []).length),
+                category_name: catRaw && !isOid(catRaw) ? catRaw : '',
+            },
+        };
+    }
 
     if (formatted) {
         formatted.post_comments = commentsMapped;
@@ -1845,9 +1893,28 @@ async function renderLivePage(req, res, next, view = '') {
             loadDomainCategories('live'),
             LiveStream.find().populate('hostId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(30).lean(),
         ]);
+        const viewerId = req.user ? String(req.user._id) : null;
+        const catById = new Map(liveCats.map((c) => [String(c.category_id), c]));
+        const catByName = new Map(liveCats.map((c) => [String(c.category_name).toLowerCase(), c]));
+        const currentCategory = req.params.catId
+            ? liveCats.find((c) => c.category_id === req.params.catId || c.category_url === req.params.catSlug) || null
+            : null;
+        const rels = view === 'following' && viewerId ? await getViewerRelations(viewerId) : null;
+        const filteredStreams = streams.filter((s) => {
+            if (view === 'manage' && viewerId) return String(s.hostId?._id || s.hostId) === viewerId;
+            if (view === 'following' && rels) return rels.followingSet.has(String(s.hostId?._id || s.hostId));
+            if (view === 'category' && currentCategory) {
+                const rawCat = String(s.categoryId || s.category || '').trim();
+                return rawCat === currentCategory.category_id || rawCat.toLowerCase() === currentCategory.category_name.toLowerCase();
+            }
+            return true;
+        });
         const mapStream = (s) => {
             const h = s.hostId && typeof s.hostId === 'object' ? s.hostId : null;
             const thumb = (s.videoThumbnail && s.videoThumbnail !== 'data:,') ? s.videoThumbnail : '/images/events/01.jpg';
+            const rawCat = String(s.categoryId || s.category || '').trim();
+            const matchedCat = catById.get(rawCat) || catByName.get(rawCat.toLowerCase()) || null;
+            const resolvedCatName = matchedCat ? matchedCat.category_name : (rawCat && !isOid(rawCat) ? rawCat : '');
             return {
                 post_id: String(s.postId || s._id),
                 user_type: 'user',
@@ -1862,15 +1929,18 @@ async function renderLivePage(req, res, next, view = '') {
                     live_ended: !s.isLive,
                     live_viewers: Math.max(1, (s.viewers || []).length),
                     video_thumbnail: thumb,
-                    category_name: s.categoryId || 'Founders Fireside',
+                    category_id: matchedCat ? matchedCat.category_id : '',
+                    category_url: matchedCat ? matchedCat.category_url : '',
+                    category_name: resolvedCatName,
                 },
             };
         };
-        const livesNow = streams.filter((s) => s.isLive).map(mapStream);
-        const livesEnded = streams.filter((s) => !s.isLive).map(mapStream);
+        const livesNow = filteredStreams.filter((s) => s.isLive).map(mapStream);
+        const livesEnded = filteredStreams.filter((s) => !s.isLive).map(mapStream);
         return res.renderNova('live.tpl', {
             page: 'live',
             view,
+            current_category: currentCategory,
             live_categories: liveCats,
             categories: liveCats,
             countries,

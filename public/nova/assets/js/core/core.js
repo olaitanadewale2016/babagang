@@ -367,6 +367,16 @@ function modal_layer(stacked) {
 }
 
 
+// resolve upload/media URL safely (never double-prefix https:// or root /uploads/ paths)
+function resolve_upload_url(src) {
+  if (!src) return '';
+  var s = String(src).trim();
+  if (/^(https?:\/\/|data:|blob:|\/)/i.test(s)) return s;
+  var base = (typeof uploads_path !== 'undefined' && uploads_path) ? String(uploads_path).replace(/\/+$/, '') : '';
+  return base + '/' + s.replace(/^\/+/, '');
+}
+
+
 // modal instance
 function get_modal_instance(stacked) {
   var modal_el = modal_layer(stacked);
@@ -538,7 +548,7 @@ function modal() {
   if (modal_el.classList.contains('hidden')) {
     HSOverlay.open(modal_el);
   }
-  modal_content(render_template(selector, options), true);
+  modal_content(render_template(selector, options), selector !== '#modal-loading');
   if (modal_state.placeholder_dialogs.indexOf(selector) > -1) $(modal_el).data('dialog', true);
 }
 
@@ -1461,7 +1471,7 @@ $(function () {
     }
     lightbox.data('sliding', true);
     /* slide */
-    lightbox_slide(lightbox, uploads_path + '/' + image, _this.hasClass('lightbox-next') ? 'next' : 'prev');
+    lightbox_slide(lightbox, resolve_upload_url(image), _this.hasClass('lightbox-next') ? 'next' : 'prev');
     lightbox.find('.lightbox-next, .lightbox-prev').addClass('hidden');
     lightbox.find('.lightbox-post').html('<div class="loading loading-spinner my-2.5"></div>');
     /* get photo */

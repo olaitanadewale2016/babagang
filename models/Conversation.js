@@ -19,6 +19,7 @@ const conversationSchema = new Schema({
     lastMessageText: { type: String, default: '' },
     lastMessageAt: { type: Date, default: Date.now, index: true },
     lastSenderId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    pinnedMessageId: { type: Schema.Types.ObjectId, ref: 'Message', default: null },
 }, { timestamps: true });
 
 conversationSchema.index({ 'participants.userId': 1, lastMessageAt: -1 });

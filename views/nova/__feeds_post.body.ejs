@@ -461,9 +461,10 @@
                 <div class="bg-black">
                   <video class="js_video-plyr max-h-[65dvh] w-full bg-black object-contain" id="video-<%- (L._post?.["live"]?.["live_id"]) ?? '' %><% if (L.pinned || L.boosted) { %>-<%- (L._post?.["post_id"]) ?? '' %><% } %>" <% if (L._post?.["live"]?.["video_thumbnail"]) { %>poster="<%- _mediaUrl(L.system?.["system_uploads"], (L._post?.["live"]?.["video_thumbnail"])) %>" <% } %> playsinline controls preload="auto">
                     <% if (L._post?.["live"]?.["live_provider"] == "livekit") { %>
-                      <source src="<%- (L.system?.["system_agora_uploads"]) ?? '' %>/<%- (L._post?.["live"]?.["livekit_file"]) ?? '' %>" type="video/mp4">
+                      <source src="<%- _mediaUrl(L.system?.["system_agora_uploads"], (L._post?.["live"]?.["livekit_file"] || L._post?.["live"]?.["video_url"])) %>" type="video/mp4">
                     <% } else { %>
-                      <source src="<%- (L.system?.["system_agora_uploads"]) ?? '' %>/<%- (L._post?.["live"]?.["agora_file"]) ?? '' %>" type="application/x-mpegURL">
+                      <% const _liveRecUrl = _mediaUrl(L.system?.["system_agora_uploads"], (L._post?.["live"]?.["agora_file"] || L._post?.["live"]?.["video_url"])); %>
+                      <source src="<%- _liveRecUrl %>" type="<%- /\.m3u8(\?|$)/i.test(_liveRecUrl) ? 'application/x-mpegURL' : 'video/mp4' %>">
                     <% } %>
                   </video>
                 </div>

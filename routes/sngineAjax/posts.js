@@ -19,12 +19,14 @@ const {
     LiveStream,
     Notification,
     SystemCatalog,
+    MediaCatalog,
 } = require('../../models');
 const {
     isOid,
     toSnginePost,
     toSngineComment,
     getNewsfeedPosts,
+    getCachedCoreData,
     formatJobAsSnginePost,
     formatCourseAsSnginePost,
     formatFundingAsSnginePost,
@@ -157,29 +159,63 @@ async function resolveCategoryName(catVal, domain, fallback = 'General') {
 }
 
 async function getDomainCategories(domain) {
-    const docs = await SystemCatalog.find({ catalogType: 'category', domain }).sort({ order: 1, name: 1 }).lean();
-    return docs.map((c) => formatCategory(c));
+    return getCachedCoreData(`cat:${domain}`, 120000, async () => {
+        const docs = await SystemCatalog.find({ catalogType: 'category', domain }).sort({ order: 1, name: 1 }).lean();
+        return docs.map((c) => formatCategory(c));
+    });
+}
+
+async function getColoredPatternsList() {
+    return getCachedCoreData('colored_patterns_all', 120000, async () => {
+        const [mediaDocs, sysDocs] = await Promise.all([
+            MediaCatalog.find({ catalogType: 'colored_pattern', active: { $ne: false } }).sort({ order: 1 }).lean().catch(() => []),
+            SystemCatalog.find({ catalogType: 'colored_pattern' }).sort({ order: 1 }).lean().catch(() => []),
+        ]);
+        if (mediaDocs.length) {
+            return mediaDocs.map((p) => ({
+                pattern_id: String(p._id),
+                type: p.patternType || 'color',
+                background_image: p.image || '',
+                background_color_1: p.backgroundColor1 || '#1d4ed8',
+                background_color_2: p.backgroundColor2 || '#7c3aed',
+                text_color: p.textColor || '#ffffff',
+            }));
+        }
+        if (sysDocs.length) {
+            return sysDocs.map((p) => ({
+                pattern_id: String(p._id),
+                type: p.meta?.type || 'color',
+                background_image: p.meta?.background_image || '',
+                background_color_1: p.meta?.background_color_1 || '#1d4ed8',
+                background_color_2: p.meta?.background_color_2 || '#7c3aed',
+                text_color: p.meta?.text_color || '#ffffff',
+            }));
+        }
+        return DEFAULT_COLORED_PATTERNS;
+    });
 }
 
 async function getCurrenciesList() {
-    const docs = await SystemCatalog.find({ catalogType: 'currency', enabled: true }).sort({ order: 1 }).lean();
-    if (docs.length) {
-        return docs.map((c) => ({
-            currency_id: String(c._id),
-            name: c.name,
-            code: c.code || 'NGN',
-            symbol: c.symbol || '₦',
-        }));
-    }
-    return [
-        { currency_id: 'NGN', name: 'Nigerian Naira', code: 'NGN', symbol: '₦' },
-        { currency_id: 'USD', name: 'US Dollar', code: 'USD', symbol: '$' },
-        { currency_id: 'EUR', name: 'Euro', code: 'EUR', symbol: '€' },
-        { currency_id: 'GBP', name: 'British Pound', code: 'GBP', symbol: '£' },
-        { currency_id: 'KES', name: 'Kenyan Shilling', code: 'KES', symbol: 'KSh' },
-        { currency_id: 'GHS', name: 'Ghanaian Cedi', code: 'GHS', symbol: '₵' },
-        { currency_id: 'ZAR', name: 'South African Rand', code: 'ZAR', symbol: 'R' },
-    ];
+    return getCachedCoreData('currencies_list', 120000, async () => {
+        const docs = await SystemCatalog.find({ catalogType: 'currency', enabled: true }).sort({ order: 1 }).lean();
+        if (docs.length) {
+            return docs.map((c) => ({
+                currency_id: String(c._id),
+                name: c.name,
+                code: c.code || 'NGN',
+                symbol: c.symbol || '₦',
+            }));
+        }
+        return [
+            { currency_id: 'NGN', name: 'Nigerian Naira', code: 'NGN', symbol: '₦' },
+            { currency_id: 'USD', name: 'US Dollar', code: 'USD', symbol: '$' },
+            { currency_id: 'EUR', name: 'Euro', code: 'EUR', symbol: '€' },
+            { currency_id: 'GBP', name: 'British Pound', code: 'GBP', symbol: '£' },
+            { currency_id: 'KES', name: 'Kenyan Shilling', code: 'KES', symbol: 'KSh' },
+            { currency_id: 'GHS', name: 'Ghanaian Cedi', code: 'GHS', symbol: '₵' },
+            { currency_id: 'ZAR', name: 'South African Rand', code: 'ZAR', symbol: 'R' },
+        ];
+    });
 }
 
 const PUBLISHER_FEELINGS = [
@@ -253,49 +289,98 @@ async function handlePostsAjax(req, res) {
         switch (action) {
             case 'post': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Please sign in to post.' });
-                const message = normalizePublisherText(body.message || body.text || '');
+                const rawHtml = String(body.message || body.text || '');
+                const hasRichMarkup = /<(h[1-3]|ul|ol|blockquote|strong|em|u|s|a\s)\b/i.test(rawHtml);
+                const message = normalizePublisherText(rawHtml);
                 const photosObj = parseJsonSafe(body.photos, {});
+                const photoOrder = parseJsonSafe(body.photo_order, null);
                 const videoObj = parseJsonSafe(body.video, null);
                 const reelObj = parseJsonSafe(body.reel, null);
                 const audioObj = parseJsonSafe(body.audio, null);
                 const voiceObj = parseJsonSafe(body.voice_notes, null);
                 const fileObj = parseJsonSafe(body.file, null);
                 const linkObj = parseJsonSafe(body.link, null);
+                const gifUrl = String(body.gif || '').trim();
+                const albumTitle = String(body.album || '').trim();
+                const photoLayout = ['classic', 'columns', 'frame'].includes(String(body.photo_layout || '')) ? String(body.photo_layout) : 'classic';
                 const rawPoll = parseJsonSafe(body.poll_options, body.poll_options);
                 const pollOptions = Array.isArray(rawPoll)
                     ? rawPoll.map((x) => String(x || '').trim()).filter(Boolean)
                     : [];
 
                 const media = [];
+                const photoEntries = [];
                 if (photosObj && typeof photosObj === 'object') {
-                    for (const val of Object.values(photosObj)) {
-                        const url = typeof val === 'string' ? val : (val && val.source);
-                        if (url) media.push({ url, thumbUrl: url, mimeType: 'image/jpeg' });
+                    const orderedKeys = Array.isArray(photoOrder) && photoOrder.length
+                        ? [...photoOrder, ...Object.keys(photosObj).filter((k) => !photoOrder.includes(k))]
+                        : Object.keys(photosObj);
+                    for (const k of orderedKeys) {
+                        const val = photosObj[k];
+                        if (!val) continue;
+                        const url = typeof val === 'string' ? val : (val && (val.source || val.url));
+                        if (url) photoEntries.push({ url, thumbUrl: url, mimeType: 'image/jpeg' });
                     }
                 }
-                if (videoObj && videoObj.source) {
-                    media.push({ url: videoObj.source, thumbUrl: body.video_thumbnail || videoObj.thumbnail || '', mimeType: 'video/mp4' });
+                if (gifUrl) {
+                    photoEntries.push({ url: gifUrl, thumbUrl: gifUrl, mimeType: 'image/gif' });
                 }
-                if (reelObj && reelObj.source) {
-                    media.push({ url: reelObj.source, thumbUrl: body.reel_thumbnail || reelObj.thumbnail || '', mimeType: 'video/mp4' });
+                media.push(...photoEntries);
+
+                const videoSource = typeof videoObj === 'string' ? videoObj : (videoObj && (videoObj.source || videoObj.url) ? (videoObj.source || videoObj.url) : '');
+                const reelSource = typeof reelObj === 'string' ? reelObj : (reelObj && (reelObj.source || reelObj.url) ? (reelObj.source || reelObj.url) : '');
+                if (videoSource) {
+                    media.push({
+                        url: videoSource,
+                        thumbUrl: String(body.video_thumbnail || (videoObj && videoObj.thumbnail) || '').trim(),
+                        mimeType: 'video/mp4',
+                    });
+                }
+                if (reelSource) {
+                    media.push({
+                        url: reelSource,
+                        thumbUrl: String(body.reel_thumbnail || (reelObj && reelObj.thumbnail) || '').trim(),
+                        mimeType: 'video/mp4',
+                    });
                 }
 
                 const voiceSource = typeof voiceObj === 'string' ? voiceObj : (voiceObj && voiceObj.source ? voiceObj.source : '');
-                const audioSource = (audioObj && audioObj.source) || voiceSource || '';
+                const audioSource = (audioObj && (audioObj.source || (typeof audioObj === 'string' ? audioObj : ''))) || voiceSource || '';
+                const fileSource = fileObj && (fileObj.source || (typeof fileObj === 'string' ? fileObj : '')) ? (fileObj.source || fileObj) : '';
+                const feelingAction = String(body.feeling_action || '').trim();
+                const feelingValue = String(body.feeling_value || '').trim();
+                const locationText = String(body.location || '').trim();
+                const latNum = body.latitude !== undefined && body.latitude !== '' ? Number(body.latitude) : null;
+                const lngNum = body.longitude !== undefined && body.longitude !== '' ? Number(body.longitude) : null;
 
-                if (!message && !media.length && pollOptions.length < 2 && !audioSource && !(fileObj && fileObj.source) && !(linkObj && linkObj.source_url) && !body.feeling_value && !body.location) {
+                if (!message && !media.length && pollOptions.length < 2 && !audioSource && !fileSource && !(linkObj && linkObj.source_url) && !feelingValue && !locationText) {
                     return res.json({ error: true, message: 'Please write something or attach media before posting.' });
                 }
 
+                // Resolve colored pattern from DB or default palette
+                let resolvedColoredPattern = null;
+                if (body.colored_pattern && String(body.colored_pattern).trim()) {
+                    const pidStr = String(body.colored_pattern).trim();
+                    const allPatterns = await getColoredPatternsList().catch(() => DEFAULT_COLORED_PATTERNS);
+                    resolvedColoredPattern = allPatterns.find((p) => String(p.pattern_id) === pidStr)
+                        || (/^\d+$/.test(pidStr) ? (allPatterns[Number(pidStr) - 1] || DEFAULT_COLORED_PATTERNS[Number(pidStr) - 1]) : null)
+                        || null;
+                }
+
+                // Determine exact PHP v5.1 post_type
+                const mediaKindCount = (photoEntries.length > 0 ? 1 : 0) + (videoSource ? 1 : 0) + (audioSource ? 1 : 0) + (fileSource ? 1 : 0);
                 let type = 'text';
-                if (reelObj && reelObj.source) type = 'reel';
-                else if (videoObj && videoObj.source) type = 'video';
-                else if (media.length) type = 'photos';
+                if (reelSource) type = 'reel';
+                else if (mediaKindCount > 1) type = 'combo';
+                else if (videoSource) type = 'video';
+                else if (photoEntries.length && albumTitle) type = 'album';
+                else if (photoEntries.length) type = 'photos';
                 else if (pollOptions.length >= 2) type = 'poll';
-                else if (body.colored_pattern) type = 'colored';
+                else if (resolvedColoredPattern) type = 'colored';
                 else if (audioSource) type = 'audio';
-                else if (fileObj && fileObj.source) type = 'file';
+                else if (fileSource) type = 'file';
                 else if (linkObj && linkObj.source_url) type = 'link';
+                else if (hasRichMarkup && !media.length) type = 'rich_text';
+                else if (locationText && !message) type = 'map';
 
                 const tr = message ? await translateBiDirectional(message).catch(() => ({ detectedLang: 'en', translations: {} })) : { detectedLang: 'en', translations: {} };
 
@@ -309,31 +394,68 @@ async function handlePostsAjax(req, res) {
                 const privacyMap = { me: 'only_me', only_me: 'only_me', friends: 'friends', public: 'public' };
                 const audience = privacyMap[String(body.privacy || 'public')] || 'public';
 
+                // Parse collaborative users from Tagify JSON
+                let collabIds = [];
+                if (body.is_collaborative === 'true' || body.is_collaborative === true) {
+                    const parsedCollab = parseJsonSafe(body.collaborative_users, []);
+                    if (Array.isArray(parsedCollab)) {
+                        collabIds = parsedCollab.map((c) => String(c.id || c.user_id || c || '')).filter(isOid);
+                    }
+                }
+
+                // Resolve video category name if provided
+                const videoCategory = body.video_category
+                    ? await resolveCategoryName(body.video_category, 'videos', 'general')
+                    : 'general';
+
+                const postPageId = (body.handle === 'page' && isOid(body.id))
+                    ? body.id
+                    : (isOid(body.post_as_page) ? body.post_as_page : null);
+
                 const created = await Post.create({
                     authorId: viewer._id,
-                    pageId: body.handle === 'page' && isOid(body.id) ? body.id : null,
+                    pageId: postPageId,
                     groupId: body.handle === 'group' && isOid(body.id) ? body.id : null,
                     eventId: body.handle === 'event' && isOid(body.id) ? body.id : null,
                     type,
+                    category: videoCategory || 'general',
                     content: message,
+                    richTextHtml: type === 'rich_text' ? rawHtml.replace(/<script[\s\S]*?<\/script>/gi, '') : '',
                     detectedLang: tr.detectedLang || 'en',
                     translations: tr.translations || {},
                     hashtags: extractHashtags(message),
-                    feelingActivity: body.feeling_value || body.feeling_action || '',
-                    locationCheckIn: body.location || viewer.location || '',
-                    geo: viewer.geo || {},
+                    feelingAction: feelingAction || (feelingValue ? 'Feeling' : ''),
+                    feelingActivity: feelingValue,
+                    photoLayout,
+                    albumTitle,
+                    gifUrl,
+                    videoWidth: Number((videoObj && videoObj.width) || 0) || 0,
+                    videoHeight: Number((videoObj && videoObj.height) || 0) || 0,
+                    locationCheckIn: locationText,
+                    geo: {
+                        ...(viewer.geo || {}),
+                        label: locationText || viewer.geo?.label || '',
+                        lat: Number.isFinite(latNum) ? latNum : (viewer.geo?.lat ?? null),
+                        lng: Number.isFinite(lngNum) ? lngNum : (viewer.geo?.lng ?? null),
+                    },
                     audience,
                     media,
                     poll: pollOptions.length >= 2 ? { question: message || 'Poll', options: pollOptions.map((text) => ({ text, votesCount: 0 })), voters: [] } : undefined,
                     coloredPatternId: isOid(body.colored_pattern) ? body.colored_pattern : null,
+                    coloredPattern: resolvedColoredPattern,
+                    collaborativeUserIds: collabIds,
                     audioMeta: audioSource ? { url: audioSource } : undefined,
-                    fileMeta: fileObj && fileObj.source ? { url: fileObj.source, name: fileObj.name || 'File' } : undefined,
+                    fileMeta: fileSource ? { url: fileSource, name: (fileObj && fileObj.name) || 'File', size: Number((fileObj && fileObj.size) || 0) } : undefined,
                     linkMeta: linkObj && linkObj.source_url ? { url: linkObj.source_url, host: linkObj.source_host || '', title: linkObj.source_title || '', text: linkObj.source_text || '', thumbnail: linkObj.source_thumbnail || '' } : undefined,
-                    isAnonymous: body.is_anonymous === 'true' || body.is_anonymous === 'on',
-                    isAdult: body.for_adult === 'true' || body.for_adult === 'on',
-                    isPaid: body.is_paid === 'true' || Number(body.post_price || 0) > 0,
+                    isAnonymous: body.is_anonymous === 'true' || body.is_anonymous === 'on' || body.is_anonymous === true,
+                    isAdult: body.for_adult === 'true' || body.for_adult === 'on' || body.for_adult === true,
+                    tipsEnabled: body.tips_enabled === 'true' || body.tips_enabled === 'on' || body.tips_enabled === true,
+                    forSubscriptions: body.for_subscriptions === 'true' || body.for_subscriptions === 'on' || body.for_subscriptions === true,
+                    subscriptionsImage: String(body.subscriptions_image || '').trim(),
+                    isPaid: body.is_paid === 'true' || body.is_paid === true || Number(body.post_price || 0) > 0,
                     paidPrice: Number(body.post_price || 0),
                     paidText: String(body.paid_text || '').trim(),
+                    paidImage: String(body.paid_image || '').trim(),
                     isScheduled: isScheduledFuture,
                     scheduledAt: parsedSchedDate,
                 });
@@ -890,20 +1012,10 @@ async function handlePostsAjax(req, res) {
                     if (targetEvent) node.target = targetEvent.title || '';
                 }
 
-                const [videoCats, patternDocs] = await Promise.all([
+                const [videoCats, coloredPatterns] = await Promise.all([
                     getDomainCategories('videos').catch(() => []),
-                    SystemCatalog.find({ catalogType: 'colored_pattern' }).sort({ order: 1 }).lean().catch(() => []),
+                    getColoredPatternsList().catch(() => DEFAULT_COLORED_PATTERNS),
                 ]);
-                const coloredPatterns = patternDocs.length
-                    ? patternDocs.map((p) => ({
-                        pattern_id: String(p._id),
-                        type: p.meta?.type || 'color',
-                        background_image: p.meta?.background_image || '',
-                        background_color_1: p.meta?.background_color_1 || '#1d4ed8',
-                        background_color_2: p.meta?.background_color_2 || '#7c3aed',
-                        text_color: p.meta?.text_color || '#ffffff',
-                    }))
-                    : DEFAULT_COLORED_PATTERNS;
 
                 const isEdit = body.do === 'edit' && isOid(body.id);
                 let editPost = null;
@@ -935,6 +1047,10 @@ async function handlePostsAjax(req, res) {
                     callback += " $('.publisher .js_publisher-tab[data-tab=\"poll\"]').trigger('click');";
                 } else if (mode === 'colored') {
                     callback += " $('.publisher .js_publisher-tab[data-tab=\"colored\"]').trigger('click');";
+                } else if (mode === 'photos') {
+                    callback += " setTimeout(function(){ var inp = $('#modal .publisher .js_publisher-tab[data-tab=\"photos\"] input[type=\"file\"]'); if (inp.length) inp[0].click(); }, 180);";
+                } else if (mode === 'video') {
+                    callback += " setTimeout(function(){ var inp = $('#modal .publisher .js_publisher-tab[data-tab=\"video\"] input[type=\"file\"]'); if (inp.length) inp[0].click(); }, 180);";
                 }
                 return res.json({ publisher: html, modal: html, callback });
             }

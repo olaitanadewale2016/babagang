@@ -76,9 +76,11 @@ function formatConversation(conv, viewerId, messagesList = null, opts = {}) {
     const pageDoc = conv.pageId && typeof conv.pageId === 'object' && conv.pageId._id ? conv.pageId : null;
     const primaryName = [primary.firstName, primary.lastName].filter(Boolean).join(' ') || primary.username || 'Member';
     const pageName = pageDoc ? (pageDoc.displayName || pageDoc.pageName || pageDoc.slug || 'Page') : '';
-    const name = pageDoc
+    const nameList = pageDoc
         ? pageName
-        : (conv.title || others.map((p) => [p.firstName, p.lastName].filter(Boolean).join(' ') || p.username).join(', ') || primaryName);
+        : (others.map((p) => [p.firstName, p.lastName].filter(Boolean).join(' ') || p.username).filter(Boolean).join(', ') || primaryName);
+    const customName = (!pageDoc && conv.title) ? String(conv.title).trim() : '';
+    const name = pageDoc ? pageName : (customName || nameList || primaryName);
     const isOnline = Boolean(!pageDoc && primary.lastActiveAt && (Date.now() - new Date(primary.lastActiveAt).getTime()) < 600000);
     const lastSeenDt = primary.lastActiveAt ? new Date(primary.lastActiveAt) : null;
     const lastSeen = (lastSeenDt && !Number.isNaN(lastSeenDt.getTime())) ? lastSeenDt.toISOString() : '';
@@ -117,8 +119,9 @@ function formatConversation(conv, viewerId, messagesList = null, opts = {}) {
         type: isGroup ? 'group' : 'direct',
         link,
         name,
+        custom_name: customName,
         name_html: link ? `<a href="/${link}">${name}</a>` : name,
-        name_list: name,
+        name_list: nameList,
         multiple_recipients: isGroup,
         picture: avatarPic,
         picture_left: others[0]?.avatarUrl || '/images/avatar/placeholder.jpg',
@@ -133,14 +136,17 @@ function formatConversation(conv, viewerId, messagesList = null, opts = {}) {
         time: lastTime,
         seen: !isUnread,
         color: conv.color || '#0f6fec',
+        pinned_message: opts.pinnedMessage || null,
         last_seen_message_id: lastSeenMsg ? lastSeenMsg.message_id : null,
         seen_name_list: others.map((u) => u.firstName || u.username).join(', '),
         messages: formattedMsgs,
         total_messages: formattedMsgs.length,
         recipients: others.map((u) => ({
             user_id: String(u._id),
-            user_name: u.username,
-            user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username,
+            user_name: u.username || '',
+            user_firstname: u.firstName || u.username || '',
+            user_lastname: u.lastName || '',
+            user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member',
             user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
         })),
     };
@@ -232,12 +238,20 @@ async function handleChatAjax(req, res) {
                 }
                 if (!conv && recipients.length) {
                     const allIds = [...new Set([String(viewer._id), ...recipients])];
-                    conv = await Conversation.findOne({ pageId: null, 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } });
-                    if (!conv) {
+                    if (allIds.length > 2) {
                         conv = await Conversation.create({
-                            type: allIds.length > 2 ? 'group' : 'direct',
+                            type: 'group',
+                            title: String(body.title || body.name || '').trim().slice(0, 128),
                             participants: allIds.map((uid) => ({ userId: uid, role: uid === String(viewer._id) ? 'admin' : 'member' })),
                         });
+                    } else {
+                        conv = await Conversation.findOne({ pageId: null, type: 'direct', 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } });
+                        if (!conv) {
+                            conv = await Conversation.create({
+                                type: 'direct',
+                                participants: allIds.map((uid) => ({ userId: uid, role: uid === String(viewer._id) ? 'admin' : 'member' })),
+                            });
+                        }
                     }
                     cid = String(conv._id);
                 }
@@ -308,6 +322,7 @@ async function handleChatAjax(req, res) {
 
                 return res.json({
                     conversation_id: cid,
+                    conversation: fmtConv,
                     user_id: fmtConv.user_id,
                     page_id: fmtConv.page_id || '',
                     name: fmtConv.name,
@@ -315,6 +330,8 @@ async function handleChatAjax(req, res) {
                     multiple_recipients: fmtConv.multiple_recipients,
                     link: fmtConv.link,
                     picture: fmtConv.picture,
+                    picture_left: fmtConv.multiple_recipients ? fmtConv.picture_left : '',
+                    picture_right: fmtConv.multiple_recipients ? fmtConv.picture_right : '',
                     last_message_id: String(msg._id),
                     last_message_html: msgHtml,
                     last_message: fmtMsg,
@@ -407,7 +424,7 @@ async function handleChatAjax(req, res) {
                     const uid = String(body.uid || body.user_id || '');
                     if (isOid(uid)) {
                         const allIds = [...new Set([String(viewer._id), uid])];
-                        const existing = await Conversation.findOne({ pageId: null, 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } }).select('_id').lean();
+                        const existing = await Conversation.findOne({ pageId: null, type: 'direct', 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } }).select('_id').lean();
                         return res.json({ conversation_id: existing ? String(existing._id) : '' });
                     }
                     return res.json({ conversation_id: '' });
@@ -418,8 +435,21 @@ async function handleChatAjax(req, res) {
                 const conv = await Conversation.findById(cid)
                     .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
                     .populate('pageId', 'displayName pageName slug avatarUrl')
+                    .populate({ path: 'pinnedMessageId', populate: { path: 'senderId', select: 'firstName lastName username avatarUrl' } })
                     .lean();
                 if (!conv) return res.json({ conversation: null, conversation_html: '', messages: [] });
+
+                if (doAct === 'group') {
+                    const isMember = (conv.participants || []).some((p) => String(p.userId?._id || p.userId) === String(viewer._id));
+                    if (!isMember) return res.json({ error: true, message: 'You are not a member of this group conversation.' });
+                    const fmtConv = formatConversation(conv, viewer._id);
+                    const template = res.renderNovaHtml('ajax.chat.group.tpl', { conversation: fmtConv });
+                    return res.json({
+                        template,
+                        modal: template,
+                        callback: 'modal_content(response.template, true);',
+                    });
+                }
 
                 const msgs = await Message.find({ conversationId: cid })
                     .populate('senderId', 'firstName lastName username avatarUrl')
@@ -429,7 +459,10 @@ async function handleChatAjax(req, res) {
                 await Message.updateMany({ conversationId: cid, readBy: { $ne: viewer._id } }, { $addToSet: { readBy: viewer._id } }).catch(() => {});
                 const stickers = await getStickers();
                 const fmtMsgs = msgs.map((m) => formatMessage(m, viewer._id, req.viewerLang || 'en', stickers));
-                const fmtConv = formatConversation(conv, viewer._id, fmtMsgs);
+                const pinnedFmt = conv.pinnedMessageId && conv.pinnedMessageId._id
+                    ? formatMessage(conv.pinnedMessageId, viewer._id, req.viewerLang || 'en', stickers)
+                    : null;
+                const fmtConv = formatConversation(conv, viewer._id, fmtMsgs, { pinnedMessage: pinnedFmt });
                 const primaryUser = fmtConv.user_id && isOid(fmtConv.user_id)
                     ? await User.findById(fmtConv.user_id).lean()
                     : null;
@@ -506,13 +539,114 @@ async function handleChatAjax(req, res) {
             case 'actions': {
                 const doAct = String(body.do || '');
                 const cid = String(body.conversation_id || body.id || '');
+                const loadPopulatedConv = async (convId) => {
+                    if (!isOid(convId)) return null;
+                    return Conversation.findById(convId)
+                        .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                        .populate('pageId', 'displayName pageName slug avatarUrl')
+                        .populate({ path: 'pinnedMessageId', populate: { path: 'senderId', select: 'firstName lastName username avatarUrl' } })
+                        .lean();
+                };
+
+                if (doAct === 'rename' && isOid(cid)) {
+                    const convDoc = await Conversation.findOne({ _id: cid, 'participants.userId': viewer._id });
+                    if (!convDoc) return res.json({ error: true, message: 'Conversation not found.' });
+                    convDoc.title = String(body.name || '').trim().slice(0, 128);
+                    await convDoc.save();
+                    const pop = await loadPopulatedConv(cid);
+                    return res.json({ ok: true, conversation_id: cid, conversation: pop ? formatConversation(pop, viewer._id) : null });
+                }
+
+                if (doAct === 'add' && isOid(cid) && isOid(body.user_id)) {
+                    const targetUid = String(body.user_id);
+                    const convDoc = await Conversation.findOne({ _id: cid, 'participants.userId': viewer._id });
+                    if (!convDoc) return res.json({ error: true, message: 'Conversation not found.' });
+                    const alreadyIn = (convDoc.participants || []).some((p) => String(p.userId) === targetUid);
+                    if (!alreadyIn) {
+                        convDoc.participants.push({ userId: targetUid, role: 'member' });
+                        if (convDoc.participants.length > 2) convDoc.type = 'group';
+                        await convDoc.save();
+                    }
+                    const pop = await loadPopulatedConv(cid);
+                    return res.json({
+                        ok: true,
+                        conversation_id: cid,
+                        added_user_id: targetUid,
+                        conversation: pop ? formatConversation(pop, viewer._id) : null,
+                    });
+                }
+
+                if ((doAct === 'remove' || doAct === 'leave') && isOid(cid)) {
+                    const targetUid = doAct === 'leave' ? String(viewer._id) : String(body.user_id || viewer._id);
+                    if (!isOid(targetUid)) return res.json({ error: true, message: 'Invalid member ID.' });
+                    const convDoc = await Conversation.findOne({ _id: cid, 'participants.userId': viewer._id });
+                    if (!convDoc) return res.json({ error: true, message: 'Conversation not found.' });
+                    convDoc.participants = (convDoc.participants || []).filter((p) => String(p.userId) !== targetUid);
+                    if (convDoc.participants.length === 0) {
+                        await Conversation.deleteOne({ _id: cid });
+                        return res.json({ ok: true, conversation_id: cid, removed_user_id: targetUid, conversation: null });
+                    }
+                    if (convDoc.participants.length <= 2) {
+                        convDoc.type = 'direct';
+                    }
+                    await convDoc.save();
+                    const pop = await loadPopulatedConv(cid);
+                    return res.json({
+                        ok: true,
+                        conversation_id: cid,
+                        removed_user_id: targetUid,
+                        conversation: pop ? formatConversation(pop, viewer._id) : null,
+                    });
+                }
+
+                if (doAct === 'pin' && isOid(body.message_id || body.id)) {
+                    const mid = String(body.message_id || body.id);
+                    const msgDoc = await Message.findById(mid).populate('senderId', 'firstName lastName username avatarUrl').lean();
+                    if (!msgDoc) return res.json({ error: true, message: 'Message not found.' });
+                    await Conversation.updateOne({ _id: msgDoc.conversationId, 'participants.userId': viewer._id }, { $set: { pinnedMessageId: msgDoc._id } });
+                    const pop = await loadPopulatedConv(msgDoc.conversationId);
+                    const stickers = await getStickers();
+                    const pinnedFmt = formatMessage(msgDoc, viewer._id, req.viewerLang || 'en', stickers);
+                    const fmtConv = pop ? formatConversation(pop, viewer._id, null, { pinnedMessage: pinnedFmt }) : null;
+                    const pin_html = fmtConv ? res.renderNovaHtml('__chat_pin.tpl', { conversation: fmtConv }) : '';
+                    return res.json({ ok: true, conversation: fmtConv, pin_html });
+                }
+
+                if (doAct === 'unpin' && isOid(cid)) {
+                    await Conversation.updateOne({ _id: cid, 'participants.userId': viewer._id }, { $set: { pinnedMessageId: null } });
+                    const pop = await loadPopulatedConv(cid);
+                    const fmtConv = pop ? formatConversation(pop, viewer._id) : null;
+                    return res.json({ ok: true, conversation: fmtConv, pin_html: '' });
+                }
+
+                if (doAct === 'seen') {
+                    const idsRaw = Array.isArray(body.ids) ? body.ids : String(body.ids || '').split(',');
+                    const validIds = idsRaw.map((x) => String(x || '').trim()).filter(isOid);
+                    if (validIds.length) {
+                        await Message.updateMany({ conversationId: { $in: validIds }, readBy: { $ne: viewer._id } }, { $addToSet: { readBy: viewer._id } }).catch(() => {});
+                    }
+                    return res.json({ ok: true });
+                }
+
+                if (doAct === 'typing' && isOid(cid)) {
+                    if (typeof triggerEvent === 'function') {
+                        await triggerEvent(CHANNELS.conversation(cid), 'typing', {
+                            userId: String(viewer._id),
+                            name: viewer.firstName || viewer.username,
+                            isTyping: body.is_typing === 'true' || body.is_typing === '1' || body.is_typing === true,
+                        }).catch(() => {});
+                    }
+                    return res.json({ ok: true });
+                }
+
                 if (doAct === 'color' && isOid(cid) && body.color) {
-                    await Conversation.updateOne({ _id: cid }, { $set: { color: String(body.color) } }).catch(() => {});
+                    await Conversation.updateOne({ _id: cid, 'participants.userId': viewer._id }, { $set: { color: String(body.color) } }).catch(() => {});
                     return res.json({ ok: true });
                 }
                 if (doAct === 'delete_message' && isOid(body.id || body.message_id)) {
-                    await Message.deleteOne({ _id: body.id || body.message_id, senderId: viewer._id });
-                    return res.json({ ok: true });
+                    const mid = String(body.id || body.message_id);
+                    await Message.deleteOne({ _id: mid, senderId: viewer._id });
+                    return res.json({ ok: true, message_id: mid });
                 }
                 if ((doAct === 'react_message' || doAct === 'unreact_message') && isOid(body.id || body.message_id)) {
                     const mid = String(body.id || body.message_id);

@@ -1487,6 +1487,7 @@ async function getAdminViewData(req, view, subView, id, system) {
             { landing_id: 'vega', slug: 'vega', title: 'Vega', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/vega/thumbnail.webp', thumbnail_dark: 'nova/images/landing/vega/thumbnail-dark.webp' },
         ];
         const novaRow = {
+            ...sng,
             theme_id: 'nova',
             name: 'nova',
             title: sng.theme_title || 'Grovia Nova',
@@ -1499,6 +1500,12 @@ async function getAdminViewData(req, view, subView, id, system) {
             landing: activeLanding,
             landings: novaLandings,
             fluid_design: Boolean(sng.fluid_design),
+            system_theme_night_on: Boolean(sng.system_theme_night_on || sng.theme_mode_night),
+            system_theme_mode_select: sng.system_theme_mode_select !== false,
+            system_theme_icons: sng.system_theme_icons || 'svg',
+            system_theme_fonts: sng.system_theme_fonts || 'local',
+            system_wallpaper_default: sng.system_wallpaper_default !== false,
+            system_wallpaper: String(sng.system_wallpaper || ''),
             css_customized: Boolean(sng.css_customized),
             css_custome_css: String(sng.css_custome_css || ''),
         };

@@ -219,7 +219,7 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
             funding: ['Tuition & Scholarships', 'Student Research', 'Community Projects', 'Startup Prototype', 'Medical & Relief'],
             offers: ['Student Discounts', 'Tech Gear Deals', 'Course Vouchers', 'Event Tickets'],
             videos: ['Tech & Coding', 'Education', 'Campus Vlogs', 'Career Talks', 'Entertainment'],
-            live: ['Coding Live', 'Career Q&A', 'Campus Events', 'Founders Fireside'],
+            live: ['Coding Live', 'Career Q&A', 'Campus Events', 'Tech Talks', 'Study With Me', 'General'],
             merits: ['Helpful Mentor', 'Top Contributor', 'Brilliant Solution', 'Team Player', 'Community Builder'],
             reports: ['Spam or Scam', 'Harassment or Hate', 'Misinformation', 'Inappropriate Content', 'Copyright Violation'],
             apps: ['Education', 'Productivity', 'Developer Tools', 'Social & Communication'],
@@ -788,30 +788,7 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
         }).catch(() => {});
     }
 
-    if (authorId && await LiveStream.countDocuments() === 0) {
-        const livePost = await Post.create({
-            authorId,
-            type: 'live',
-            isLiveVideo: true,
-            content: 'LIVE Q&A: Building Careers, Startups & Student Communities Across Africa 🚀',
-            hashtags: ['grovia', 'live'],
-            audience: 'public',
-            media: [{ url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4', thumbUrl: '/images/events/01.jpg', mimeType: 'video/mp4' }],
-            viewsCount: 84,
-        }).catch(() => null);
-        if (livePost) {
-            await LiveStream.create({
-                hostId: authorId,
-                postId: livePost._id,
-                title: 'Grovia Founders Live Fireside & Tech Q&A',
-                category: 'Founders Fireside',
-                channelName: `grovia-live-${Date.now().toString(36)}`,
-                videoThumbnail: '/images/events/01.jpg',
-                isLive: true,
-                viewers: [{ userId: altUserId || authorId }],
-            }).catch(() => {});
-        }
-    }
+    // Do not auto-seed an active fake live stream on the admin account (real live streams start only when a host goes live).
 
     if (await SpamControl.countDocuments({ recordType: 'rule' }) === 0) {
         await SpamControl.insertMany([

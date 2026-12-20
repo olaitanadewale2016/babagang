@@ -14,6 +14,7 @@ const {
 const {
     isOid,
     toSngineUser,
+    getCachedCoreData,
     formatCategory,
     formatCountry,
 } = require('../../services/sngineCoreService');
@@ -68,18 +69,21 @@ async function handleModulesAjax(req, res) {
                 const type = String(body.type || 'page');
                 const tplMap = { page: 'ajax.page.publisher.tpl', group: 'ajax.group.publisher.tpl', event: 'ajax.event.publisher.tpl' };
                 const domainMap = { page: 'pages', group: 'groups', event: 'events' };
-                const [catDocs, countryDocs, langDocs] = await Promise.all([
-                    SystemCatalog.find({ catalogType: 'category', domain: domainMap[type] || 'pages' }).sort({ order: 1, name: 1 }).lean(),
-                    SystemCatalog.find({ catalogType: 'country', enabled: true }).sort({ order: 1, name: 1 }).lean(),
-                    SystemCatalog.find({ catalogType: 'language', enabled: true }).sort({ order: 1, name: 1 }).lean(),
+                const domainKey = domainMap[type] || 'pages';
+                const [categories, countries, languages] = await Promise.all([
+                    getCachedCoreData(`mod_cat:${domainKey}`, 300000, async () => {
+                        const docs = await SystemCatalog.find({ catalogType: 'category', domain: domainKey }).sort({ order: 1, name: 1 }).lean();
+                        return docs.map((c) => formatCategory(c));
+                    }),
+                    getCachedCoreData('mod_countries', 300000, async () => {
+                        const docs = await SystemCatalog.find({ catalogType: 'country', enabled: true }).sort({ order: 1, name: 1 }).lean();
+                        return docs.map((c) => formatCountry(c));
+                    }),
+                    getCachedCoreData('mod_languages', 300000, async () => {
+                        const docs = await SystemCatalog.find({ catalogType: 'language', enabled: true }).sort({ order: 1, name: 1 }).lean();
+                        return docs.map((l) => ({ language_id: String(l._id), code: l.code, title: l.name }));
+                    }),
                 ]);
-                const categories = catDocs.map((c) => formatCategory(c));
-                const countries = countryDocs.map((c) => formatCountry(c));
-                const languages = langDocs.map((l) => ({
-                    language_id: String(l._id),
-                    code: l.code,
-                    title: l.name,
-                }));
                 const ngCountry = countries.find((c) => c.country_code === 'NG');
                 const enLang = languages.find((l) => l.code === 'en_us' || l.title === 'English');
                 const modal = res.renderNovaHtml(tplMap[type] || 'ajax.page.publisher.tpl', {

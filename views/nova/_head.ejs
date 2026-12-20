@@ -133,21 +133,33 @@
         width: 3.5rem;
         height: 3.5rem;
       }
-      /* Profile avatar story ring (sits flush around white inner border, turns grey once all stories viewed) */
+      /* Profile avatar strict rounded squircle containment & story ring */
+      .profile-avatar-wrapper > img,
+      .profile-avatar-wrapper > .dropdown > .dropdown-toggle,
+      .profile-avatar-wrapper > .dropdown > .dropdown-toggle > img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        border-radius: inherit;
+        overflow: hidden;
+      }
       .profile-story-ring {
         background: linear-gradient(135deg, #0f6fec 0%, #3b82f6 50%, #6366f1 100%) !important;
       }
       .profile-story-ring[data-seen="true"] {
         background: rgba(120, 125, 135, 0.45) !important;
       }
-      /* Preserve native position:sticky across all desktop/tablet sidebars (never set overflow on body) */
+      /* Preserve native position:sticky across all desktop/tablet sidebars & never hide #site-sidebar when modals open */
       html {
         overflow-x: clip;
       }
-      body {
-        overflow-x: visible !important;
-      }
       @media (min-width: 1024px) {
+        #site-sidebar {
+          display: block !important;
+          opacity: 1 !important;
+          visibility: visible !important;
+        }
         aside.lg\:sticky:not(#site-sidebar) {
           position: sticky !important;
           top: 5.5rem !important;

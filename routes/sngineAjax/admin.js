@@ -137,6 +137,8 @@ async function saveAdminSettings(req) {
     cfg.sngineOptions = merged;
     cfg.markModified('sngineOptions');
     await cfg.save();
+    const { invalidateConfigCache } = require('../../middleware/auth');
+    invalidateConfigCache();
 
     await AuditLog.create({
         actorId: req.user._id,
@@ -982,6 +984,7 @@ async function handleAdminAjax(req, res) {
             }
 
             case 'themes': {
+                const { invalidateConfigCache } = require('../../middleware/auth');
                 const cfg = await PlatformConfig.findOneAndUpdate(
                     { key: 'global' },
                     { $setOnInsert: { key: 'global' } },
@@ -990,13 +993,39 @@ async function handleAdminAjax(req, res) {
                 const sng = { ...(cfg.sngineOptions || {}) };
                 if (req.body.landing) sng.landing = String(req.body.landing).trim().toLowerCase();
                 if (req.body.title) sng.theme_title = String(req.body.title).trim();
-                if (req.body.fluid_design !== undefined) sng.fluid_design = parseBool(req.body.fluid_design);
-                if (req.body.css_customized !== undefined) sng.css_customized = parseBool(req.body.css_customized);
-                if (req.body.css_custome_css !== undefined) sng.css_custome_css = String(req.body.css_custome_css || '');
-                if (req.body.themes_demo_enabled !== undefined) sng.themes_demo_enabled = parseBool(req.body.themes_demo_enabled);
+                const boolFields = [
+                    'fluid_design', 'system_theme_night_on', 'system_theme_mode_select',
+                    'system_wallpaper_default', 'css_customized', 'themes_demo_enabled',
+                    'themes_demo_hide_loggedin',
+                ];
+                for (const key of boolFields) {
+                    if (req.body[key] !== undefined) sng[key] = parseBool(req.body[key]);
+                    else if (doAction === 'edit') sng[key] = false;
+                }
+                const strFields = [
+                    'system_theme_icons', 'system_theme_fonts', 'system_wallpaper', 'css_custome_css',
+                    'css_background', 'css_btn_primary', 'css_link_color', 'css_header', 'css_header_text',
+                    'css_header_search', 'css_header_search_color', 'css_header_icons', 'css_main_icons', 'css_action_icons',
+                    'css_background_night', 'css_btn_primary_night', 'css_link_color_night', 'css_header_night', 'css_header_text_night',
+                    'css_header_search_night', 'css_header_search_color_night', 'css_header_icons_night', 'css_main_icons_night', 'css_action_icons_night',
+                ];
+                for (const key of strFields) {
+                    if (req.body[key] !== undefined) sng[key] = String(req.body[key] || '');
+                }
+                const listFields = ['bottom_bar', 'sidebar', 'sidebar_more', 'explore', 'explore_hidden'];
+                for (const key of listFields) {
+                    const val = req.body[key] !== undefined ? req.body[key] : req.body[`${key}[]`];
+                    if (val !== undefined) {
+                        sng[key] = Array.isArray(val) ? val.filter(Boolean).join(',') : String(val || '');
+                    }
+                }
+                if (sng.system_theme_night_on !== undefined) {
+                    sng.theme_mode_night = Boolean(sng.system_theme_night_on);
+                }
                 cfg.sngineOptions = sng;
                 cfg.markModified('sngineOptions');
                 await cfg.save();
+                invalidateConfigCache();
                 return res.json({ success: true, message: 'Theme & landing template settings saved successfully!' });
             }
 

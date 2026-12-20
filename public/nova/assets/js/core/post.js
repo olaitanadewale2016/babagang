@@ -204,7 +204,7 @@ function publisher_photos_refresh(publisher, moved_source) {
       return $(this).attr('data-src') === source;
     });
     if (!item.length) {
-      item = files[source].card || $(render_template('#publisher-photo-item', { src: source, image_path: uploads_path + '/' + source }));
+      item = files[source].card || $(render_template('#publisher-photo-item', { src: source, image_path: resolve_upload_url(source) }));
     }
     var position = list.children('li.item').eq(index);
     if (position[0] !== item[0]) {
@@ -241,13 +241,13 @@ function publisher_photos_refresh(publisher, moved_source) {
   panel.find('.js_photo-layout-icon').attr('class', 'js_photo-layout-icon size-4 ' + selected.data('icon'));
   var preview = panel.find('.js_photo-layout-preview').empty();
   if (order.length === 1) {
-    $('<img class="max-h-[42rem] w-full object-contain" alt="">').attr('src', files[order[0]].preview || uploads_path + '/' + files[order[0]].source).appendTo(preview);
+    $('<img class="max-h-[42rem] w-full object-contain" alt="">').attr('src', files[order[0]].preview || resolve_upload_url(files[order[0]].source)).appendTo(preview);
   } else {
     var preset = panel.data('presets')[layout][Math.min(4, order.length)];
     var grid = $('<div>').addClass(preset.container).appendTo(preview);
     order.slice(0, preset.visible).forEach(function (source, index) {
       var tile = $('<div class="relative min-h-0 min-w-0 overflow-hidden"></div>').addClass(index === 0 ? preset.first : '').addClass(preset.tile || '').addClass(index % 2 === 1 ? preset.offset || '' : '').addClass(preset.mobile && index >= preset.mobile ? 'max-sm:hidden' : '').appendTo(grid);
-      $('<img class="size-full object-cover" alt="">').attr('src', files[source].preview || uploads_path + '/' + files[source].source).appendTo(tile);
+      $('<img class="size-full object-cover" alt="">').attr('src', files[source].preview || resolve_upload_url(files[source].source)).appendTo(tile);
       if (index === preset.visible - 1 && order.length > preset.visible) {
         $('<span class="absolute inset-0 flex items-center justify-center bg-black/50 text-3xl font-semibold text-white"></span>').text('+' + (order.length - preset.visible)).appendTo(tile);
       }
@@ -600,7 +600,7 @@ function publisher_edit_load(publisher, state) {
     if (!source) return;
     var tile = publisher.find(selector).find('.x-image');
     tile.find('.js_x-uploader-input').val(source);
-    tile.css('background-image', 'url("' + uploads_path + '/' + source.replace(/["\\\n\r]/g, '') + '")');
+    tile.css('background-image', 'url("' + resolve_upload_url(source).replace(/["\\\n\r]/g, '') + '")');
     tile.find('.js_x-image-remover').removeClass('hidden');
   }
   image_value('#subscriptions-image-wrapper', state.subscriptions_image);
@@ -630,7 +630,7 @@ function publisher_edit_load(publisher, state) {
       if (kind == 'file') {
         $('<span class="block rounded-field bg-base-200 p-3 text-sm"></span>').text(state.file.name || state.file.source.split('/').pop()).appendTo(preview);
       } else {
-        $('<' + (kind == 'audio' ? 'audio' : 'video') + ' class="w-full rounded-field" controls preload="metadata"></' + (kind == 'audio' ? 'audio' : 'video') + '>').attr('src', uploads_path + '/' + state[kind].source).appendTo(preview);
+        $('<' + (kind == 'audio' ? 'audio' : 'video') + ' class="w-full rounded-field" controls preload="metadata"></' + (kind == 'audio' ? 'audio' : 'video') + '>').attr('src', resolve_upload_url(state[kind].source)).appendTo(preview);
       }
       if (kind == 'video' || kind == 'reel') {
         publisher.find('.publisher-' + kind + '-custom-thumbnail').show();
@@ -2661,13 +2661,22 @@ $(function () {
         lightbox_history();
         if (response.live_ended) {
           /* show live status */
-          $('#js_live-status').html('<span class="icon-[tabler--alert-circle] size-5 shrink-0" aria-hidden="true"></span>' + __['Live Ended']).addClass("error");
-        } else {
+          if (response.stream_video_url) {
+            $('#js_live-status').hide();
+            $('#js_live-video').html('<video class="size-full object-contain bg-black" controls autoplay playsinline src="' + resolve_upload_url(response.stream_video_url) + '"></video>');
+          } else {
+            $('#js_live-status').html('<span class="icon-[tabler--alert-circle] size-5 shrink-0" aria-hidden="true"></span>' + (__['Live Ended'] || 'Live Ended')).addClass("error");
+          }
+        } else if (typeof join === 'function') {
           /* init live viewer stream */
           await join(response.agora_channel_name, (response.live_provider == "livekit") ? response.livekit_token : response.agora_audience_token, response.agora_audience_uid, response.live_provider, response);
+        } else {
+          $('#js_live-status').html('<span class="icon-[tabler--broadcast-off] size-5 shrink-0" aria-hidden="true"></span>' + (__['Live Ended'] || 'Live Ended'));
         }
       }
-    }, 'json');
+    }, 'json').fail(function () {
+      $('#js_live-status').html('<span class="icon-[tabler--alert-circle] size-5 shrink-0" aria-hidden="true"></span>' + (__['Live Ended'] || 'Live Ended')).addClass("error");
+    });
   });
 
 

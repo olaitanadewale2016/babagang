@@ -709,8 +709,13 @@ function toSnginePost(p, ctx = {}) {
     let postType = p.type || '';
     if (postType === 'text') postType = '';
     else if (postType === 'live') postType = 'live';
+    else if (postType === 'combo') postType = 'combo';
+    else if (postType === 'album') postType = 'album';
+    else if (postType === 'colored') postType = 'colored';
+    else if (postType === 'rich_text') postType = 'rich_text';
+    else if (postType === 'map') postType = 'map';
     else if (postType === 'photo' || (photos.length > 0 && !postType)) postType = 'photos';
-    else if (postType === 'video' || firstVideo) postType = p.type === 'reel' ? 'reel' : 'video';
+    else if (postType === 'video' || (firstVideo && !['reel', 'combo', 'live'].includes(postType))) postType = p.type === 'reel' ? 'reel' : 'video';
 
     const myReaction = ctx.reactionMap ? ctx.reactionMap.get(pid) : null;
     const isSaved = ctx.savedSet ? ctx.savedSet.has(pid) : false;
@@ -781,29 +786,45 @@ function toSnginePost(p, ctx = {}) {
         time: p.createdAt ? new Date(p.createdAt).toISOString() : new Date().toISOString(),
         privacy: p.audience === 'only_me' ? 'me' : (p.audience || 'public'),
         location: p.locationCheckIn || p.geo?.label || '',
-        feeling_action: p.feelingActivity ? 'Feeling' : '',
+        location_latitude: p.geo?.lat ?? '',
+        location_longitude: p.geo?.lng ?? '',
+        feeling_action: p.feelingAction || (p.feelingActivity ? 'Feeling' : ''),
         feeling_value: p.feelingActivity || '',
         feeling_icon: (p.feelingActivity || '').toLowerCase(),
+        colored_pattern: p.coloredPattern || null,
+        rich_text: p.richTextHtml ? { parsed_text: p.richTextHtml } : null,
+        album: postType === 'album' ? { album_id: pid, title: p.albumTitle || 'Album', path: author ? author.username : '' } : null,
         is_anonymous: Boolean(p.isAnonymous),
+        for_adult: Boolean(p.isAdult),
+        tips_enabled: Boolean(p.tipsEnabled),
+        for_subscriptions: Boolean(p.forSubscriptions),
+        subscriptions_image: p.subscriptionsImage || '',
+        is_paid: Boolean(p.isPaid),
+        post_price: Number(p.paidPrice || 0),
+        paid_text: p.paidText || '',
+        paid_image: p.paidImage || '',
         is_pinned: Boolean(p.isPinned),
         boosted: Boolean(p.isBoosted || p.type === 'sponsored'),
         is_sponsored: p.type === 'sponsored',
         sponsored_meta: p.sponsoredMeta || null,
-        photo_layout: 'classic',
+        photo_layout: p.photoLayout || 'classic',
         photos,
         photos_num: photos.length,
         video: firstVideo ? {
             video_id: pid,
             source: firstVideo.url,
-            thumbnail: firstVideo.thumbUrl || '/images/post/3by2/01.jpg',
+            thumbnail: firstVideo.thumbUrl || '',
             views: viewsTotal,
-            width: 1280,
-            height: 720,
+            width: Number(p.videoWidth || 0) || 1280,
+            height: Number(p.videoHeight || 0) || 720,
+            category_name: (p.category && p.category !== 'general') ? p.category : '',
+            category_id: '',
+            category_url: (p.category && p.category !== 'general') ? p.category.toLowerCase().replace(/[^a-z0-9]+/g, '-') : '',
         } : null,
         reel: (postType === 'reel' && firstVideo) ? {
             reel_id: pid,
             source: firstVideo.url,
-            thumbnail: firstVideo.thumbUrl || '/images/post/3by2/01.jpg',
+            thumbnail: firstVideo.thumbUrl || '',
             views: viewsTotal,
         } : null,
         poll: p.poll && p.poll.options && p.poll.options.length ? {
@@ -827,8 +848,8 @@ function toSnginePost(p, ctx = {}) {
             source_text: p.linkMeta.text || '',
             source_thumbnail: p.linkMeta.thumbnail || '',
         } : null,
-        audio: p.audioMeta && p.audioMeta.url ? { source: p.audioMeta.url } : null,
-        file: p.fileMeta && p.fileMeta.url ? { source: p.fileMeta.url, name: p.fileMeta.name || 'Attachment' } : null,
+        audio: p.audioMeta && p.audioMeta.url ? { audio_id: pid, source: p.audioMeta.url } : null,
+        file: p.fileMeta && p.fileMeta.url ? { file_id: pid, source: p.fileMeta.url, name: p.fileMeta.name || 'Attachment', size: p.fileMeta.size || 0 } : null,
         reactions: reactionsSummary,
         reactions_total_count: totalReactions,
         reactions_total_count_formatted: fmtNum(totalReactions),
@@ -865,16 +886,22 @@ function toSnginePost(p, ctx = {}) {
             : ((photos[0] && photos[0].source && photos[0].source !== 'data:,')
                 ? photos[0].source
                 : '/images/events/01.jpg');
+        const isEnded = ls ? !ls.isLive : !p.isLiveVideo;
+        const recordedUrl = (firstVideo && firstVideo.url) || '';
+        const catNameRaw = ls ? String(ls.categoryId || ls.category || '').trim() : '';
+        const safeCatName = catNameRaw && !isOid(catNameRaw) ? catNameRaw : '';
         out.live = {
             live_id: ls ? String(ls._id) : pid,
             live_title: (ls && ls.title) || p.title || (p.content || '').split('\n')[0] || 'Live on Grovia',
             video_thumbnail: rawThumb,
-            live_ended: ls ? !ls.isLive : !p.isLiveVideo,
+            live_ended: isEnded,
+            live_recorded: Boolean(isEnded && recordedUrl),
             live_viewers: ls ? Math.max(1, (ls.viewers || []).length) : 1,
+            live_provider: 'webrtc',
             agora_channel_name: (ls && ls.channelName) || `grovia-live-${pid}`,
-            agora_file: (firstVideo && firstVideo.url) || '',
-            video_url: (firstVideo && firstVideo.url) || '',
-            category_name: (ls && ls.categoryId) || 'Live',
+            agora_file: recordedUrl,
+            video_url: recordedUrl,
+            category_name: safeCatName,
         };
     }
 

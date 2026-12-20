@@ -107,15 +107,16 @@ async function handleLiveAjax(req, res) {
 
             if (doAct === 'end') {
                 const pid = String(body.post_id || body.id || '');
+                const isStaff = ['admin', 'super_admin', 'moderator'].includes(viewer.role);
                 if (isOid(pid)) {
-                    await LiveStream.updateMany(
-                        { $or: [{ _id: pid }, { postId: pid }], hostId: viewer._id },
-                        { $set: { isLive: false, endedAt: new Date() } }
-                    );
-                    await Post.updateOne(
-                        { _id: pid, authorId: viewer._id },
-                        { $set: { isLiveVideo: false } }
-                    ).catch(() => {});
+                    const lsFilter = isStaff
+                        ? { $or: [{ _id: pid }, { postId: pid }] }
+                        : { $or: [{ _id: pid }, { postId: pid }], hostId: viewer._id };
+                    const matchingStreams = await LiveStream.find(lsFilter).select('postId').lean().catch(() => []);
+                    await LiveStream.updateMany(lsFilter, { $set: { isLive: false, endedAt: new Date() } });
+                    const postIdsToEnd = [pid, ...matchingStreams.map((s) => String(s.postId || '')).filter(isOid)];
+                    const postFilter = isStaff ? { _id: { $in: postIdsToEnd } } : { _id: { $in: postIdsToEnd }, authorId: viewer._id };
+                    await Post.updateMany(postFilter, { $set: { isLiveVideo: false } }).catch(() => {});
                 }
                 return res.json({ ok: true });
             }
@@ -138,7 +139,9 @@ async function handleLiveAjax(req, res) {
                         .lean();
                 }
 
-                if (stream) {
+                const liveEnded = stream ? !stream.isLive : (postDoc ? !postDoc.isLiveVideo : true);
+
+                if (stream && !liveEnded) {
                     await LiveStream.updateOne(
                         { _id: stream._id },
                         { $addToSet: { viewers: { userId: viewer._id } } }
@@ -194,14 +197,17 @@ async function handleLiveAjax(req, res) {
                 }
 
                 const videoUrl = (sngPost && sngPost.video && sngPost.video.source) || '';
-                const thumbUrl = (stream && stream.videoThumbnail) || (sngPost && sngPost.video && sngPost.video.thumbnail) || '/images/events/01.jpg';
-                const liveEnded = stream ? !stream.isLive : false;
+                const thumbUrl = (stream && stream.videoThumbnail && stream.videoThumbnail !== 'data:,')
+                    ? stream.videoThumbnail
+                    : ((sngPost && sngPost.video && sngPost.video.thumbnail) || '/images/events/01.jpg');
                 if (sngPost) {
                     sngPost.post_type = 'live';
                     sngPost.live = {
                         live_id: String(stream ? stream._id : sngPost.post_id),
+                        live_title: (stream && stream.title) || (sngPost && sngPost.text_plain) || 'Live on Grovia',
                         video_thumbnail: thumbUrl,
                         live_ended: liveEnded,
+                        live_recorded: Boolean(liveEnded && videoUrl),
                         agora_channel_name: (stream && stream.channelName) || `grovia-live-${sngPost.post_id}`,
                         agora_file: videoUrl,
                         video_url: videoUrl,
@@ -210,7 +216,7 @@ async function handleLiveAjax(req, res) {
 
                 const lightbox = sngPost
                     ? res.renderNovaHtml('ajax.lightbox-live.tpl', { post: sngPost })
-                    : '';
+                    : '<div class="lightbox-post p-6 text-center text-sm text-base-content/60">This live broadcast has ended.</div>';
 
                 return res.json({
                     ok: true,

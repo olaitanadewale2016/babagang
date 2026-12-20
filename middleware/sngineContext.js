@@ -444,9 +444,10 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
     const langMeta = langsList.find((l) => l.code === requestedRaw)
         || langsList.find((l) => l.short === String(requestedRaw).toLowerCase().slice(0, 2))
         || resolveLanguageMeta(requestedRaw);
-    const isDark = (req.cookies && req.cookies.sngine_night_mode === '1')
-        || (req.cookies && req.cookies.grovia_theme === 'dark')
-        || Boolean(sng.theme_mode_night);
+    const hasNightCookie = Boolean(req.cookies && (req.cookies.sngine_night_mode !== undefined || req.cookies.grovia_theme !== undefined));
+    const isDark = hasNightCookie
+        ? (req.cookies.sngine_night_mode === '1' || req.cookies.grovia_theme === 'dark')
+        : Boolean(sng.system_theme_night_on || sng.theme_mode_night);
     const currencyCode = req.viewerCurrency || sng.system_currency || 'NGN';
     const currencySymbol = currencyCode === 'USD' ? '$' : '₦';
     const rawProto = req.headers && req.headers['x-forwarded-proto']
@@ -571,6 +572,14 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         ai_posts_enabled: true,
         ai_blogs_enabled: true,
         ai_images_enabled: true,
+        photos_enabled: true,
+        posts_photos_layout_enabled: true,
+        posts_online_status: true,
+        adult_mode: true,
+        posts_colored_enabled: true,
+        voice_notes_posts_enabled: true,
+        voice_notes_durtaion: 60,
+        voice_notes_encoding: 'mp3',
         videos_enabled: true,
         audio_enabled: true,
         file_enabled: true,
@@ -741,14 +750,14 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         noty_notifications_enabled: true,
         browser_notifications_enabled: false,
         allow_heif_images: false,
-        accpeted_video_extensions: '.mp4, .mov, .webm',
-        accpeted_audio_extensions: '.mp3, .wav, .ogg',
-        accpeted_file_extensions: '.pdf, .doc, .docx, .zip, .txt',
-        video_minimum_duration: 1,
-        video_maximum_duration: 300,
-        reels_minimum_duration: 1,
-        reels_maximum_duration: 90,
-        chunk_upload_size: 2,
+        accpeted_video_extensions: '.mp4, .mov, .webm, .m4v, .ogg, .mkv, .avi, .3gp',
+        accpeted_audio_extensions: '.mp3, .wav, .ogg, .m4a, .aac',
+        accpeted_file_extensions: '.pdf, .doc, .docx, .xls, .xlsx, .ppt, .pptx, .zip, .rar, .txt, .csv',
+        video_minimum_duration: 0,
+        video_maximum_duration: 0,
+        reels_minimum_duration: 0,
+        reels_maximum_duration: 0,
+        chunk_upload_size: 3,
         tinymce_photos_enabled: true,
         cover_crop_enabled: true,
         system_profile_background_enabled: true,
@@ -1198,7 +1207,7 @@ function buildSngineContext(req, res, extra = {}) {
             key_masked: 'GRV-5100-EXTD-****-VERIFIED',
             message: 'Grovia Extended Monetization License is active and verified.',
             payload: {
-                domain: (req.headers['x-forwarded-host'] || req.get('host') || 'appgrovia.vercel.app').split(',')[0].trim(),
+                domain: (req.headers['x-forwarded-host'] || req.get('host') || 'mygrovia.com').split(',')[0].trim(),
                 license_type: 'Extended',
                 monetization: true,
                 updates: true,
@@ -1237,6 +1246,7 @@ function buildSngineContext(req, res, extra = {}) {
         viewerTimeZone: req.viewerTimeZone || '',
         viewerGeo: req.viewerGeo || null,
         pusherPublicConfig: res.locals.pusherPublicConfig || { enabled: false },
+        daytime_msg_enabled: (req.cookies && req.cookies.dt_msg) ? false : Boolean(system.daytime_msg_enabled),
         ...extra,
     };
 
