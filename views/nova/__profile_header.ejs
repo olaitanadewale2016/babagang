@@ -185,7 +185,7 @@
         <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-sm text-base-content/60">
           <span class="break-all" dir="auto">@<%- (L.profile?.["user_name"]) ?? '' %></span>
           <% if (L.profile?.["user_group"] == 1 || L.profile?.["user_is_admin"]) { %>
-            <span class="badge badge-soft badge-error badge-sm inline-flex items-center gap-1.5 rounded-full font-medium" title="<%- (__("Administrator")) ?? '' %> · <%- (__("No Expiration")) ?? '' %>" data-permanent="true">
+            <span class="badge badge-soft badge-error badge-sm inline-flex items-center gap-1.5 rounded-full font-medium" title="<%- (__("Administrator")) ?? '' %>" data-permanent="true">
               <%- _inc("__svg_icons.tpl", { "icon": ("admin_badge"), "width": ("14px"), "height": ("14px") }) %>
               <span><%- (__("Administrator")) ?? '' %></span>
             </span>

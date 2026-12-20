@@ -76,7 +76,7 @@
             <span class="grid size-7 place-items-center rounded-full bg-[#c9eb00] text-[#151a0c] dark:bg-[#dcff08]" aria-hidden="true"><span class="icon-[tabler--asterisk] size-5"></span></span>
             <span><%- (__("Your space starts here")) ?? '' %></span>
           </div>
-          <%- _inc("__sign_form.default.tpl", { "do": ("in"), "_plain_signin": (true), "_plain_signup": (true), "_submit_arrow": (true) }) %>
+          <%- _inc("__sign_form.default.tpl", { "do": (L.do || "in"), "_plain_signin": (true), "_plain_signup": (true), "_submit_arrow": (true) }) %>
           <% if (L.system?.["play_store_badge_enabled"] || L.system?.["appgallery_badge_enabled"] || L.system?.["app_store_badge_enabled"]) { %>
             <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-center border-t border-[#d9dfd4] pt-4 dark:border-[#393f37]">
               <%- _inc("__app_badges.tpl", {}) %>

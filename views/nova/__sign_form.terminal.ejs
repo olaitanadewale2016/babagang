@@ -80,14 +80,6 @@
       <%- _inc("__social_login.tpl", { "_style": ("terminal"), "_or_pos": ("bottom"), "_margin": ("mt-0") }) %>
     <% } %>
     <form class="js_ajax-forms flex flex-col gap-[18px]" data-url="core/signup.php" method="POST">
-      <% if (L.system?.["invitation_enabled"]) { %>
-        <!-- invitation code -->
-        <div>
-          <label class="<%- (L.term_label) ?? '' %>" for="signup-invitation-code"><span class="<%- (L.term_prompt) ?? '' %>" aria-hidden="true">$</span><%- (__("Invitation Code")) ?? '' %></label>
-          <input name="invitation_code" type="text" class="<%- (L.term_input) ?? '' %>" id="signup-invitation-code" value="<%- (L.invitation_code) ?? '' %>" spellcheck="false" required>
-        </div>
-        <!-- invitation code -->
-      <% } %>
       <% if (!L.system?.["show_usernames_enabled"]) { %>
         <div class="grid gap-[18px] sm:grid-cols-2">
           <!-- first name -->
@@ -133,6 +125,14 @@
         </div>
       </div>
       <!-- password -->
+      <% if (L.system?.["invitation_enabled"]) { %>
+        <!-- invitation code -->
+        <div>
+          <label class="<%- (L.term_label) ?? '' %>" for="signup-invitation-code"><span class="<%- (L.term_prompt) ?? '' %>" aria-hidden="true">$</span><%- (__("Invitation Code (Optional)")) ?? '' %></label>
+          <input name="invitation_code" type="text" class="<%- (L.term_input) ?? '' %>" id="signup-invitation-code" value="<%- (L.invitation_code) ?? '' %>" spellcheck="false">
+        </div>
+        <!-- invitation code -->
+      <% } %>
       <!-- custom fields -->
       <% if (L.custom_fields) { %>
         <%- _inc("__custom_fields.tpl", { "_custom_fields": (L.custom_fields), "_registration": (true), "_input_class": (L.term_input), "_select_class": (L.term_select), "_textarea_class": (L.term_input), "_label_class": (L.term_label_extras) }) %>

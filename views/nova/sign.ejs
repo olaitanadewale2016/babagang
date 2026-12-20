@@ -1,31 +1,13 @@
-<% if (L.system?.["landing"] == "summit") { %>
-  <%- _inc("index.landing.summit.tpl", { "_summit_do": (L.do) }) %>
-<% } else if (L.system?.["landing"] == "studio") { %>
-  <%- _inc("index.landing.studio.tpl", { "_studio_do": (L.do) }) %>
+<%
+  const __allowedLandings = ['nova', 'aurora', 'caelus', 'liquid', 'minimal', 'orbit', 'retro', 'studio', 'summit', 'terminal', 'vega'];
+  const __activeLanding = __allowedLandings.includes(String(L.system?.["landing"] || '').toLowerCase())
+    ? String(L.system["landing"]).toLowerCase()
+    : 'nova';
+%>
+<% if (__activeLanding == "summit") { %>
+  <%- _inc("index.landing.summit.tpl", { "_summit_do": (L.do || "in") }) %>
+<% } else if (__activeLanding == "studio") { %>
+  <%- _inc("index.landing.studio.tpl", { "_studio_do": (L.do || "in") }) %>
 <% } else { %>
-  <%- _inc("_head.tpl", {}) %>
-  <%- _inc("_header.tpl", {}) %>
-
-  <!-- page content -->
-  <% const __capPrev_1 = __append; let __capBuf_1 = ''; __append = (s) => { __capBuf_1 += (s ?? ''); }; %>
-    <% if (L.system?.["landing"] == "orbit" || L.system?.["landing"] == "liquid") { %>
-      <%- _inc("__sign_form.minimal.tpl", { "_plain_signup": (true) }) %>
-    <% } else if (L.system?.["landing"] == "aurora") { %>
-      <%- _inc("__sign_form.aurora.tpl", {}) %>
-    <% } else if (L.system?.["landing"] == "retro") { %>
-      <%- _inc("__sign_form.retro.tpl", {}) %>
-    <% } else if (L.system?.["landing"] == "terminal") { %>
-      <%- _inc("__sign_form.terminal.tpl", {}) %>
-    <% } else if (L.system?.["landing"] == "vega") { %>
-      <%- _inc("__sign_form.vega.tpl", {}) %>
-    <% } else if (L.system?.["landing"] == "default") { %>
-      <%- _inc("__sign_form.default.tpl", {}) %>
-    <% } else { %>
-      <%- _inc("__sign_form.minimal.tpl", {}) %>
-    <% } %>
-  <% __append = __capPrev_1; L.auth_content = __capBuf_1; if (L.smarty) { L.smarty.capture = L.smarty.capture || {}; L.smarty.capture["auth_content"] = __capBuf_1; } %>
-  <%- _inc("__auth_card.tpl", {}) %>
-  <!-- page content -->
-
-  <%- _inc("_footer.tpl", {}) %>
+  <%- _inc(`index.landing.${__activeLanding}.tpl`, { "do": (L.do || "in") }) %>
 <% } %>

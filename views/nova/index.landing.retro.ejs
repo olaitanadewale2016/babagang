@@ -6,7 +6,7 @@
   <div class="flex flex-1 items-center justify-center p-6">
     <!-- card -->
     <div class="w-full max-w-[400px] rounded-[14px] border-[3px] border-[#111] bg-white px-[34px] py-[38px] shadow-[8px_8px_0_#111] max-sm:px-6 dark:border-[#22d3ee] dark:bg-[#1a0b3d] dark:shadow-[8px_8px_0_#ff2e97]">
-      <%- _inc("__sign_form.retro.tpl", { "do": ("in") }) %>
+      <%- _inc("__sign_form.retro.tpl", { "do": (L.do || "in") }) %>
 
       <% if (L.system?.["play_store_badge_enabled"] || L.system?.["appgallery_badge_enabled"] || L.system?.["app_store_badge_enabled"]) { %>
         <div class="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-center">

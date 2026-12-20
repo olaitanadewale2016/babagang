@@ -971,9 +971,16 @@ var profile_photo_pending = { 'picture': false, 'cover': false };
 
 // change profile picture
 function change_profile_picture(image_path) {
+  $('.profile-avatar-change-loader').hide();
   $('.profile-avatar-wrapper img').attr("src", image_path);
+  /* also update header/nav avatar immediately on onboarding & profile */
+  $('.site-topbar img[alt], .js_user-avatar').filter(function () {
+    var src = String($(this).attr('src') || '');
+    return src.indexOf('/images/avatar/placeholder') !== -1 || src === $('.profile-avatar-wrapper').data('prev-src');
+  }).attr('src', image_path);
+  $('.profile-avatar-wrapper').data('prev-src', image_path);
   /* update crop image source */
-  $('.js_init-crop-picture').data('image', image_path);
+  $('.js_init-crop-picture').data('image', image_path).attr('data-image', image_path);
   init_picture_crop($('.js_init-crop-picture'));
   /* show crop & delete btns */
   $('.profile-avatar-crop, .profile-avatar-delete').removeClass('hidden').show();

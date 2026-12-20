@@ -209,6 +209,16 @@ async function handleDataAjax(req, res) {
                 results.push({ source: publicUrl, blur: 0, name: origName, size: f.size || (buf ? buf.length : 0) });
             }
 
+            if (results.length > 0 && (handle === 'picture-user' || handle === 'cover-user')) {
+                const { invalidateAuthCache } = require('../../middleware/auth');
+                if (handle === 'cover-user') {
+                    await User.updateOne({ _id: viewer._id }, { $set: { coverUrl: results[0].source } }).catch(() => {});
+                } else {
+                    await User.updateOne({ _id: viewer._id }, { $set: { avatarUrl: results[0].source } }).catch(() => {});
+                }
+                invalidateAuthCache(viewer._id);
+            }
+
             if (body.multiple === 'true') {
                 return res.json({ files: results, file: results[0].source, source: results[0].source, name: results[0].name });
             }

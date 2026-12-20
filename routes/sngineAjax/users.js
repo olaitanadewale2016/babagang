@@ -376,18 +376,22 @@ async function handleUsersAjax(req, res) {
                 const img = String(body.image || body.source || '').trim();
                 const handle = String(body.handle || 'picture-user');
                 if (img) {
+                    const { invalidateAuthCache } = require('../../middleware/auth');
                     if (handle.includes('cover')) await User.updateOne({ _id: viewer._id }, { $set: { coverUrl: img } });
                     else await User.updateOne({ _id: viewer._id }, { $set: { avatarUrl: img } });
+                    invalidateAuthCache(viewer._id);
                 }
-                return res.json({ callback: 'window.location.reload();' });
+                return res.json({ ok: true, image: img, callback: 'window.location.reload();' });
             }
 
             case 'image_delete': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
+                const { invalidateAuthCache } = require('../../middleware/auth');
                 const handle = String(body.handle || 'picture-user');
                 if (handle.includes('cover')) await User.updateOne({ _id: viewer._id }, { $set: { coverUrl: '' } });
                 else await User.updateOne({ _id: viewer._id }, { $set: { avatarUrl: '/images/avatar/placeholder.jpg' } });
-                return res.json({ callback: 'window.location.reload();' });
+                invalidateAuthCache(viewer._id);
+                return res.json({ ok: true, callback: 'window.location.reload();' });
             }
 
             case 'popover': {

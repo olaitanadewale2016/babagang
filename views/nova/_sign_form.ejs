@@ -69,14 +69,6 @@
       <h2 class="text-2xl font-semibold"><%- (__("Create a new account")) ?? '' %></h2>
     </div>
     <form class="js_ajax-forms flex flex-col gap-4" data-url="core/signup.php" method="POST">
-      <% if (L.system?.["invitation_enabled"]) { %>
-        <!-- invitation code -->
-        <div class="flex min-w-0 flex-col gap-2">
-          <label class="label-text" for="signup-invitation-code"><%- (__("Invitation Code")) ?? '' %></label>
-          <input name="invitation_code" type="text" class="input w-full" id="signup-invitation-code" placeholder='<%- (__("Invitation Code")) ?? '' %>' value="<%- (L.invitation_code) ?? '' %>" required>
-        </div>
-        <!-- invitation code -->
-      <% } %>
       <% if (!L.system?.["show_usernames_enabled"]) { %>
         <div class="grid gap-4 sm:grid-cols-2">
           <!-- first name -->
@@ -119,6 +111,14 @@
         <input name="password" type="password" class="input w-full" id="signup-password" placeholder='<%- (__("Password")) ?? '' %>' required>
       </div>
       <!-- password -->
+      <% if (L.system?.["invitation_enabled"]) { %>
+        <!-- invitation code -->
+        <div class="flex min-w-0 flex-col gap-2">
+          <label class="label-text" for="signup-invitation-code"><%- (__("Invitation Code (Optional)")) ?? '' %></label>
+          <input name="invitation_code" type="text" class="input w-full" id="signup-invitation-code" placeholder='<%- (__("Invitation Code (Optional)")) ?? '' %>' value="<%- (L.invitation_code) ?? '' %>">
+        </div>
+        <!-- invitation code -->
+      <% } %>
       <!-- custom fields -->
       <% if (L.custom_fields) { %>
         <%- _inc("__custom_fields.tpl", { "_custom_fields": (L.custom_fields), "_registration": (true) }) %>

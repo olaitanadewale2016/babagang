@@ -309,9 +309,9 @@ router.get(['/started', '/started/finished'], requireAuth, async (req, res, next
         const [{ countries, genders }, rels, suggestions, pageDocs, groupDocs] = await Promise.all([
             loadCountriesAndGenders(),
             getViewerRelations(viewerId),
-            User.find({ _id: { $ne: req.user._id }, status: 'active' }).sort({ followersCount: -1, createdAt: -1 }).limit(12).lean(),
-            Page.find().sort({ followersCount: -1 }).limit(6).lean(),
-            Group.find().sort({ membersCount: -1 }).limit(6).lean(),
+            User.find({ _id: { $ne: req.user._id }, status: 'active' }).sort({ followersCount: -1, createdAt: -1 }).limit(4).lean(),
+            Page.find().sort({ followersCount: -1 }).limit(4).lean(),
+            Group.find().sort({ membersCount: -1 }).limit(4).lean(),
         ]);
         const newPeople = suggestions.map((u) => toSngineUser(u, rels));
         const mappedPages = pageDocs.map((p) => mapPageDoc(p, new Set(), viewerId));
@@ -320,8 +320,8 @@ router.get(['/started', '/started/finished'], requireAuth, async (req, res, next
             page: 'started',
             countries,
             genders,
-            new_people: newPeople.length ? newPeople : null,
-            friends: newPeople.length ? newPeople.slice(0, 6) : null,
+            new_people: newPeople.length ? newPeople.slice(0, 4) : null,
+            friends: newPeople.length ? newPeople.slice(0, 4) : null,
             followers: null,
             pages: mappedPages.length ? mappedPages : null,
             groups: mappedGroups.length ? mappedGroups : null,

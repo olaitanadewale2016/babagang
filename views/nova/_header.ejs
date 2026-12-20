@@ -7,7 +7,7 @@
     <% } %>
     <!-- main wrapper -->
     <div class="flex min-h-full min-w-[260px] w-full flex-col">
-      <% L._site_header = ((L.page != "reels" && (L.page != "index" || L.user?._logged_in || L.system?.["newsfeed_public"]) && !(L.page == "sign" && (L.system?.["landing"] == "summit" || L.system?.["landing"] == "studio")))); %>
+      <% L._site_header = ((L.page != "reels" && !in_array(L.page, ["sign", "reset", "activation", "approval"]) && (L.page != "index" || L.user?._logged_in || L.system?.["newsfeed_public"]))); %>
       <% L._site_shell = ((L._site_header && !in_array(L.page, ["sign", "reset", "activation", "approval"]))); %>
       <% L._site_search = ((L.user?._logged_in || L.system?.["system_public"])); %>
 

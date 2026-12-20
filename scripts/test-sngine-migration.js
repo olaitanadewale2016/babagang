@@ -1011,7 +1011,7 @@ async function main() {
 
         // 13b. Full Onboarding Flow (/signup -> /started -> update -> finish -> /)
         const freshSignPage = await request(baseUrl, '/signup');
-        assert(freshSignPage.status === 200 && freshSignPage.text.includes('site-topbar'), '/signup missing PHP v5.1 topbar on nova landing');
+        assert(freshSignPage.status === 200 && !freshSignPage.text.includes('class="site-topbar'), '/signup should hide the navbar and render full-viewport active landing layout');
         const freshCsrf = extractCsrf(freshSignPage.text);
         let newUserCookie = mergeCookies('', freshSignPage.setCookies);
         const signupRes = await request(baseUrl, '/includes/ajax/core/signup.php', {

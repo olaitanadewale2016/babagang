@@ -72,15 +72,6 @@
       <p class="mt-2 text-base-content/60"><%- (__("Welcome to")) ?? '' %> <%- (__(L.system?.["system_title"])) ?? '' %></p>
     </div>
     <form class="js_ajax-forms flex flex-col gap-4" data-url="core/signup.php" method="POST">
-      <% if (L.system?.["invitation_enabled"]) { %>
-        <!-- invitation code -->
-        <div class="<%- (L._field) ?? '' %>">
-          <span class="icon-[tabler--ticket] <%- (L._icon) ?? '' %>" aria-hidden="true"></span>
-          <label class="sr-only" for="signup-invitation-code"><%- (__("Invitation Code")) ?? '' %></label>
-          <input name="invitation_code" type="text" class="grow" id="signup-invitation-code" placeholder='<%- (__("Invitation Code")) ?? '' %>' value="<%- (L.invitation_code) ?? '' %>" required>
-        </div>
-        <!-- invitation code -->
-      <% } %>
       <% if (!L.system?.["show_usernames_enabled"]) { %>
         <div class="grid gap-4 sm:grid-cols-2">
           <!-- first name -->
@@ -130,6 +121,15 @@
         <%- _inc("__password_toggle.tpl", {}) %>
       </div>
       <!-- password -->
+      <% if (L.system?.["invitation_enabled"]) { %>
+        <!-- invitation code -->
+        <div class="<%- (L._field) ?? '' %>">
+          <span class="icon-[tabler--ticket] <%- (L._icon) ?? '' %>" aria-hidden="true"></span>
+          <label class="sr-only" for="signup-invitation-code"><%- (__("Invitation Code (Optional)")) ?? '' %></label>
+          <input name="invitation_code" type="text" class="grow" id="signup-invitation-code" placeholder='<%- (__("Invitation Code (Optional)")) ?? '' %>' value="<%- (L.invitation_code) ?? '' %>">
+        </div>
+        <!-- invitation code -->
+      <% } %>
       <!-- custom fields -->
       <% if (L.custom_fields) { %>
         <%- _inc("__custom_fields.tpl", { "_custom_fields": (L.custom_fields), "_registration": (true), "_input_class": ("input w-full rounded-xl"), "_select_class": ("select w-full rounded-xl"), "_textarea_class": ("textarea w-full rounded-xl") }) %>

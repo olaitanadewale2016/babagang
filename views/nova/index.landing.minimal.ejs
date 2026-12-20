@@ -14,7 +14,7 @@
         <img class="relative z-1 size-9 object-contain" src="/images/favicon.svg" alt="<%- (__(L.system?.["system_title"])) ?? '' %>">
       <% } %>
 
-      <%- _inc("__sign_form.minimal.tpl", { "do": ("in"), "_social_style": ("minimal") }) %>
+      <%- _inc("__sign_form.minimal.tpl", { "do": (L.do || "in"), "_social_style": ("minimal") }) %>
     </div>
     <!-- sign card -->
 

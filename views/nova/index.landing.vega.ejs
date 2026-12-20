@@ -50,7 +50,7 @@
     <!-- sign form -->
     <div class="mx-auto w-full max-w-[26rem]">
       <div class="rounded-[1.75rem] border border-base-content/5 bg-base-100 p-6 shadow-[0_1.5rem_4rem_-1.5rem_rgb(0_0_0/0.18)] sm:p-8">
-        <%- _inc("__sign_form.vega.tpl", { "do": ("in") }) %>
+        <%- _inc("__sign_form.vega.tpl", { "do": (L.do || "in") }) %>
       </div>
 
       <% if (L.system?.["play_store_badge_enabled"] || L.system?.["appgallery_badge_enabled"] || L.system?.["app_store_badge_enabled"]) { %>

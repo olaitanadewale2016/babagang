@@ -182,8 +182,7 @@ function resolveUserBadges(u) {
             rank: 100,
             permanent: true,
             expiresAt: null,
-            metaLabel: 'No Expiration',
-            description: 'Grovia Platform Administrator · Highest Authority Emblem (No Expiration)',
+            description: 'Grovia Platform Administrator',
         });
     } else if (isModerator) {
         badges.push({

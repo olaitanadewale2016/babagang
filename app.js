@@ -155,6 +155,7 @@ function getSessionMiddleware() {
             client,
             collectionName: 'sessions',
             ttl: 30 * 24 * 60 * 60,
+            touchAfter: 24 * 3600,
             autoRemove: 'native',
         });
         if (store.collectionP && typeof store.collectionP.catch === 'function') {
@@ -165,6 +166,17 @@ function getSessionMiddleware() {
         store.on('error', (err) => {
             console.warn('[SessionStore] Store error:', err.message);
         });
+        const origTouch = store.touch ? store.touch.bind(store) : null;
+        if (origTouch) {
+            store.touch = (sid, sessionData, cb) => {
+                origTouch(sid, sessionData, (err) => {
+                    if (err && /unable to find the session to touch/i.test(String(err.message || ''))) {
+                        return cb ? cb() : undefined;
+                    }
+                    return cb ? cb(err) : undefined;
+                });
+            };
+        }
         mongoSessionMiddleware = session({
             ...sessionOptions,
             store,
@@ -264,8 +276,11 @@ app.use((req, res) => {
 });
 
 // Central error handler
-app.use((err, req, res, _next) => {
+app.use((err, req, res, next) => {
     console.error('[App Error]', err);
+    if (res.headersSent) {
+        return next(err);
+    }
     const status = err.status || 500;
     if (req.originalUrl.startsWith('/api/')) {
         return res.status(status).json({ ok: false, error: env.isProd ? 'Server error.' : err.message });

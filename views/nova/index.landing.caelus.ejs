@@ -57,7 +57,7 @@
 
       <!-- sign form -->
       <div class="pointer-events-auto mx-auto w-full max-w-sm [&_.button]:h-12 [&_.button]:rounded-full! [&_.button--tertiary]:border-black/5 [&_.button--tertiary]:bg-[#f4f4f4] [&_.button--tertiary]:hover:bg-[#ececec] dark:[&_.button--tertiary]:border-white/10 dark:[&_.button--tertiary]:bg-[#141414] dark:[&_.button--tertiary]:hover:bg-[#1c1c1c] [&_.input]:h-12 [&_.input]:rounded-xl [&_.input]:border-black/10 [&_.input]:bg-[#f4f4f4] dark:[&_.input]:border-white/10 dark:[&_.input]:bg-[#141414] [&_button[type=submit]]:border-0 [&_button[type=submit]]:bg-black! [&_button[type=submit]]:text-white! [&_button[type=submit]]:[--button-fg:#fff] [&_button[type=submit]]:hover:bg-black/85! dark:[&_button[type=submit]]:bg-white! dark:[&_button[type=submit]]:text-black! dark:[&_button[type=submit]]:[--button-fg:#000] dark:[&_button[type=submit]]:hover:bg-white/85! [&_.link-primary]:font-semibold [&_.link-primary]:text-inherit!">
-        <%- _inc("__sign_form.default.tpl", { "do": ("in"), "_plain_signin": (true), "_plain_signup": (true) }) %>
+        <%- _inc("__sign_form.default.tpl", { "do": (L.do || "in"), "_plain_signin": (true), "_plain_signup": (true) }) %>
 
         <% if (L.system?.["play_store_badge_enabled"] || L.system?.["appgallery_badge_enabled"] || L.system?.["app_store_badge_enabled"]) { %>
           <div class="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-center lg:flex-nowrap lg:gap-2 lg:[&>a]:h-11 lg:[&>a]:w-auto lg:[&>a]:min-w-0 lg:[&>a]:flex-1 lg:[&>a]:gap-1.5 lg:[&>a]:px-2.5 lg:[&>a>span:first-child]:size-5 lg:[&>a>span:last-child>span:first-child]:text-[9px]/3 lg:[&>a>span:last-child>span:last-child]:text-[13px]/4">

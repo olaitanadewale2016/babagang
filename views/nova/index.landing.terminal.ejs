@@ -16,7 +16,7 @@
       <!-- title bar -->
 
       <div class="px-[26px] pt-[26px] pb-8">
-        <%- _inc("__sign_form.terminal.tpl", { "do": ("in") }) %>
+        <%- _inc("__sign_form.terminal.tpl", { "do": (L.do || "in") }) %>
 
         <% if (L.system?.["play_store_badge_enabled"] || L.system?.["appgallery_badge_enabled"] || L.system?.["app_store_badge_enabled"]) { %>
           <div class="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-center">
