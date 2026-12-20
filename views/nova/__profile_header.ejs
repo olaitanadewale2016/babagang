@@ -170,9 +170,29 @@
           <% if (L.profile?.["user_subscribed"]) { %>
             <%- _inc("__badge.tpl", { "_badge": ("pro"), "_badge_package": (L.profile?.["package_name"]), "_badge_href": (((L.system?.["system_url"]) + "/packages")), "_badge_size": (20) }) %>
           <% } %>
+          <% if (L.profile?.["user_country_flag"]) { %>
+            <%- _inc("__badge.tpl", { "_badge": ("country"), "_badge_flag": (L.profile?.["user_country_flag"]), "_badge_country_name": (L.profile?.["user_country"]) }) %>
+          <% } %>
         </h1>
-        <div class="mt-1 flex flex-wrap items-center gap-2 text-sm text-base-content/60">
+        <div class="mt-1 flex flex-wrap items-center gap-1.5 text-sm text-base-content/60">
           <span class="break-all" dir="auto">@<%- (L.profile?.["user_name"]) ?? '' %></span>
+          <% if (L.profile?.["user_group"] == 1 || L.profile?.["user_is_admin"]) { %>
+            <span class="badge badge-soft badge-error badge-sm gap-1 rounded-full font-medium" title="<%- (__("Administrator")) ?? '' %>"><span class="icon-[tabler--shield-star] size-3.5" aria-hidden="true"></span><%- (__("Administrator")) ?? '' %></span>
+          <% } else if (L.profile?.["user_group"] == 2 || L.profile?.["user_is_moderator"]) { %>
+            <span class="badge badge-soft badge-secondary badge-sm gap-1 rounded-full font-medium" title="<%- (__("Moderator")) ?? '' %>"><span class="icon-[tabler--shield-check] size-3.5" aria-hidden="true"></span><%- (__("Moderator")) ?? '' %></span>
+          <% } %>
+          <% if (L.profile?.["user_is_founder"]) { %>
+            <span class="badge badge-soft badge-warning badge-sm gap-1 rounded-full font-medium" title="<%- (__("Founding Member")) ?? '' %>"><span class="icon-[tabler--crown] size-3.5" aria-hidden="true"></span><%- (__("Founding Member")) ?? '' %></span>
+          <% } %>
+          <% if (L.profile?.["user_trusted"]) { %>
+            <span class="badge badge-soft badge-success badge-sm gap-1 rounded-full font-medium" title="<%- (__("Trusted Member")) ?? '' %>"><span class="icon-[tabler--rosette-discount-check] size-3.5" aria-hidden="true"></span><%- (__("Trusted Member")) ?? '' %></span>
+          <% } %>
+          <% if (L.profile?.["user_subscribed"]) { %>
+            <a class="badge badge-soft badge-primary badge-sm gap-1 rounded-full font-medium hover:brightness-95" href="<%- (L.system?.["system_url"]) ?? '' %>/packages" title="<%- (__("Pro Member")) ?? '' %>"><span class="icon-[tabler--bolt] size-3.5" aria-hidden="true"></span><%- (__("Pro Member")) ?? '' %></a>
+          <% } %>
+          <% if (L.profile?.["user_country"]) { %>
+            <span class="badge badge-soft badge-sm gap-1 rounded-full font-medium text-base-content/80" title="<%- (L.profile?.["user_country"]) ?? '' %>"><span aria-hidden="true"><%- (L.profile?.["user_country_flag"] || '🇳🇬') %></span><%- (L.profile?.["user_country"]) ?? '' %></span>
+          <% } %>
           <% if (L.profile?.["custom_user_group"]) { %>
             <span class="badge badge-soft badge-primary badge-sm rounded-full"><%- (__(L.profile?.["custom_user_group"]?.["user_group_title"])) ?? '' %></span>
           <% } %>

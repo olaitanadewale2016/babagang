@@ -122,7 +122,7 @@ async function syncAllUsersFollowFounder() {
     return missingUsers.length;
 }
 
-async function registerUser({ email, password, confirmPassword, firstName, lastName }) {
+async function registerUser({ email, password, confirmPassword, firstName, lastName, username: requestedUsername }) {
     const normalizedEmail = String(email || '').trim().toLowerCase();
     if (!normalizedEmail) throw new Error('Email is required.');
     if (!PASSWORD_POLICY_RE.test(password || '')) {
@@ -139,7 +139,15 @@ async function registerUser({ email, password, confirmPassword, firstName, lastN
 
     const derivedFirst = (firstName || normalizedEmail.split('@')[0] || 'Member').trim();
     const derivedLast = (lastName || '').trim();
-    const username = await generateUniqueUsername(`${derivedFirst}${derivedLast}`);
+    const cleanRequested = String(requestedUsername || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+    let username = '';
+    if (cleanRequested && cleanRequested.length >= 3) {
+        const taken = await User.exists({ username: cleanRequested });
+        if (taken) throw new Error('That username is already taken.');
+        username = cleanRequested;
+    } else {
+        username = await generateUniqueUsername(`${derivedFirst}${derivedLast}`);
+    }
     const passwordHash = await bcrypt.hash(password, 12);
     const verifyToken = randomTokenHex(24);
 

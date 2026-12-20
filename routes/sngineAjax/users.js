@@ -258,7 +258,10 @@ async function handleUsersAjax(req, res) {
                             const cDoc = await SystemCatalog.findById(cVal).select('name').lean();
                             if (cDoc && cDoc.name) cVal = cDoc.name;
                         }
-                        if (cVal && cVal !== 'none') u.country = cVal;
+                        if (cVal && cVal !== 'none') {
+                            u.country = cVal;
+                            u.geo = { ...(u.geo || {}), country: cVal };
+                        }
                     }
                     if (body.relationship !== undefined) u.relationshipStatus = String(body.relationship);
                     if (body.biography !== undefined) u.bio = String(body.biography);
@@ -978,8 +981,100 @@ async function handleUsersAjax(req, res) {
             case 'information':
             case 'photos':
             case 'push_notifications':
-            case 'started':
+            case 'started': {
+                if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
+                const doAct = String(body.do || '').toLowerCase();
+                const u = await User.findById(viewer._id);
+                if (!u) return res.json({ error: true, message: 'User not found.' });
+                const sng = (req.platformConfig && req.platformConfig.sngineOptions) || {};
+
+                if (doAct === 'update') {
+                    let countryName = u.country || u.geo?.country || 'Nigeria';
+                    if (body.country && String(body.country).trim() !== 'none') {
+                        let cVal = String(body.country).trim();
+                        if (isOid(cVal)) {
+                            const cDoc = await SystemCatalog.findById(cVal).select('name').lean().catch(() => null);
+                            if (cDoc && cDoc.name) cVal = cDoc.name;
+                        }
+                        if (cVal) countryName = cVal;
+                    } else if (sng.getting_started_location_required) {
+                        return res.json({ error: true, message: 'Please select your country.' });
+                    }
+                    u.country = countryName;
+                    u.geo = { ...(u.geo || {}), country: countryName };
+
+                    if (body.city !== undefined) u.location = String(body.city || '').trim();
+                    if (body.hometown !== undefined) u.hometown = String(body.hometown || '').trim();
+
+                    let workUrl = String(body.work_url || '').trim();
+                    if (workUrl) {
+                        if (!/^https?:\/\//i.test(workUrl)) workUrl = `https://${workUrl}`;
+                        try {
+                            new URL(workUrl);
+                        } catch {
+                            return res.json({ error: true, message: 'Please enter a valid work website.' });
+                        }
+                    }
+                    const workTitle = String(body.work_title || '').trim();
+                    const workPlace = String(body.work_place || '').trim();
+                    if (workTitle) u.designation = workTitle;
+                    if (workPlace || workTitle || workUrl) {
+                        u.workplaces = [{
+                            company: workPlace || u.workplaces?.[0]?.company || 'Independent',
+                            title: workTitle || u.designation || '',
+                            url: workUrl,
+                            isCurrent: true,
+                        }];
+                    }
+
+                    const eduMajor = String(body.edu_major || '').trim();
+                    const eduSchool = String(body.edu_school || '').trim();
+                    const eduClass = String(body.edu_class || '').trim();
+                    if (eduSchool || eduMajor || eduClass) {
+                        u.educations = [{
+                            school: eduSchool || u.educations?.[0]?.school || 'University',
+                            degree: eduMajor,
+                            endYear: eduClass,
+                        }];
+                    }
+                    await u.save();
+                    return res.json({
+                        ok: true,
+                        success: true,
+                        callback: '$(".js_wizard-steps li:eq(2) a").removeClass("disabled").trigger("click");',
+                    });
+                }
+
+                if (doAct === 'finish') {
+                    if (sng.getting_started_profile_image_required && (!u.avatarUrl || u.avatarUrl.includes('placeholder'))) {
+                        return res.json({ error: true, message: 'You must upload your profile image.' });
+                    }
+                    if (sng.getting_started_location_required && (!u.country || !u.location || !u.hometown)) {
+                        return res.json({ error: true, message: 'You must enter your location info.' });
+                    }
+                    if (sng.getting_started_work_required && (!u.designation || !(u.workplaces && u.workplaces[0]?.company))) {
+                        return res.json({ error: true, message: 'You must enter your work info.' });
+                    }
+                    if (sng.getting_started_education_required && (!(u.educations && u.educations[0]?.school) || !(u.educations && u.educations[0]?.degree))) {
+                        return res.json({ error: true, message: 'You must enter your education info.' });
+                    }
+                    u.userStarted = true;
+                    await u.save();
+                    // Auto-follow founder on onboarding completion (Grovia & PHP auto_follow parity)
+                    const founder = await User.findOne({ isFounder: true }).select('_id').lean().catch(() => null);
+                    if (founder && String(founder._id) !== String(u._id)) {
+                        const existingFollow = await Follow.findOne({ followerId: u._id, targetType: 'user', targetId: founder._id }).lean().catch(() => null);
+                        if (!existingFollow) {
+                            await Follow.create({ followerId: u._id, targetType: 'user', targetId: founder._id }).catch(() => {});
+                            await User.updateOne({ _id: u._id }, { $inc: { followingCount: 1 } }).catch(() => {});
+                            await User.updateOne({ _id: founder._id }, { $inc: { followersCount: 1 } }).catch(() => {});
+                        }
+                    }
+                    return res.json({ ok: true, success: true, callback: 'window.location.href = "/";' });
+                }
+
                 return res.json({ ok: true, success: true });
+            }
 
             default:
                 return res.json({ ok: true });

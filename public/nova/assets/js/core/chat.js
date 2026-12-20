@@ -632,9 +632,21 @@ function reconstruct_chat_widgets() {
 }
 
 
+// sync mobile full-screen thread mode on messages page
+function sync_messages_mobile_mode() {
+  if (!is_messages_page()) {
+    document.body.classList.remove('is-chat-thread-open');
+    return;
+  }
+  var offcanvas = document.querySelector('.sg-offcanvas');
+  var isThreadOpen = Boolean(offcanvas && !offcanvas.classList.contains('active'));
+  document.body.classList.toggle('is-chat-thread-open', isThreadOpen);
+}
+
 // size messages page conversation scroller
 function size_messages_scroller(pin_bottom) {
   if (!is_messages_page()) return;
+  sync_messages_mobile_mode();
   var host = document.querySelector('.js_conversation-container');
   var panel = host ? host.querySelector('.panel-messages') : null;
   var scroller = panel ? panel.querySelector('.chat-conversations') : null;
@@ -645,7 +657,8 @@ function size_messages_scroller(pin_bottom) {
   });
   var main = document.querySelector('main.site-content');
   var pad = (main ? (parseFloat(getComputedStyle(main).paddingBottom) || 0) : 0) + (parseFloat(getComputedStyle(document.body).paddingBottom) || 0);
-  var visible = window.innerHeight - host.getBoundingClientRect().top - pad;
+  var vpHeight = (window.visualViewport && window.visualViewport.height) ? window.visualViewport.height : window.innerHeight;
+  var visible = vpHeight - host.getBoundingClientRect().top - pad;
   var available = Math.floor(visible - used);
   if (available < 80) return;
   var from_bottom = scroller.scrollHeight - scroller.scrollTop;
@@ -916,6 +929,7 @@ function open_messages_thread(conversation_id, name, picture) {
     flyonui_init();
     if (typeof run_moment === 'function') run_moment('.js_conversation-container');
     $('.sg-offcanvas').removeClass('active');
+    sync_messages_mobile_mode();
     /* update the thread as seen */
     $('.js_live-messages-alt .js_chat-start[data-cid="' + conversation_id + '"]').closest('li.feeds-item').removeClass('unread');
     mark_active_chat_thread();
@@ -2135,6 +2149,12 @@ $(function () {
 
   // messages page history
   if (is_messages_page()) {
+    sync_messages_mobile_mode();
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', function () {
+        size_messages_scroller(false);
+      });
+    }
     var messages_history_path = window.location.pathname;
     window.history.replaceState({ chat_cid: $('.panel-messages').data('cid') || null }, '', window.location.href);
     window.addEventListener('popstate', function (event) {
@@ -2234,8 +2254,8 @@ $(function () {
     if (!chat_enabled) {
       return;
     }
-    /* check if opened from mobile (anchor tag will be triggered) */
-    if (is_mobile()) {
+    /* check if opened from mobile or already on messages page (anchor tag will navigate to /messages/new) */
+    if (is_mobile() || is_messages_page()) {
       return;
     }
     e.preventDefault();
@@ -2307,6 +2327,7 @@ $(function () {
         $('.js_live-messages-alt li.feeds-item').removeClass('is-active');
         $(this).closest('li.feeds-item').addClass('is-active');
         $('.sg-offcanvas').removeClass('active');
+    sync_messages_mobile_mode();
         $('.sg-offcanvas').css('minHeight', 'unset');
         open_messages_thread(conversation_id, name, picture);
         var thread_url = site_path + '/messages/' + conversation_id;

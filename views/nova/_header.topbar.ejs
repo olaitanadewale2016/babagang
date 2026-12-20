@@ -143,7 +143,7 @@
     </div>
 
   </div>
-  <% if (L.user?._logged_in && L.system?.["chat_enabled"] && L.user?._data?.["user_privacy_chat"] != "me") { %>
+  <% if (L.user?._logged_in && L.system?.["chat_enabled"] && L.user?._data?.["user_privacy_chat"] != "me" && L.page != "messages") { %>
     <div class="hidden w-[4.7rem] shrink-0 min-[1200px]:block" aria-hidden="true"></div>
   <% } %>
 </header>

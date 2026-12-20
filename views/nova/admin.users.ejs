@@ -666,6 +666,21 @@
                 <%- (__("Verified")) ?? '' %>
               </span>
             <% } %>
+            <% if (L.data?.["user_group"] == 1) { %>
+              <span class="badge badge-soft badge-error badge-sm rounded-full gap-1"><span class="icon-[tabler--shield-star] size-3.5" aria-hidden="true"></span><%- (__("Administrator")) ?? '' %></span>
+            <% } %>
+            <% if (L.data?.["user_is_founder"]) { %>
+              <span class="badge badge-soft badge-warning badge-sm rounded-full gap-1"><span class="icon-[tabler--crown] size-3.5" aria-hidden="true"></span><%- (__("Founding Member")) ?? '' %></span>
+            <% } %>
+            <% if (L.data?.["user_trusted"]) { %>
+              <span class="badge badge-soft badge-success badge-sm rounded-full gap-1"><span class="icon-[tabler--shield-check] size-3.5" aria-hidden="true"></span><%- (__("Trusted Member")) ?? '' %></span>
+            <% } %>
+            <% if (L.data?.["user_subscribed"]) { %>
+              <span class="badge badge-soft badge-primary badge-sm rounded-full gap-1"><span class="icon-[tabler--bolt] size-3.5" aria-hidden="true"></span><%- (__("Pro Member")) ?? '' %></span>
+            <% } %>
+            <% if (L.data?.["user_country_name"]) { %>
+              <span class="badge badge-soft badge-sm rounded-full gap-1"><span aria-hidden="true"><%- (L.data?.["user_country_flag"] || '🇳🇬') %></span><%- (L.data?.["user_country_name"]) ?? '' %></span>
+            <% } %>
           </div>
         </div>
       </div>
@@ -806,6 +821,32 @@
                 </div>
                 <div class="text-end">
                   <input type="checkbox" class="switch switch-primary" name="user_verified" id="user_verified" <% if (L.data?.["user_verified"]) { %>checked<% } %> aria-describedby="user_verified-help">
+                </div>
+              </div>
+
+              <div class="admin-setting-switch js_admin-setting-switch">
+                <div class="admin-setting-icon">
+                  <span class="icon-[tabler--shield-check] size-6" aria-hidden="true"></span>
+                </div>
+                <div>
+                  <label class="admin-setting-label block text-sm font-medium leading-normal" for="user_trusted"><%- (__("Trusted Member")) ?? '' %></label>
+                  <div id="user_trusted-help" class="admin-setting-help text-sm leading-relaxed"><%- (__("Trusted accounts receive the Trusted Member badge and are skipped by automated spam filters")) ?? '' %></div>
+                </div>
+                <div class="text-end">
+                  <input type="checkbox" class="switch switch-primary" name="user_trusted" id="user_trusted" <% if (L.data?.["user_trusted"]) { %>checked<% } %> aria-describedby="user_trusted-help">
+                </div>
+              </div>
+
+              <div class="admin-setting-switch js_admin-setting-switch">
+                <div class="admin-setting-icon">
+                  <span class="icon-[tabler--crown] size-6" aria-hidden="true"></span>
+                </div>
+                <div>
+                  <label class="admin-setting-label block text-sm font-medium leading-normal" for="user_founder"><%- (__("Founding Member")) ?? '' %></label>
+                  <div id="user_founder-help" class="admin-setting-help text-sm leading-relaxed"><%- (__("If enabled this user displays the Founding Member emblem")) ?? '' %></div>
+                </div>
+                <div class="text-end">
+                  <input type="checkbox" class="switch switch-primary" name="user_founder" id="user_founder" <% if (L.data?.["user_is_founder"]) { %>checked<% } %> aria-describedby="user_founder-help">
                 </div>
               </div>
 

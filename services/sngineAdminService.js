@@ -45,7 +45,7 @@ const {
     SystemCatalog,
     UserSocialMeta,
 } = require('../models');
-const { formatCountry, isOid } = require('./sngineCoreService');
+const { formatCountry, resolveUserBadges, isOid } = require('./sngineCoreService');
 
 function getLast12Months() {
     const labels = [];
@@ -73,6 +73,7 @@ function formatUserRow(u, extra = {}) {
     const validBday = bday && !Number.isNaN(bday.getTime());
     const wp = Array.isArray(u.workplaces) && u.workplaces[0] ? u.workplaces[0] : {};
     const ed = Array.isArray(u.educations) && u.educations[0] ? u.educations[0] : {};
+    const b = resolveUserBadges(u);
     return {
         user_id: String(u._id),
         user_name: u.username,
@@ -83,14 +84,16 @@ function formatUserRow(u, extra = {}) {
         user_phone: (u.phones && u.phones[0]) || '',
         user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
         user_cover: u.coverUrl || '',
-        user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
-        user_subscribed: u.planTier === 'pro',
+        user_verified: b.isVerified,
+        user_subscribed: b.isPro,
+        user_trusted: b.isTrusted,
+        user_spam_status: b.spamStatus,
         user_activated: u.status !== 'deactivated',
-        user_email_verified: u.emailVerified !== false,
+        user_email_verified: b.isEmailVerified,
         user_approved: u.status === 'active',
         user_banned: u.status === 'banned',
         user_banned_message: u.statusReason || '',
-        user_group: (u.role === 'admin' || u.role === 'super_admin') ? 1 : (u.role === 'moderator' ? 2 : 3),
+        user_group: b.isAdmin ? 1 : (b.isModerator ? 2 : 3),
         user_group_custom: u.customUserGroupId ? String(u.customUserGroupId) : '0',
         user_group_title: u.role || 'user',
         user_registered: u.createdAt ? new Date(u.createdAt).toISOString().slice(0, 19).replace('T', ' ') : '',
@@ -112,7 +115,9 @@ function formatUserRow(u, extra = {}) {
         user_edu_school: ed.school || '',
         user_edu_major: ed.degree || '',
         user_edu_class: ed.endYear || '',
-        user_country: extra.countryId || u.country || u.geo?.country || 'Nigeria',
+        user_country: extra.countryId || b.country.name,
+        user_country_name: b.country.name,
+        user_country_flag: b.country.flag,
         user_gender: extra.genderId || u.gender || '',
         user_birthdate: validBday ? bday.toISOString().slice(0, 10) : '',
         user_birthdate_parsed: validBday
@@ -125,7 +130,7 @@ function formatUserRow(u, extra = {}) {
         followers: extra.followersCount !== undefined ? extra.followersCount : Number(u.followersCount || 0),
         followings: extra.followingCount !== undefined ? extra.followingCount : Number(u.followingCount || 0),
         friends: extra.friendsCount !== undefined ? extra.friendsCount : Number(u.connectionsCount || 0),
-        user_is_founder: Boolean(u.isFounder),
+        user_is_founder: b.isFounder,
         _raw: u,
     };
 }

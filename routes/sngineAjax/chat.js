@@ -3,7 +3,7 @@
 const { Conversation, Message, User, Page, UserSocialMeta, Reaction } = require('../../models');
 const { CHANNELS, triggerEvent } = require('../../config/pusher');
 const { translateBiDirectional } = require('../../services/translationService');
-const { isOid, toSngineUser } = require('../../services/sngineCoreService');
+const { isOid, toSngineUser, getViewerRelations } = require('../../services/sngineCoreService');
 const {
     decodeStickersInHtml,
     isStickerOnlyText,
@@ -143,6 +143,30 @@ function formatConversation(conv, viewerId, messagesList = null, opts = {}) {
             user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username,
             user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
         })),
+    };
+}
+
+function buildConversationProfile(fmtConv, fmtMsgs, primaryUser, rels = {}) {
+    const sharedPhotos = (Array.isArray(fmtMsgs) ? fmtMsgs : [])
+        .filter((m) => m && m.image)
+        .slice(-9)
+        .reverse()
+        .map((m) => ({ image: m.image, message_id: m.message_id }));
+    if (fmtConv && fmtConv.multiple_recipients) {
+        return {
+            is_group: true,
+            members_count: (fmtConv.recipients ? fmtConv.recipients.length : 0) + 1,
+            photos: sharedPhotos.length ? sharedPhotos : null,
+            photos_count: sharedPhotos.length,
+        };
+    }
+    if (!primaryUser) return null;
+    const mapped = toSngineUser(primaryUser, rels);
+    return {
+        ...mapped,
+        is_group: false,
+        photos: sharedPhotos.length ? sharedPhotos : null,
+        photos_count: sharedPhotos.length,
     };
 }
 
@@ -409,9 +433,11 @@ async function handleChatAjax(req, res) {
                 const primaryUser = fmtConv.user_id && isOid(fmtConv.user_id)
                     ? await User.findById(fmtConv.user_id).lean()
                     : null;
+                const rels = await getViewerRelations(String(viewer._id));
+                const conversation_profile = buildConversationProfile(fmtConv, fmtMsgs, primaryUser, rels);
                 const conversation_html = res.renderNovaHtml('ajax.chat.conversation.tpl', {
                     conversation: fmtConv,
-                    conversation_profile: primaryUser ? toSngineUser(primaryUser) : null,
+                    conversation_profile,
                 });
 
                 return res.json({
@@ -704,4 +730,4 @@ async function handleChatAjax(req, res) {
     }
 }
 
-module.exports = { handleChatAjax, formatConversation, formatMessage, getUnreadConversationSet };
+module.exports = { handleChatAjax, formatConversation, formatMessage, buildConversationProfile, getUnreadConversationSet };

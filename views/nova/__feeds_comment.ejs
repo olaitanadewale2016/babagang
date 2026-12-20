@@ -49,10 +49,22 @@
               <a class="text-base-content! hover:text-primary!" href="<%- (L._comment?.["author_url"]) ?? '' %>"><%- (L._comment?.["author_name"]) ?? '' %></a>
             </span>
             <% if (L._comment?.["author_verified"]) { %>
-              <%- _inc("__badge.tpl", { "_badge": ("verified"), "_badge_type": ("user"), "_badge_size": (20) }) %>
+              <%- _inc("__badge.tpl", { "_badge": ("verified"), "_badge_type": ("user"), "_badge_size": (18) }) %>
             <% } %>
             <% if (L._comment?.["user_subscribed"]) { %>
-              <%- _inc("__badge.tpl", { "_badge": ("pro"), "_badge_package": (L._comment?.["package_name"]), "_badge_size": (20) }) %>
+              <%- _inc("__badge.tpl", { "_badge": ("pro"), "_badge_package": (L._comment?.["package_name"]), "_badge_size": (18) }) %>
+            <% } %>
+            <% if (L._comment?.["author_admin"]) { %>
+              <%- _inc("__badge.tpl", { "_badge": ("admin"), "_badge_size": (16) }) %>
+            <% } %>
+            <% if (L._comment?.["author_founder"]) { %>
+              <%- _inc("__badge.tpl", { "_badge": ("founder"), "_badge_size": (16) }) %>
+            <% } %>
+            <% if (L._comment?.["author_trusted"]) { %>
+              <%- _inc("__badge.tpl", { "_badge": ("trusted"), "_badge_size": (16) }) %>
+            <% } %>
+            <% if (L._comment?.["author_country_flag"]) { %>
+              <%- _inc("__badge.tpl", { "_badge": ("country"), "_badge_flag": (L._comment?.["author_country_flag"]), "_badge_country_name": (L._comment?.["author_country_name"]) }) %>
             <% } %>
             <% if (L._comment?.["spam_badge"]) { %>
               <span class="badge badge-soft <% if (L._comment?.["spam_badge"] == 2) { %>badge-warning<% } else { %>badge-error<% } %> badge-sm rounded-full whitespace-nowrap" title="<%- (__("Only its author and your team can see this")) ?? '' %>"><% if (L._comment?.["spam_badge"] == 2) { %><%- (__("On Hold")) ?? '' %><% } else { %><%- (__("Hidden as Spam")) ?? '' %><% } %></span>

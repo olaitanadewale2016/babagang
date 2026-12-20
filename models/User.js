@@ -32,6 +32,13 @@ const userSchema = new Schema({
     emailVerified: { type: Boolean, default: true },
     emailVerifiedAt: { type: Date, default: null },
     isFounder: { type: Boolean, default: false, index: true },
+    isTrusted: { type: Boolean, default: false },
+    spamStatus: {
+        type: String,
+        enum: ['new', 'regular', 'trusted', 'suspected', 'spammer'],
+        default: 'regular',
+    },
+    userStarted: { type: Boolean, default: false },
     planTier: { type: String, enum: ['free', 'pro'], default: 'free' },
     customUserGroupId: { type: Schema.Types.ObjectId, ref: 'Role', default: null },
     preferredLanguage: { type: String, default: 'en_us' },
@@ -50,6 +57,7 @@ const userSchema = new Schema({
     relationshipStatus: { type: String, default: '' },
     designation: { type: String, default: '' },
     location: { type: String, default: '' },
+    country: { type: String, default: 'Nigeria', trim: true },
     geo: {
         lat: { type: Number, default: null },
         lng: { type: Number, default: null },
@@ -73,6 +81,7 @@ const userSchema = new Schema({
     workplaces: [{
         company: { type: String, required: true, trim: true },
         title: { type: String, default: '' },
+        url: { type: String, default: '' },
         logoUrl: { type: String, default: '/images/logo/08.svg' },
         startDate: { type: String, default: '' },
         endDate: { type: String, default: 'Present' },

@@ -370,6 +370,12 @@ async function handleAdminAjax(req, res) {
                             }
                         }
                         target.isVerifiedBadge = parseBool(req.body.user_verified);
+                        target.isTrusted = parseBool(req.body.user_trusted) || target.isFounder || ['admin', 'super_admin', 'moderator'].includes(target.role);
+                        if (target.isTrusted) target.spamStatus = 'trusted';
+                        else if (target.spamStatus === 'trusted') target.spamStatus = 'regular';
+                        if (req.body.user_founder !== undefined) {
+                            target.isFounder = parseBool(req.body.user_founder) || target.role === 'super_admin';
+                        }
                         if (req.body.user_email_verified !== undefined || req.body.user_activated !== undefined) {
                             const verified = parseBool(req.body.user_email_verified ?? req.body.user_activated);
                             target.emailVerified = verified;

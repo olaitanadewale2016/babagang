@@ -8,6 +8,7 @@ const { SNGINE_LANGUAGES, resolveLanguageMeta, getDictionary } = require('../con
 const { SystemCatalog, User, Gift, Merit, StaticPage, AdCampaign, Connection, Notification } = require('../models');
 const { getStickers, getStickersSync } = require('../services/stickerService');
 const { getPaystackSettings } = require('../services/paystackService');
+const { resolveUserBadges, getCachedCoreData, computeProfileCompletion } = require('../services/sngineCoreService');
 
 const VALID_LANDINGS = ['nova', 'aurora', 'caelus', 'liquid', 'minimal', 'orbit', 'retro', 'studio', 'summit', 'terminal', 'vega'];
 let cachedStaticPages = null;
@@ -578,6 +579,18 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
 
         // Feature toggles (all Sngine modules available & admin-toggleable; Dating/Movies/Games off by default unless enabled in AdminCP)
         registration_enabled: cfg.registrationEnabled !== false,
+        getting_started: true,
+        getting_started_profile_image_required: false,
+        getting_started_location_required: false,
+        getting_started_work_required: false,
+        getting_started_education_required: false,
+        location_info_enabled: true,
+        work_info_enabled: true,
+        education_info_enabled: true,
+        biography_info_enabled: true,
+        relationship_info_enabled: true,
+        website_info_enabled: true,
+        genders_disabled: false,
         activation_enabled: false,
         activation_required: false,
         activation_type: 'email',
@@ -617,6 +630,7 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         merits_enabled: true,
         merits_widgets_balance: true,
         merits_widgets_winners: true,
+        merits_widgets_statistics: true,
         movies_enabled: sng.movies_enabled !== undefined ? Boolean(sng.movies_enabled) : true,
         games_enabled: sng.games_enabled !== undefined ? Boolean(sng.games_enabled) : true,
         dating_enabled: sng.dating_enabled !== undefined ? Boolean(sng.dating_enabled) : true,
@@ -790,6 +804,11 @@ function mapUserToSngine(u, stickers = null, conversations = null, meritsBalance
     const fullName = [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member';
     const isAdmin = hasMinRole(u, 'admin');
     const isModerator = hasMinRole(u, 'moderator');
+    const b = resolveUserBadges(u);
+    const wp = Array.isArray(u.workplaces) && u.workplaces[0] ? u.workplaces[0] : {};
+    const ed = Array.isArray(u.educations) && u.educations[0] ? u.educations[0] : {};
+    const avatar = u.avatarUrl || '/images/avatar/placeholder.jpg';
+    const cover = u.coverUrl || '';
     const reqList = Array.isArray(friendRequests) ? friendRequests : [];
     const sentList = Array.isArray(friendRequestsSent) ? friendRequestsSent : [];
     const notifList = Array.isArray(notifications) ? notifications : [];
@@ -809,12 +828,30 @@ function mapUserToSngine(u, stickers = null, conversations = null, meritsBalance
             user_lastname: u.lastName || '',
             user_fullname: fullName,
             user_email: u.email || '',
-            user_phone: u.phone || '',
-            user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
-            user_cover: u.coverUrl || '',
-            user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
-            user_email_verified: u.emailVerified !== false,
-            user_subscribed: u.planTier === 'pro',
+            user_phone: u.phone || (Array.isArray(u.phones) && u.phones[0]) || '',
+            user_picture: avatar,
+            user_picture_full: avatar,
+            user_picture_id: String(u._id),
+            user_picture_default: avatar.includes('placeholder'),
+            user_cover: cover,
+            user_cover_full: cover,
+            user_cover_default: !cover || cover.includes('blank'),
+            user_verified: b.isVerified,
+            user_email_verified: b.isEmailVerified,
+            user_subscribed: b.isPro,
+            package_name: b.packageName,
+            user_is_admin: b.isAdmin,
+            user_is_moderator: b.isModerator,
+            user_is_founder: b.isFounder,
+            user_trusted: b.isTrusted,
+            user_spam_status: b.spamStatus,
+            user_country: b.country.name,
+            user_country_flag: b.country.flag,
+            user_country_code: b.country.code,
+            user_country_badge: b.country,
+            user_badges: b.badges,
+            user_started: Boolean(u.userStarted),
+            profile_completion: computeProfileCompletion(u),
             user_activated: u.emailVerified !== false && u.status !== 'deactivated',
             user_banned: u.status === 'banned',
             user_approved: u.status !== 'pending',
@@ -837,10 +874,15 @@ function mapUserToSngine(u, stickers = null, conversations = null, meritsBalance
             user_market_balance: Number(u.marketBalance || 0),
             user_monetization_balance: Number(u.monetizationBalance || 0),
             user_biography: u.bio || '',
-            user_work_title: u.designation || u.headline || '',
+            user_work_title: u.designation || u.headline || wp.title || '',
+            user_work_place: wp.company || '',
+            user_work_url: wp.url || '',
+            user_edu_school: ed.school || '',
+            user_edu_major: ed.degree || '',
+            user_edu_class: ed.endYear || '',
             user_current_city: u.location || '',
-            user_country: u.country || 'Nigeria',
-            user_birthdate: u.birthday || '',
+            user_hometown: u.hometown || '',
+            user_birthdate: u.birthday ? new Date(u.birthday).toISOString().slice(0, 10) : '',
             user_gender: u.gender || '',
             can_add_posts: true,
             can_publish_posts: true,
@@ -1368,20 +1410,91 @@ function renderNova(req, res, tplName, extra = {}, statusCode = 200) {
 
 async function sngineContextMiddleware(req, res, next) {
     try {
-        const [langs, stickers, staticPages] = await Promise.all([
+        const isAjax = req.path.startsWith('/includes/ajax/');
+        const [langs, stickers, staticPages, cachedAds, cachedGifts, cachedContacts] = await Promise.all([
             getEnabledLanguages(),
             getStickers(),
             getFooterStaticPages(),
+            !isAjax
+                ? getCachedCoreData('ctx:ads_campaigns', 45000, async () => {
+                    const adDocs = await AdCampaign.find({ status: { $in: ['approved', 'active'] } })
+                        .select('advertiserId biddingType title sponsorName content footerNote ctaUrl imageUrl placement')
+                        .sort({ createdAt: -1 })
+                        .limit(4)
+                        .lean()
+                        .catch(() => []);
+                    return adDocs.length ? adDocs.map((a) => ({
+                        campaign_id: String(a._id),
+                        campaign_user_id: a.advertiserId ? String(a.advertiserId) : '',
+                        campaign_bidding: a.biddingType || 'click',
+                        ads_type: 'sidebar',
+                        ads_title: a.title || a.sponsorName || 'Sponsored',
+                        ads_description: a.content || a.footerNote || '',
+                        ads_url: a.ctaUrl || '/ads',
+                        ads_image: a.imageUrl || '/images/post/3by2/02.jpg',
+                        ads_bidding: a.biddingType || 'click',
+                        ads_placement: a.placement || 'sidebar',
+                    })) : null;
+                })
+                : Promise.resolve(null),
+            (!isAjax && req.user && req.user._id)
+                ? getCachedCoreData('ctx:gifts', 120000, async () => {
+                    const giftDocs = await Gift.find().select('title image price').limit(24).lean().catch(() => []);
+                    return giftDocs.map((g) => ({
+                        gift_id: String(g._id),
+                        title: g.title || 'Gift',
+                        image: g.image || '/nova/images/reactions/love.png',
+                        points: Number(g.price || 10),
+                    }));
+                })
+                : Promise.resolve([]),
+            (!isAjax && req.user && req.user._id)
+                ? getCachedCoreData('ctx:sidebar_contacts', 30000, async () => {
+                    return User.find({ status: 'active' })
+                        .select('firstName lastName username avatarUrl lastActiveAt isVerifiedBadge planTier role isFounder isTrusted country geo.country')
+                        .sort({ lastActiveAt: -1 })
+                        .limit(20)
+                        .lean()
+                        .catch(() => []);
+                })
+                : Promise.resolve([]),
         ]);
         req.sngineEnabledLanguages = langs;
         req.sngineStickers = stickers;
         req.sngineStaticPages = staticPages;
-        if (req.user && req.user._id && (!req.path.startsWith('/includes/ajax/') || req.path.includes('merits'))) {
+        if (!isAjax) req.sngineAdsCampaigns = cachedAds;
+
+        if (req.user && req.user._id && (!isAjax || req.path.includes('merits'))) {
+            const viewerIdStr = String(req.user._id);
             const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
             const maxMerits = Number(req.platformConfig?.sngineOptions?.merits_peroid_max || 5);
-            const [sentMerits, recvMerits] = await Promise.all([
+            const [sentMerits, recvMerits, incomingConns, sentConns, notifDocs] = await Promise.all([
                 Merit.countDocuments({ senderId: req.user._id, createdAt: { $gte: startOfMonth } }).catch(() => 0),
                 Merit.countDocuments({ recipientIds: req.user._id }).catch(() => 0),
+                !isAjax
+                    ? Connection.find({ recipientId: req.user._id, status: 'pending' })
+                        .populate('requesterId', 'firstName lastName username avatarUrl isVerifiedBadge planTier role isFounder isTrusted headline designation location country geo.country')
+                        .sort({ createdAt: -1 })
+                        .limit(30)
+                        .lean()
+                        .catch(() => [])
+                    : Promise.resolve([]),
+                !isAjax
+                    ? Connection.find({ requesterId: req.user._id, status: 'pending' })
+                        .populate('recipientId', 'firstName lastName username avatarUrl isVerifiedBadge planTier role isFounder isTrusted headline designation location country geo.country')
+                        .sort({ createdAt: -1 })
+                        .limit(30)
+                        .lean()
+                        .catch(() => [])
+                    : Promise.resolve([]),
+                !isAjax
+                    ? Notification.find({ recipientId: req.user._id })
+                        .populate('latestActorId', 'firstName lastName username avatarUrl')
+                        .sort({ createdAt: -1 })
+                        .limit(25)
+                        .lean()
+                        .catch(() => [])
+                    : Promise.resolve([]),
             ]);
             req.sngineMeritsBalance = {
                 max: maxMerits,
@@ -1389,116 +1502,88 @@ async function sngineContextMiddleware(req, res, next) {
                 received: recvMerits,
                 remining: Math.max(0, maxMerits - sentMerits),
             };
-        }
-        if (!req.path.startsWith('/includes/ajax/')) {
-            const adDocs = await AdCampaign.find({ status: { $in: ['approved', 'active'] } }).sort({ createdAt: -1 }).limit(4).lean().catch(() => []);
-            req.sngineAdsCampaigns = adDocs.length ? adDocs.map((a) => ({
-                campaign_id: String(a._id),
-                campaign_user_id: a.advertiserId ? String(a.advertiserId) : '',
-                campaign_bidding: a.biddingType || 'click',
-                ads_type: 'sidebar',
-                ads_title: a.title || a.sponsorName || 'Sponsored',
-                ads_description: a.content || a.footerNote || '',
-                ads_url: a.ctaUrl || '/ads',
-                ads_image: a.imageUrl || '/images/post/3by2/02.jpg',
-                ads_bidding: a.biddingType || 'click',
-                ads_placement: a.placement || 'sidebar',
-            })) : null;
-        }
-        if (req.user && req.user._id && !req.path.startsWith('/includes/ajax/')) {
-            const [contacts, giftDocs, incomingConns, sentConns, notifDocs] = await Promise.all([
-                User.find({ _id: { $ne: req.user._id }, status: 'active' })
-                    .select('firstName lastName username avatarUrl lastActiveAt isVerifiedBadge planTier')
-                    .sort({ lastActiveAt: -1 })
-                    .limit(18)
-                    .lean()
-                    .catch(() => []),
-                Gift.find().limit(24).lean().catch(() => []),
-                Connection.find({ recipientId: req.user._id, status: 'pending' })
-                    .populate('requesterId', 'firstName lastName username avatarUrl isVerifiedBadge planTier headline designation location country')
-                    .sort({ createdAt: -1 })
-                    .limit(30)
-                    .lean()
-                    .catch(() => []),
-                Connection.find({ requesterId: req.user._id, status: 'pending' })
-                    .populate('recipientId', 'firstName lastName username avatarUrl isVerifiedBadge planTier headline designation location country')
-                    .sort({ createdAt: -1 })
-                    .limit(30)
-                    .lean()
-                    .catch(() => []),
-                Notification.find({ recipientId: req.user._id })
-                    .populate('latestActorId', 'firstName lastName username avatarUrl')
-                    .sort({ createdAt: -1 })
-                    .limit(30)
-                    .lean()
-                    .catch(() => []),
-            ]);
-            req.sngineNotifications = notifDocs.map((n) => ({
-                notification_id: String(n._id),
-                seen: Boolean(n.isRead),
-                url: n.actionUrl || '/',
-                full_url: n.actionUrl || '/',
-                message: n.message || 'Activity',
-                icon: n.type === 'live' ? 'icon-[tabler--broadcast]' : 'icon-[tabler--bell]',
-                time: n.createdAt ? new Date(n.createdAt).toISOString() : '',
-                user_fullname: n.latestActorId ? ([n.latestActorId.firstName, n.latestActorId.lastName].filter(Boolean).join(' ') || n.latestActorId.username) : 'Grovia',
-                user_picture: n.latestActorId?.avatarUrl || '/images/avatar/placeholder.jpg',
-            }));
-            req.sngineFriendRequests = incomingConns
-                .filter((c) => c.requesterId && c.requesterId._id)
-                .map((c) => {
-                    const u = c.requesterId;
-                    return {
-                        user_id: String(u._id),
-                        user_name: u.username || '',
-                        user_firstname: u.firstName || '',
-                        user_lastname: u.lastName || '',
-                        user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member',
-                        user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
-                        user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
-                        user_work_title: u.designation || u.headline || '',
-                        user_current_city: u.location || '',
-                        user_country: u.country || '',
-                        connection: 'request',
-                        mutual_friends_count: 0,
-                    };
-                });
-            req.sngineFriendRequestsSent = sentConns
-                .filter((c) => c.recipientId && c.recipientId._id)
-                .map((c) => {
-                    const u = c.recipientId;
-                    return {
-                        user_id: String(u._id),
-                        user_name: u.username || '',
-                        user_firstname: u.firstName || '',
-                        user_lastname: u.lastName || '',
-                        user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member',
-                        user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
-                        user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
-                        user_work_title: u.designation || u.headline || '',
-                        user_current_city: u.location || '',
-                        user_country: u.country || '',
-                        connection: 'cancel',
-                        mutual_friends_count: 0,
-                    };
-                });
-            req.sngineSidebarFriends = contacts.map((u) => ({
-                user_id: String(u._id),
-                user_name: u.username,
-                user_firstname: u.firstName || '',
-                user_lastname: u.lastName || '',
-                user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username,
-                user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
-                user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
-                user_is_online: Boolean(u.lastActiveAt && (Date.now() - new Date(u.lastActiveAt).getTime()) < 600000),
-                user_last_seen: u.lastActiveAt ? new Date(u.lastActiveAt).toISOString() : '',
-            }));
-            req.sngineGifts = giftDocs.map((g) => ({
-                gift_id: String(g._id),
-                title: g.title || 'Gift',
-                image: g.image || '/nova/images/reactions/love.png',
-                points: Number(g.price || 10),
-            }));
+            if (!isAjax) {
+                req.sngineNotifications = notifDocs.map((n) => ({
+                    notification_id: String(n._id),
+                    seen: Boolean(n.isRead),
+                    url: n.actionUrl || '/',
+                    full_url: n.actionUrl || '/',
+                    message: n.message || 'Activity',
+                    icon: n.type === 'live' ? 'icon-[tabler--broadcast]' : 'icon-[tabler--bell]',
+                    time: n.createdAt ? new Date(n.createdAt).toISOString() : '',
+                    user_fullname: n.latestActorId ? ([n.latestActorId.firstName, n.latestActorId.lastName].filter(Boolean).join(' ') || n.latestActorId.username) : 'Grovia',
+                    user_picture: n.latestActorId?.avatarUrl || '/images/avatar/placeholder.jpg',
+                }));
+                req.sngineFriendRequests = incomingConns
+                    .filter((c) => c.requesterId && c.requesterId._id)
+                    .map((c) => {
+                        const u = c.requesterId;
+                        const ub = resolveUserBadges(u);
+                        return {
+                            user_id: String(u._id),
+                            user_name: u.username || '',
+                            user_firstname: u.firstName || '',
+                            user_lastname: u.lastName || '',
+                            user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member',
+                            user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
+                            user_verified: ub.isVerified,
+                            user_subscribed: ub.isPro,
+                            user_is_admin: ub.isAdmin,
+                            user_is_founder: ub.isFounder,
+                            user_trusted: ub.isTrusted,
+                            user_country: ub.country.name,
+                            user_country_flag: ub.country.flag,
+                            user_work_title: u.designation || u.headline || '',
+                            user_current_city: u.location || '',
+                            connection: 'request',
+                            mutual_friends_count: 0,
+                        };
+                    });
+                req.sngineFriendRequestsSent = sentConns
+                    .filter((c) => c.recipientId && c.recipientId._id)
+                    .map((c) => {
+                        const u = c.recipientId;
+                        const ub = resolveUserBadges(u);
+                        return {
+                            user_id: String(u._id),
+                            user_name: u.username || '',
+                            user_firstname: u.firstName || '',
+                            user_lastname: u.lastName || '',
+                            user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member',
+                            user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
+                            user_verified: ub.isVerified,
+                            user_subscribed: ub.isPro,
+                            user_is_admin: ub.isAdmin,
+                            user_is_founder: ub.isFounder,
+                            user_trusted: ub.isTrusted,
+                            user_country: ub.country.name,
+                            user_country_flag: ub.country.flag,
+                            user_work_title: u.designation || u.headline || '',
+                            user_current_city: u.location || '',
+                            connection: 'cancel',
+                            mutual_friends_count: 0,
+                        };
+                    });
+                req.sngineSidebarFriends = (cachedContacts || [])
+                    .filter((u) => String(u._id) !== viewerIdStr)
+                    .slice(0, 18)
+                    .map((u) => {
+                        const ub = resolveUserBadges(u);
+                        return {
+                            user_id: String(u._id),
+                            user_name: u.username,
+                            user_firstname: u.firstName || '',
+                            user_lastname: u.lastName || '',
+                            user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username,
+                            user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
+                            user_verified: ub.isVerified,
+                            user_country_flag: ub.country.flag,
+                            user_is_online: Boolean(u.lastActiveAt && (Date.now() - new Date(u.lastActiveAt).getTime()) < 600000),
+                            user_last_seen: u.lastActiveAt ? new Date(u.lastActiveAt).toISOString() : '',
+                        };
+                    });
+                req.sngineGifts = cachedGifts;
+            }
         }
         const queryLang = req.query && typeof req.query.lang === 'string' ? req.query.lang.trim() : '';
         if (queryLang) {

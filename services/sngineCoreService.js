@@ -61,6 +61,165 @@ const FEELING_TYPES = [
     { action: 'celebrating', text: 'Celebrating', icon: 'celebrating', placeholder: 'What are you celebrating?' },
 ];
 
+const CORE_TTL_CACHE = new Map();
+
+async function getCachedCoreData(key, ttlMs, loader) {
+    const now = Date.now();
+    const hit = CORE_TTL_CACHE.get(key);
+    if (hit && hit.expiresAt > now) {
+        return hit.value;
+    }
+    const val = await loader();
+    CORE_TTL_CACHE.set(key, { value: val, expiresAt: now + ttlMs });
+    return val;
+}
+
+function invalidateCoreCache(prefix = '') {
+    if (!prefix) {
+        CORE_TTL_CACHE.clear();
+        return;
+    }
+    for (const k of CORE_TTL_CACHE.keys()) {
+        if (k.startsWith(prefix)) CORE_TTL_CACHE.delete(k);
+    }
+}
+
+const COUNTRY_BADGE_CATALOG = [
+    ['Nigeria', 'NG', '🇳🇬'], ['Ghana', 'GH', '🇬🇭'], ['Kenya', 'KE', '🇰🇪'], ['South Africa', 'ZA', '🇿🇦'],
+    ['Egypt', 'EG', '🇪🇬'], ['Morocco', 'MA', '🇲🇦'], ['Ethiopia', 'ET', '🇪🇹'], ['Tanzania', 'TZ', '🇹🇿'],
+    ['Uganda', 'UG', '🇺🇬'], ['Rwanda', 'RW', '🇷🇼'], ['Senegal', 'SN', '🇸🇳'], ['Cameroon', 'CM', '🇨🇲'],
+    ["Côte d'Ivoire", 'CI', '🇨🇮'], ['Ivory Coast', 'CI', '🇨🇮'], ['Algeria', 'DZ', '🇩🇿'], ['Tunisia', 'TN', '🇹🇳'],
+    ['Zimbabwe', 'ZW', '🇿🇼'], ['Zambia', 'ZM', '🇿🇲'], ['Botswana', 'BW', '🇧🇼'], ['Namibia', 'NA', '🇳🇦'],
+    ['Angola', 'AO', '🇦🇴'], ['Mozambique', 'MZ', '🇲🇿'], ['Benin', 'BJ', '🇧🇯'], ['Togo', 'TG', '🇹🇬'],
+    ['Sierra Leone', 'SL', '🇸🇱'], ['Liberia', 'LR', '🇱🇷'], ['Gambia', 'GM', '🇬🇲'], ['Malawi', 'MW', '🇲🇼'],
+    ['Mali', 'ML', '🇲🇱'], ['Niger', 'NE', '🇳🇪'], ['Sudan', 'SD', '🇸🇩'], ['Somalia', 'SO', '🇸🇴'],
+    ['DR Congo', 'CD', '🇨🇩'], ['Congo', 'CG', '🇨🇬'], ['Gabon', 'GA', '🇬🇦'], ['Mauritius', 'MU', '🇲🇺'],
+    ['United States', 'US', '🇺🇸'], ['USA', 'US', '🇺🇸'], ['United Kingdom', 'GB', '🇬🇧'], ['UK', 'GB', '🇬🇧'],
+    ['Canada', 'CA', '🇨🇦'], ['France', 'FR', '🇫🇷'], ['Germany', 'DE', '🇩🇪'], ['Netherlands', 'NL', '🇳🇱'],
+    ['Spain', 'ES', '🇪🇸'], ['Italy', 'IT', '🇮🇹'], ['Portugal', 'PT', '🇵🇹'], ['Ireland', 'IE', '🇮🇪'],
+    ['United Arab Emirates', 'AE', '🇦🇪'], ['UAE', 'AE', '🇦🇪'], ['Saudi Arabia', 'SA', '🇸🇦'],
+    ['India', 'IN', '🇮🇳'], ['China', 'CN', '🇨🇳'], ['Japan', 'JP', '🇯🇵'], ['South Korea', 'KR', '🇰🇷'],
+    ['Australia', 'AU', '🇦🇺'], ['Brazil', 'BR', '🇧🇷'], ['Mexico', 'MX', '🇲🇽'], ['Jamaica', 'JM', '🇯🇲'],
+    ['Trinidad and Tobago', 'TT', '🇹🇹'], ['Barbados', 'BB', '🇧🇧'],
+];
+
+const COUNTRY_BY_KEY = new Map();
+for (const [name, code, flag] of COUNTRY_BADGE_CATALOG) {
+    COUNTRY_BY_KEY.set(name.toLowerCase(), { name, code, flag });
+    COUNTRY_BY_KEY.set(code.toLowerCase(), { name, code, flag });
+}
+
+function isoToFlagEmoji(isoCode) {
+    const clean = String(isoCode || '').trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(clean)) return '🌍';
+    return String.fromCodePoint(...[...clean].map((c) => 127397 + c.charCodeAt(0)));
+}
+
+function resolveCountryBadge(countryRaw, locationRaw = '') {
+    const candidates = [String(countryRaw || '').trim(), String(locationRaw || '').trim()].filter(Boolean);
+    for (const cand of candidates) {
+        const direct = COUNTRY_BY_KEY.get(cand.toLowerCase());
+        if (direct) return { ...direct, label: `${direct.flag} ${direct.name}` };
+        const parts = cand.split(',').map((s) => s.trim()).filter(Boolean).reverse();
+        for (const p of parts) {
+            const hit = COUNTRY_BY_KEY.get(p.toLowerCase());
+            if (hit) return { ...hit, label: `${hit.flag} ${hit.name}` };
+        }
+        for (const [name, code, flag] of COUNTRY_BADGE_CATALOG) {
+            if (cand.toLowerCase().includes(name.toLowerCase())) {
+                return { name, code, flag, label: `${flag} ${name}` };
+            }
+        }
+    }
+    if (countryRaw && typeof countryRaw === 'string' && countryRaw.trim() && !isOid(countryRaw.trim())) {
+        const clean = countryRaw.trim();
+        const flag = /^[A-Z]{2}$/i.test(clean) ? isoToFlagEmoji(clean) : '🌍';
+        return { name: clean, code: clean.slice(0, 2).toUpperCase(), flag, label: `${flag} ${clean}` };
+    }
+    return { name: 'Nigeria', code: 'NG', flag: '🇳🇬', label: '🇳🇬 Nigeria' };
+}
+
+function resolveUserBadges(u) {
+    const obj = u && typeof u === 'object' ? u : {};
+    const role = String(obj.role || 'user').toLowerCase();
+    const isAdmin = role === 'super_admin' || role === 'admin';
+    const isModerator = role === 'moderator';
+    const isFounder = Boolean(obj.isFounder || isAdmin);
+    const isPro = Boolean(obj.planTier === 'pro' || isAdmin);
+    const isVerified = Boolean(obj.isVerifiedBadge || isAdmin);
+    // Exact PHP v5.1 spam_user_status() rule: admins, moderators, verified, pro, and explicitly trusted accounts are Trusted
+    const isTrusted = Boolean(
+        obj.isTrusted
+        || obj.spamStatus === 'trusted'
+        || isAdmin
+        || isModerator
+        || isFounder
+        || isVerified
+        || isPro
+    );
+    const isEmailVerified = obj.emailVerified !== false;
+    const spamStatus = (obj.spamStatus === 'spammer' || obj.spamStatus === 'suspected')
+        ? obj.spamStatus
+        : (isTrusted ? 'trusted' : (obj.spamStatus || 'regular'));
+    const country = resolveCountryBadge(obj.country || obj.geo?.country || '', obj.location || '');
+    const packageName = isPro ? (obj.packageName || (isAdmin ? 'Pro' : 'Grovia Pro')) : '';
+
+    const badges = [];
+    if (isAdmin) {
+        badges.push({ key: 'admin', label: 'Administrator', icon: 'icon-[tabler--shield-star]', tone: 'badge-error', description: 'Grovia Platform Administrator' });
+    } else if (isModerator) {
+        badges.push({ key: 'moderator', label: 'Moderator', icon: 'icon-[tabler--shield-check]', tone: 'badge-secondary', description: 'Grovia Community Moderator' });
+    }
+    if (isFounder) {
+        badges.push({ key: 'founder', label: 'Founding Member', icon: 'icon-[tabler--crown]', tone: 'badge-warning', description: 'Grovia Founding Member' });
+    }
+    if (isTrusted) {
+        badges.push({ key: 'trusted', label: 'Trusted Member', icon: 'icon-[tabler--rosette-discount-check]', tone: 'badge-success', description: 'Trusted Community Member' });
+    }
+    if (isPro) {
+        badges.push({ key: 'pro', label: 'Pro Member', icon: 'icon-[tabler--bolt]', tone: 'badge-primary', description: 'Grovia Pro Member' });
+    }
+    if (isVerified) {
+        badges.push({ key: 'verified', label: 'Verified', icon: 'icon-[tabler--discount-check-filled]', tone: 'badge-info', description: 'Verified Account' });
+    }
+    badges.push({ key: 'country', label: country.name, flag: country.flag, code: country.code, tone: 'badge-neutral', description: `Member from ${country.name}` });
+    if (isEmailVerified) {
+        badges.push({ key: 'email_verified', label: 'Email Verified', icon: 'icon-[tabler--mail-check]', tone: 'badge-info', description: 'Email Address Verified' });
+    }
+
+    return {
+        isAdmin,
+        isModerator,
+        isFounder,
+        isTrusted,
+        isPro,
+        isVerified,
+        isEmailVerified,
+        spamStatus,
+        country,
+        packageName,
+        badges,
+    };
+}
+
+function computeProfileCompletion(u) {
+    if (!u || typeof u !== 'object') return 0;
+    const wp = Array.isArray(u.workplaces) && u.workplaces[0] ? u.workplaces[0] : {};
+    const ed = Array.isArray(u.educations) && u.educations[0] ? u.educations[0] : {};
+    const checks = [
+        Boolean(u.avatarUrl && !String(u.avatarUrl).includes('placeholder')),
+        Boolean(u.coverUrl && !String(u.coverUrl).includes('blank')),
+        Boolean(u.bio && String(u.bio).trim()),
+        Boolean(u.birthday),
+        Boolean(u.relationshipStatus),
+        Boolean((u.designation || u.headline || wp.title) && wp.company),
+        Boolean(u.location && u.hometown),
+        Boolean(ed.school && ed.degree),
+    ];
+    const done = checks.filter(Boolean).length;
+    return Math.round((done / checks.length) * 100);
+}
+
 function isOid(v) {
     return mongoose.Types.ObjectId.isValid(String(v || ''));
 }
@@ -126,6 +285,7 @@ function toSngineUser(u, opts = {}) {
     const friendsCnt = Number(u.connectionsCount || 0);
     const edu = (u.educations && u.educations[0]) || {};
     const work = (u.workplaces && u.workplaces[0]) || {};
+    const b = resolveUserBadges(u);
     return {
         id: uid,
         user_id: uid,
@@ -141,33 +301,56 @@ function toSngineUser(u, opts = {}) {
         user_picture_lightbox: true,
         user_cover: cover,
         user_cover_full: cover,
+        user_cover_default: !u.coverUrl || cover.includes('blank'),
         user_cover_id: uid,
         user_cover_position: '50% 50%',
         user_cover_lightbox: true,
-        user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
-        user_email_verified: u.emailVerified !== false,
-        user_subscribed: u.planTier === 'pro',
-        package_name: u.planTier === 'pro' ? 'Grovia Pro' : '',
+        user_verified: b.isVerified,
+        user_email_verified: b.isEmailVerified,
+        user_subscribed: b.isPro,
+        package_name: b.packageName,
+        user_group: b.isAdmin ? 1 : (b.isModerator ? 2 : 3),
+        user_is_admin: b.isAdmin,
+        user_is_moderator: b.isModerator,
+        user_is_founder: b.isFounder,
+        user_trusted: b.isTrusted,
+        user_spam_status: b.spamStatus,
+        user_country: b.country.name,
+        user_country_flag: b.country.flag,
+        user_country_code: b.country.code,
+        user_country_badge: b.country,
+        user_badges: b.badges,
+        user_started: Boolean(u.userStarted),
+        user_registered: u.createdAt ? new Date(u.createdAt).toISOString() : '',
+        profile_completion: computeProfileCompletion(u),
         user_is_online: Boolean(u.lastActiveAt && new Date(u.lastActiveAt).getTime() >= onlineCutoff),
         user_biography: u.bio || '',
         user_work_title: u.designation || u.headline || work.title || '',
         user_work_place: work.company || '',
-        user_work_url: '',
+        user_work_url: work.url || '',
         user_edu_school: edu.school || '',
         user_edu_major: edu.degree || '',
+        user_edu_class: edu.endYear || '',
         user_current_city: u.location || '',
         user_hometown: u.hometown || '',
-        user_country: u.geo?.country || 'Nigeria',
         user_gender: u.gender || '',
+        user_relationship: u.relationshipStatus || '',
         user_birthdate: u.privacyPrefs?.hideBirthday ? '' : (u.birthday ? new Date(u.birthday).toISOString().slice(0, 10) : ''),
         user_website: u.website || '',
+        social_links: u.socialLinks || null,
         user_privacy_work: 'public',
         user_privacy_location: 'public',
         user_privacy_education: 'public',
+        user_privacy_gender: 'public',
+        user_privacy_relationship: 'public',
+        user_privacy_birthdate: u.privacyPrefs?.hideBirthday ? 'me' : 'public',
         user_privacy_wall: 'public',
         user_privacy_chat: u.privacy?.whoCanMessage || 'public',
         user_privacy_gifts: 'public',
         user_privacy_poke: 'public',
+        user_privacy_pages: 'public',
+        user_privacy_groups: 'public',
+        user_privacy_events: 'public',
         user_profile_locked: Boolean(u.isProfileLocked),
         profile_lock_active: Boolean(u.isProfileLocked),
         locked_to_me: false,
@@ -181,7 +364,6 @@ function toSngineUser(u, opts = {}) {
         user_friends_count: friendsCnt,
         user_posts_count: u.postsCount || 0,
         posts_count: u.postsCount || 0,
-        user_is_founder: Boolean(u.isFounder),
         i_follow: Boolean(opts.followingSet && opts.followingSet.has(uid)),
         follows_me: Boolean(opts.followersSet && opts.followersSet.has(uid)),
         we_friends: Boolean(opts.friendsSet && opts.friendsSet.has(uid)),
@@ -201,6 +383,7 @@ function buildAuthorBase(author, docId, createdAt, extra = {}, viewerId = null, 
     const authIdStr = auth ? String(auth._id) : (author ? String(author) : '');
     const authName = auth ? ([auth.firstName, auth.lastName].filter(Boolean).join(' ') || auth.username) : 'Grovia Member';
     const canManage = Boolean(viewerId && (String(viewerId) === authIdStr || isAdmin));
+    const b = resolveUserBadges(auth);
     return {
         post_id: String(docId),
         share_link: `/posts/${String(docId)}`,
@@ -218,7 +401,15 @@ function buildAuthorBase(author, docId, createdAt, extra = {}, viewerId = null, 
         post_author_name: authName,
         post_author_url: auth ? `/${auth.username}` : '/',
         post_author_picture: auth?.avatarUrl || '/images/avatar/placeholder.jpg',
-        post_author_verified: Boolean(auth?.isVerifiedBadge || auth?.planTier === 'pro'),
+        post_author_verified: b.isVerified,
+        user_subscribed: b.isPro,
+        package_name: b.packageName,
+        post_author_admin: b.isAdmin,
+        post_author_moderator: b.isModerator,
+        post_author_founder: b.isFounder,
+        post_author_trusted: b.isTrusted,
+        post_author_country_flag: b.country.flag,
+        post_author_country_name: b.country.name,
         time: createdAt ? new Date(createdAt).toISOString() : new Date().toISOString(),
         privacy: 'public',
         reactions: { like: 0, love: 0, haha: 0, yay: 0, wow: 0, sad: 0, angry: 0 },
@@ -442,6 +633,7 @@ function toSngineComment(c, viewerId, stickers = null, reactionCtx = null) {
         Object.values(rxMap).reduce((a, b) => a + (Number(b) || 0), 0)
     );
     const myRx = (reactionCtx && reactionCtx.myReaction) || '';
+    const cb = resolveUserBadges(author);
     return {
         comment_id: cid,
         node_id: String(c.targetId || ''),
@@ -452,7 +644,14 @@ function toSngineComment(c, viewerId, stickers = null, reactionCtx = null) {
         author_user_name: author?.username || '',
         author_url: author ? `/${author.username}` : '/',
         author_picture: author?.avatarUrl || '/images/avatar/placeholder.jpg',
-        author_verified: Boolean(author?.isVerifiedBadge || author?.planTier === 'pro'),
+        author_verified: cb.isVerified,
+        user_subscribed: cb.isPro,
+        package_name: cb.packageName,
+        author_admin: cb.isAdmin,
+        author_founder: cb.isFounder,
+        author_trusted: cb.isTrusted,
+        author_country_flag: cb.country.flag,
+        author_country_name: cb.country.name,
         text: decodeStickersInHtml(c.content || '', { stickers }),
         text_plain: c.content || '',
         image: (!isAudio && rawMedia) ? rawMedia : '',
@@ -548,6 +747,7 @@ function toSnginePost(p, ctx = {}) {
     const commentsTotal = Math.max(p.commentsCount || 0, postComments.length);
     const sharesTotal = p.sharesCount || 0;
     const viewsTotal = p.viewsCount || 0;
+    const ab = resolveUserBadges(author);
 
     const out = {
         post_id: pid,
@@ -563,10 +763,16 @@ function toSnginePost(p, ctx = {}) {
         post_author_name: p.sponsoredMeta?.sponsorName || fullName,
         post_author_url: author ? `/${author.username}` : '/',
         post_author_picture: p.sponsoredMeta?.sponsorLogoUrl || author?.avatarUrl || '/images/avatar/placeholder.jpg',
-        post_author_verified: Boolean(author?.isVerifiedBadge || author?.planTier === 'pro'),
+        post_author_verified: ab.isVerified,
         post_author_online: Boolean(author?.lastActiveAt && (Date.now() - new Date(author.lastActiveAt).getTime()) < 600000),
-        user_subscribed: Boolean(author?.planTier === 'pro'),
-        package_name: author?.planTier === 'pro' ? 'Grovia Pro' : '',
+        user_subscribed: ab.isPro,
+        package_name: ab.packageName,
+        post_author_admin: ab.isAdmin,
+        post_author_moderator: ab.isModerator,
+        post_author_founder: ab.isFounder,
+        post_author_trusted: ab.isTrusted,
+        post_author_country_flag: ab.country.flag,
+        post_author_country_name: ab.country.name,
         i_follow_author: Boolean(!viewerId || viewerId === authorIdStr || (ctx.followingSet && ctx.followingSet.has(authorIdStr))),
         author_story: hasStory ? (hasUnviewedStory ? 'unseen' : 'seen') : '',
         text: safeHtmlText + translatedHint,
@@ -808,7 +1014,9 @@ async function getActiveStories(viewerId) {
  */
 async function getNewsfeedPosts(req, opts = {}) {
     const viewerId = req.user ? String(req.user._id) : null;
-    const rels = await getViewerRelations(viewerId);
+    if (!req._viewerRelsPromise) req._viewerRelsPromise = getViewerRelations(viewerId);
+    if (!req._activeStoriesPromise) req._activeStoriesPromise = getActiveStories(viewerId);
+    const rels = await req._viewerRelsPromise;
     const limit = Math.min(Number(opts.limit || 15), 40);
     const offset = Math.max(Number(opts.offset || 0), 0);
     const view = opts.view || 'newsfeed';
@@ -877,18 +1085,19 @@ async function getNewsfeedPosts(req, opts = {}) {
     const sort = view === 'scheduled'
         ? { scheduledAt: 1, createdAt: -1 }
         : (view === 'popular' ? { engagementScore: -1, likesCount: -1, createdAt: -1 } : { createdAt: -1 });
+    const AUTHOR_SELECT = 'firstName lastName username avatarUrl isVerifiedBadge planTier role isFounder isTrusted spamStatus country geo.country location emailVerified lastActiveAt';
     const [rawPosts, activeStoriesMeta] = await Promise.all([
         Post.find(filter)
-            .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier lastActiveAt')
+            .populate('authorId', AUTHOR_SELECT)
             .populate({
                 path: 'repostOfId',
-                populate: { path: 'authorId', select: 'firstName lastName username avatarUrl isVerifiedBadge planTier' },
+                populate: { path: 'authorId', select: AUTHOR_SELECT },
             })
             .sort(sort)
             .skip(offset)
             .limit(limit)
             .lean(),
-        getActiveStories(viewerId),
+        req._activeStoriesPromise || getActiveStories(viewerId),
     ]);
 
     // Soft location-aware boost for Facebook-like relevance (never drops posts, just gently elevates local match when city matches)
@@ -946,19 +1155,19 @@ async function getNewsfeedPosts(req, opts = {}) {
             ? Reaction.find({ userId: viewerId, targetType: 'post', targetId: { $in: postIds } }).lean()
             : Promise.resolve([]),
         Comment.find({ targetType: 'post', targetId: { $in: postIds }, parentCommentId: null })
-            .populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier')
+            .populate('authorId', AUTHOR_SELECT)
             .sort({ createdAt: -1 })
             .limit(postIds.length * 3)
             .lean(),
         livePostIds.length
             ? LiveStream.find({ postId: { $in: livePostIds } }).lean().catch(() => [])
             : Promise.resolve([]),
-        listingRefGroups.product.length ? MarketProduct.find({ _id: { $in: listingRefGroups.product } }).populate('sellerId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
-        listingRefGroups.job.length ? JobListing.find({ _id: { $in: listingRefGroups.job } }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
-        listingRefGroups.course.length ? CourseListing.find({ _id: { $in: listingRefGroups.course } }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
-        listingRefGroups.funding.length ? FundingCampaign.find({ _id: { $in: listingRefGroups.funding } }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
-        listingRefGroups.offer.length ? OfferListing.find({ _id: { $in: listingRefGroups.offer } }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
-        listingRefGroups.article.length ? BlogPost.find({ _id: { $in: listingRefGroups.article } }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
+        listingRefGroups.product.length ? MarketProduct.find({ _id: { $in: listingRefGroups.product } }).populate('sellerId', AUTHOR_SELECT).lean().catch(() => []) : Promise.resolve([]),
+        listingRefGroups.job.length ? JobListing.find({ _id: { $in: listingRefGroups.job } }).populate('authorId', AUTHOR_SELECT).lean().catch(() => []) : Promise.resolve([]),
+        listingRefGroups.course.length ? CourseListing.find({ _id: { $in: listingRefGroups.course } }).populate('authorId', AUTHOR_SELECT).lean().catch(() => []) : Promise.resolve([]),
+        listingRefGroups.funding.length ? FundingCampaign.find({ _id: { $in: listingRefGroups.funding } }).populate('authorId', AUTHOR_SELECT).lean().catch(() => []) : Promise.resolve([]),
+        listingRefGroups.offer.length ? OfferListing.find({ _id: { $in: listingRefGroups.offer } }).populate('authorId', AUTHOR_SELECT).lean().catch(() => []) : Promise.resolve([]),
+        listingRefGroups.article.length ? BlogPost.find({ _id: { $in: listingRefGroups.article } }).populate('authorId', AUTHOR_SELECT).lean().catch(() => []) : Promise.resolve([]),
     ]);
 
     const liveStreamMap = new Map(liveStreamDocs.map((ls) => [String(ls.postId), ls]));
@@ -1014,10 +1223,59 @@ async function getNewsfeedPosts(req, opts = {}) {
 
 async function getNewsfeedSidebarContext(req) {
     const viewerId = req.user ? String(req.user._id) : null;
-    const rels = await getViewerRelations(viewerId);
-    const { stories, storyUserSet, unviewedStorySet } = await getActiveStories(viewerId);
+    const USER_CARD_SELECT = 'firstName lastName username avatarUrl coverUrl isVerifiedBadge planTier role isFounder isTrusted spamStatus country geo.country location designation headline workplaces educations followersCount followingCount connectionsCount lastActiveAt birthday createdAt';
 
-    const [
+    // Run viewer-specific queries & cached shared right-sidebar widgets in parallel for near-instant sidebar rendering!
+    const [rels, activeStoriesRes, sharedSidebar] = await Promise.all([
+        req._viewerRelsPromise || getViewerRelations(viewerId),
+        req._activeStoriesPromise || getActiveStories(viewerId),
+        getCachedCoreData('newsfeed:shared_sidebar', 45000, async () => {
+            const [
+                peopleDocs,
+                proDocs,
+                pagesDocs,
+                groupsDocs,
+                eventsDocs,
+                blogsDocs,
+                adsDocs,
+                coloredPatterns,
+                videoCats,
+                hashtagPosts,
+                birthdayCandidates,
+                recentMerits,
+            ] = await Promise.all([
+                User.find({ status: 'active' }).select(USER_CARD_SELECT).sort({ followersCount: -1, createdAt: -1 }).limit(14).lean(),
+                User.find({ $or: [{ planTier: 'pro' }, { role: { $in: ['admin', 'super_admin'] } }], status: 'active' }).select(USER_CARD_SELECT).limit(8).lean(),
+                Page.find().select('displayName pageName name slug avatarUrl coverUrl about description followersCount isVerified').sort({ followersCount: -1 }).limit(6).lean(),
+                Group.find().select('name slug avatarUrl coverUrl description about membersCount privacy creatorId').sort({ membersCount: -1 }).limit(6).lean(),
+                Event.find().select('title coverUrl startAt startDate isOnline location description interestedCount goingCount').sort({ startAt: 1 }).limit(6).lean(),
+                BlogPost.find().select('title slug excerpt coverUrl category tags viewsCount authorId createdAt').populate('authorId', USER_CARD_SELECT).sort({ createdAt: -1 }).limit(6).lean(),
+                AdCampaign.find({ status: { $in: ['approved', 'active'] } }).select('advertiserId biddingType title sponsorName content footerNote ctaUrl imageUrl placement').sort({ createdAt: -1 }).limit(4).lean(),
+                MediaCatalog.find({ catalogType: 'colored_pattern', active: true }).sort({ order: 1 }).lean(),
+                SystemCatalog.find({ catalogType: 'category', domain: 'videos' }).sort({ order: 1 }).lean(),
+                Post.find({ hashtags: { $exists: true, $ne: [] } }).select('hashtags').sort({ createdAt: -1 }).limit(80).lean(),
+                User.find({ status: 'active', birthday: { $ne: null }, 'privacyPrefs.hideBirthday': { $ne: true } }).select('firstName lastName username avatarUrl birthday country geo.country role isFounder isTrusted isVerifiedBadge planTier').limit(40).lean(),
+                Merit.find().populate('recipientIds', USER_CARD_SELECT).sort({ createdAt: -1 }).limit(40).lean().catch(() => []),
+            ]);
+            return {
+                peopleDocs,
+                proDocs,
+                pagesDocs,
+                groupsDocs,
+                eventsDocs,
+                blogsDocs,
+                adsDocs,
+                coloredPatterns,
+                videoCats,
+                hashtagPosts,
+                birthdayCandidates,
+                recentMerits,
+            };
+        }),
+    ]);
+
+    const { stories, storyUserSet, unviewedStorySet } = activeStoriesRes;
+    const {
         peopleDocs,
         proDocs,
         pagesDocs,
@@ -1029,26 +1287,9 @@ async function getNewsfeedSidebarContext(req) {
         videoCats,
         hashtagPosts,
         birthdayCandidates,
-    ] = await Promise.all([
-        User.find(viewerId ? { _id: { $ne: viewerId }, status: 'active' } : { status: 'active' }).sort({ followersCount: -1, createdAt: -1 }).limit(12).lean(),
-        User.find({ planTier: 'pro', status: 'active' }).limit(8).lean(),
-        Page.find().sort({ followersCount: -1 }).limit(6).lean(),
-        Group.find().sort({ membersCount: -1 }).limit(6).lean(),
-        Event.find().sort({ startAt: 1 }).limit(6).lean(),
-        BlogPost.find().populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').sort({ createdAt: -1 }).limit(6).lean(),
-        AdCampaign.find({ status: 'approved' }).sort({ createdAt: -1 }).limit(4).lean(),
-        MediaCatalog.find({ catalogType: 'colored_pattern', active: true }).sort({ order: 1 }).lean(),
-        SystemCatalog.find({ catalogType: 'category', domain: 'videos' }).sort({ order: 1 }).lean(),
-        Post.find({ hashtags: { $exists: true, $ne: [] } }).select('hashtags').sort({ createdAt: -1 }).limit(100).lean(),
-        User.find({ status: 'active', birthday: { $ne: null }, 'privacyPrefs.hideBirthday': { $ne: true } }).select('firstName lastName username avatarUrl birthday').limit(50).lean(),
-    ]);
+        recentMerits,
+    } = sharedSidebar;
 
-    const fmtNum = (n) => {
-        const v = Number(n) || 0;
-        if (v >= 1e6) return `${(v / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
-        if (v >= 1e3) return `${(v / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
-        return String(v);
-    };
     const nonEmptyOrNull = (arr) => (Array.isArray(arr) && arr.length > 0 ? arr : null);
 
     // Trending hashtags aggregation
@@ -1063,6 +1304,25 @@ async function getNewsfeedSidebarContext(req) {
         .sort((a, b) => b[1] - a[1])
         .slice(0, 8)
         .map(([tag, count]) => ({ hashtag: tag, frequency: count }));
+
+    // Top merits users widget
+    const meritTally = new Map();
+    for (const m of recentMerits || []) {
+        for (const rec of (m.recipientIds || [])) {
+            if (!rec || !rec._id) continue;
+            const rid = String(rec._id);
+            const cur = meritTally.get(rid) || { user: rec, count: 0, category: m.category || 'Community' };
+            cur.count += 1;
+            meritTally.set(rid, cur);
+        }
+    }
+    const topMeritsUsers = [...meritTally.values()]
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 5)
+        .map((entry) => ({
+            top_user: { ...toSngineUser(entry.user), count: entry.count },
+            category: { category_name: entry.category, category_image: '/nova/images/svg/modules/merits.svg' },
+        }));
 
     // Real birthdays today
     const nowDate = new Date();
@@ -1125,13 +1385,16 @@ async function getNewsfeedSidebarContext(req) {
         campaign_user_id: a.advertiserId ? String(a.advertiserId) : '',
         campaign_bidding: a.biddingType || 'click',
         ads_type: 'sidebar',
-        ads_title: a.title,
+        ads_title: a.title || a.sponsorName || 'Sponsored',
         ads_description: a.content || a.footerNote || '',
         ads_url: a.ctaUrl || '/ads',
         ads_image: a.imageUrl || '/images/post/3by2/02.jpg',
     }));
 
-    const newPeopleList = peopleDocs.map((u) => toSngineUser(u, relOpts));
+    const newPeopleList = peopleDocs
+        .filter((u) => !viewerId || String(u._id) !== viewerId)
+        .slice(0, 12)
+        .map((u) => toSngineUser(u, relOpts));
     const proMembersList = proDocs.map((u) => toSngineUser(u, relOpts));
 
     return {
@@ -1164,13 +1427,18 @@ async function getNewsfeedSidebarContext(req) {
         boosted_groups: null,
         boosted_events: null,
         newsfeed_widgets: null,
-        top_merits_users: null,
+        top_merits_users: nonEmptyOrNull(topMeritsUsers),
     };
 }
 
 module.exports = {
     FEELINGS,
     FEELING_TYPES,
+    getCachedCoreData,
+    invalidateCoreCache,
+    resolveCountryBadge,
+    resolveUserBadges,
+    computeProfileCompletion,
     isOid,
     fmtNumShort,
     formatCountry,

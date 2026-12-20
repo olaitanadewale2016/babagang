@@ -1119,12 +1119,22 @@ $(function () {
     $('.sg-offcanvas').toggleClass('active');
     if ($('.sg-offcanvas').hasClass('active')) {
       _scroll_pos = $(window).scrollTop();
-      $('.sg-offcanvas').css('minHeight', $('.sg-offcanvas-sidebar').height());
+      if (!(typeof is_messages_page === 'function' && is_messages_page())) {
+        $('.sg-offcanvas').css('minHeight', $('.sg-offcanvas-sidebar').height());
+      } else {
+        $('.sg-offcanvas').css('minHeight', 'unset');
+      }
     } else {
       $('.sg-offcanvas').css('minHeight', 'unset');
       setTimeout(() => {
         $(window).scrollTop(_scroll_pos);
       }, 100);
+    }
+    if (typeof sync_messages_mobile_mode === 'function') {
+      sync_messages_mobile_mode();
+    }
+    if (typeof size_messages_scroller === 'function') {
+      requestAnimationFrame(() => size_messages_scroller(false));
     }
   });
 

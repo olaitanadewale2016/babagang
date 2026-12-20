@@ -43,10 +43,27 @@ async function seed({ disconnectAfter = true } = {}) {
             const adminHash = await bcrypt.hash('megamisAma@#', 12);
             await User.updateOne(
                 { _id: legacyAdmin._id },
-                { $set: { email: 'admin@mygrovia.com', emailVerified: true, emailVerifiedAt: new Date(), passwordHash: adminHash } }
+                {
+                    $set: {
+                        email: 'admin@mygrovia.com',
+                        emailVerified: true,
+                        emailVerifiedAt: new Date(),
+                        passwordHash: adminHash,
+                        role: 'super_admin',
+                        isFounder: true,
+                        isTrusted: true,
+                        spamStatus: 'trusted',
+                        isVerifiedBadge: true,
+                        planTier: 'pro',
+                        country: 'Nigeria',
+                        'geo.country': 'Nigeria',
+                        userStarted: true,
+                    },
+                }
             );
         }
         await User.updateMany({ emailVerified: { $ne: true } }, { $set: { emailVerified: true, emailVerifiedAt: new Date() } });
+        await User.updateMany({ $or: [{ country: { $exists: false } }, { country: '' }] }, { $set: { country: 'Nigeria', 'geo.country': 'Nigeria' } });
         await syncAllUsersFollowFounder().catch(() => {});
         console.log(`[Seed] Database already contains ${existingUsers} users. Skipping duplicate seed.`);
         if (disconnectAfter) await disconnectDB();
@@ -60,7 +77,8 @@ async function seed({ disconnectAfter = true } = {}) {
         {
             firstName: 'Olaitan Emmanuel', lastName: 'Adewale', username: 'olaitanemmanuel', email: 'admin@mygrovia.com',
             emailVerified: true, emailVerifiedAt: new Date(),
-            passwordHash: adminPasswordHash, role: 'super_admin', isFounder: true, isVerifiedBadge: true, planTier: 'pro',
+            passwordHash: adminPasswordHash, role: 'super_admin', isFounder: true, isTrusted: true, spamStatus: 'trusted', isVerifiedBadge: true, planTier: 'pro',
+            userStarted: true, country: 'Nigeria', geo: { country: 'Nigeria', city: 'Lagos', label: 'Lagos, Nigeria' },
             headline: 'Founder at Grovia', designation: 'Founder', location: 'Lagos, Nigeria',
             bio: "Building a smarter, faster, and more connected community across Africa and the diaspora.",
             avatarUrl: '/images/avatar/placeholder.jpg', coverUrl: '/images/bg/05.jpg',
@@ -85,7 +103,8 @@ async function seed({ disconnectAfter = true } = {}) {
         {
             firstName: 'Adaeze', lastName: 'Nwosu', username: 'adaezenwosu', email: 'adaeze@mygrovia.com',
             emailVerified: true, emailVerifiedAt: new Date(),
-            passwordHash, role: 'moderator', isVerifiedBadge: true, planTier: 'pro',
+            passwordHash, role: 'moderator', isTrusted: true, spamStatus: 'trusted', isVerifiedBadge: true, planTier: 'pro',
+            userStarted: true, country: 'Nigeria', geo: { country: 'Nigeria', city: 'Lagos', label: 'Lagos, Nigeria' },
             headline: 'Full Stack Engineer at Grovia', designation: 'Senior Product Engineer', location: 'Victoria Island, Lagos, Nigeria',
             bio: 'Building resilient fintech, community platforms, and creator workflows out of Lagos.',
             avatarUrl: '/images/avatar/member-1.jpg', coverUrl: '/images/bg/01.jpg',
@@ -104,7 +123,8 @@ async function seed({ disconnectAfter = true } = {}) {
         {
             firstName: 'Tunde', lastName: 'Bakare', username: 'tundebakare', email: 'tunde@mygrovia.com',
             emailVerified: true, emailVerifiedAt: new Date(),
-            passwordHash, role: 'editor', isVerifiedBadge: true,
+            passwordHash, role: 'editor', isTrusted: true, spamStatus: 'trusted', isVerifiedBadge: true,
+            userStarted: true, country: 'Nigeria', geo: { country: 'Nigeria', city: 'Abuja', label: 'Abuja, Nigeria' },
             headline: 'Community Editor at Grovia Media', designation: 'Community Editor', location: 'Wuse II, Abuja, Nigeria',
             bio: 'Spotlighting African creators, tech builders, culture, and community conversations.',
             avatarUrl: '/images/avatar/member-2.jpg', coverUrl: '/images/bg/02.jpg',

@@ -1,4 +1,4 @@
-<% if (L.user?._logged_in && L.system?.["chat_enabled"] && L.user?._data?.["user_privacy_chat"] != "me") { %>
+<% if (L.user?._logged_in && L.system?.["chat_enabled"] && L.user?._data?.["user_privacy_chat"] != "me" && L.page != "messages") { %>
   <!-- chat sidebar -->
   <aside class="chat-sidebar <% if (!L.user?._data?.["user_chat_enabled"]) { %>disabled<% } %> group/chat sticky top-16 hidden h-[calc(100dvh-4rem)] w-[4.7rem] shrink-0 min-[1200px]:block" aria-label="<%- (__("Chat")) ?? '' %>">
     <div class="absolute inset-y-0 end-0 z-30 flex w-[4.7rem] flex-col overflow-hidden border-s border-base-content/10 bg-base-100 transition-[width,box-shadow] duration-200 ease-out motion-reduce:transition-none group-hover/chat:w-[17rem] group-has-[:focus-visible]/chat:w-[17rem] group-has-[.dropdown.open]/chat:w-[17rem] group-hover/chat:shadow-xl group-has-[:focus-visible]/chat:shadow-xl group-has-[.dropdown.open]/chat:shadow-xl group-hover/chat:delay-100 group-has-[:focus-visible]/chat:delay-100 group-has-[.dropdown.open]/chat:delay-100">

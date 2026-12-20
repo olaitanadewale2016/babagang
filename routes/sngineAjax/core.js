@@ -7,7 +7,8 @@ const {
     initiatePasswordReset,
     completePasswordReset,
 } = require('../../services/authService');
-const { SupportTicket } = require('../../models');
+const { SupportTicket, User, SystemCatalog } = require('../../models');
+const { isOid } = require('../../services/sngineCoreService');
 
 /**
  * Handles all 16 Sngine includes/ajax/core/*.php actions:
@@ -67,11 +68,42 @@ async function handleCoreAjax(req, res) {
                     lastName,
                     username: body.username || undefined,
                 });
+                // Persist optional Sngine signup profile attributes (country, gender, birthday) & mark userStarted=false for onboarding
+                const signupUpdates = { userStarted: false };
+                if (body.gender && body.gender !== 'none') {
+                    let gVal = String(body.gender).trim();
+                    if (isOid(gVal)) {
+                        const gDoc = await SystemCatalog.findById(gVal).select('name').lean().catch(() => null);
+                        if (gDoc && gDoc.name) gVal = gDoc.name;
+                    }
+                    if (gVal) signupUpdates.gender = gVal;
+                }
+                if (body.country && body.country !== 'none') {
+                    let cVal = String(body.country).trim();
+                    if (isOid(cVal)) {
+                        const cDoc = await SystemCatalog.findById(cVal).select('name').lean().catch(() => null);
+                        if (cDoc && cDoc.name) cVal = cDoc.name;
+                    }
+                    if (cVal) {
+                        signupUpdates.country = cVal;
+                        signupUpdates['geo.country'] = cVal;
+                    }
+                } else if (req.viewerGeo && req.viewerGeo.country) {
+                    signupUpdates.country = req.viewerGeo.country;
+                    signupUpdates['geo.country'] = req.viewerGeo.country;
+                }
+                if (body.birth_year && body.birth_month && body.birth_day) {
+                    const bd = new Date(`${body.birth_year}-${String(body.birth_month).padStart(2, '0')}-${String(body.birth_day).padStart(2, '0')}`);
+                    if (!Number.isNaN(bd.getTime())) signupUpdates.birthday = bd;
+                }
+                await User.updateOne({ _id: user._id }, { $set: signupUpdates }).catch(() => {});
+
                 const maxAge = 30 * 24 * 60 * 60 * 1000;
                 req.session.cookie.maxAge = maxAge;
                 req.session.userId = String(user._id);
                 await recordSessionActivity(req, user._id, maxAge);
-                return res.json({ callback: 'window.location.href = "/";' });
+                const gettingStartedEnabled = req.platformConfig?.sngineOptions?.getting_started !== false;
+                return res.json({ callback: `window.location.href = ${JSON.stringify(gettingStartedEnabled ? '/started' : '/')};` });
             }
 
             case 'two_factor_authentication': {

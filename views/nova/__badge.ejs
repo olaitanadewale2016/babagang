@@ -1,6 +1,21 @@
 <% if (!L._badge_size) { %><% L._badge_size = (18); %><% } %>
 <% if (L._badge == "pro") { %><% L._badge_icon = ("pro_badge"); %><% } else { %><% L._badge_icon = ("verified_badge"); %><% } %>
-<% const __capPrev_1 = __append; let __capBuf_1 = ''; __append = (s) => { __capBuf_1 += (s ?? ''); }; %><% if (L._badge == "pro") { %><% if (L._badge_package) { %><%- (__(L._badge_package)) ?? '' %> <%- (__("Member")) ?? '' %><% } else { %><%- (__("Pro User")) ?? '' %><% } %><% } else if (L._badge_type == "page") { %><%- (__("Verified Page")) ?? '' %><% } else { %><%- (__("Verified User")) ?? '' %><% } %><% __append = __capPrev_1; L.badge_label = __capBuf_1; if (L.smarty) { L.smarty.capture = L.smarty.capture || {}; L.smarty.capture["badge_label"] = __capBuf_1; } %>
+<% const __capPrev_1 = __append; let __capBuf_1 = ''; __append = (s) => { __capBuf_1 += (s ?? ''); }; %><% if (L._badge == "pro") { %><% if (L._badge_package) { %><%- (__(L._badge_package)) ?? '' %> <%- (__("Member")) ?? '' %><% } else { %><%- (__("Pro Member")) ?? '' %><% } %><% } else if (L._badge == "admin") { %><%- (__("Administrator")) ?? '' %><% } else if (L._badge == "moderator") { %><%- (__("Moderator")) ?? '' %><% } else if (L._badge == "founder") { %><%- (__("Founding Member")) ?? '' %><% } else if (L._badge == "trusted") { %><%- (__("Trusted Member")) ?? '' %><% } else if (L._badge == "email_verified") { %><%- (__("Email Verified")) ?? '' %><% } else if (L._badge == "country") { %><%- (L._badge_country_name || __("Nigeria")) ?? '' %><% } else if (L._badge_type == "page") { %><%- (__("Verified Page")) ?? '' %><% } else { %><%- (__("Verified User")) ?? '' %><% } %><% __append = __capPrev_1; L.badge_label = __capBuf_1; if (L.smarty) { L.smarty.capture = L.smarty.capture || {}; L.smarty.capture["badge_label"] = __capBuf_1; } %>
+<% if (L._badge == "country") { %>
+  <span class="tooltip country-badge inline-flex shrink-0 items-center [--placement:top] [--strategy:fixed] <%- (L._badge_class) ?? '' %>">
+    <span class="tooltip-toggle inline-flex items-center justify-center rounded-full bg-base-200/80 px-1.5 py-0.5 text-[13px] leading-none ring-1 ring-base-300/80" tabindex="0" aria-label="<%- (_mod(L.smarty?.capture?.badge_label, "escape")) ?? '' %>"><%- (L._badge_flag || '🇳🇬') %></span>
+    <span class="tooltip-content tooltip-shown:opacity-100 tooltip-shown:visible" role="tooltip"><span class="tooltip-body px-2 py-1 text-xs font-medium"><%- (L._badge_flag || '🇳🇬') %> <%- (L.smarty?.capture?.badge_label) ?? '' %></span></span>
+  </span>
+<% } else if (L._badge == "admin" || L._badge == "moderator" || L._badge == "founder" || L._badge == "trusted" || L._badge == "email_verified") { %>
+  <% const __emblemIcon = L._badge == "admin" ? "icon-[tabler--shield-star]" : (L._badge == "moderator" ? "icon-[tabler--shield-check]" : (L._badge == "founder" ? "icon-[tabler--crown]" : (L._badge == "trusted" ? "icon-[tabler--rosette-discount-check]" : "icon-[tabler--mail-check]"))); %>
+  <% const __emblemTone = L._badge == "admin" ? "bg-error/15 text-error ring-error/25" : (L._badge == "moderator" ? "bg-secondary/15 text-secondary ring-secondary/25" : (L._badge == "founder" ? "bg-warning/20 text-amber-600 dark:text-amber-400 ring-warning/35" : (L._badge == "trusted" ? "bg-success/15 text-success ring-success/25" : "bg-info/15 text-info ring-info/25"))); %>
+  <span class="tooltip emblem-badge emblem-badge-<%- L._badge %> inline-flex shrink-0 items-center [--placement:top] [--strategy:fixed] <%- (L._badge_class) ?? '' %>">
+    <span class="tooltip-toggle inline-flex items-center justify-center rounded-full ring-1 <%- __emblemTone %>" style="width:<%- L._badge_size %>px;height:<%- L._badge_size %>px;" tabindex="0" aria-label="<%- (_mod(L.smarty?.capture?.badge_label, "escape")) ?? '' %>">
+      <span class="<%- __emblemIcon %>" style="width:<%- Math.max(12, Math.round(Number(L._badge_size) * 0.72)) %>px;height:<%- Math.max(12, Math.round(Number(L._badge_size) * 0.72)) %>px;" aria-hidden="true"></span>
+    </span>
+    <span class="tooltip-content tooltip-shown:opacity-100 tooltip-shown:visible" role="tooltip"><span class="tooltip-body px-2 py-1 text-xs font-medium"><%- (L.smarty?.capture?.badge_label) ?? '' %></span></span>
+  </span>
+<% } else { %>
 <span class="tooltip <% if (L._badge == "pro") { %>pro-badge<% } else { %>verified-badge<% } %> inline-flex shrink-0 [--placement:top] [--strategy:fixed] <%- (L._badge_class) ?? '' %>">
   <% if (L._badge_href) { %>
     <a class="tooltip-toggle inline-flex" href="<%- (L._badge_href) ?? '' %>" aria-label="<%- (_mod(L.smarty?.capture?.badge_label, "escape")) ?? '' %>"><%- _inc("__svg_icons.tpl", { "icon": (L._badge_icon), "width": (((L._badge_size) + "px")), "height": (((L._badge_size) + "px")) }) %></a>
@@ -9,3 +24,4 @@
   <% } %>
   <span class="tooltip-content tooltip-shown:opacity-100 tooltip-shown:visible" role="tooltip"><span class="tooltip-body px-2 py-1 text-xs font-medium"><%- (L.smarty?.capture?.badge_label) ?? '' %></span></span>
 </span>
+<% } %>

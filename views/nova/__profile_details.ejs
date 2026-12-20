@@ -60,6 +60,12 @@
               <div class="min-w-0"><%- (__("From")) ?? '' %> <span class="font-medium"><%- (L.profile?.["user_hometown"]) ?? '' %></span></div>
             </li>
           <% } %>
+          <% if (L.profile?.["user_country"]) { %>
+            <li class="flex items-start gap-3">
+              <span class="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center text-base leading-none" aria-hidden="true"><%- (L.profile?.["user_country_flag"] || '🇳🇬') %></span>
+              <div class="min-w-0"><%- (__("Country")) ?? '' %>: <span class="font-medium"><%- (L.profile?.["user_country"]) ?? '' %></span></div>
+            </li>
+          <% } %>
         <% } %>
       <% } %>
       <% if (L.system?.["education_info_enabled"] && L.profile?.["user_edu_major"]) { %>
@@ -163,6 +169,29 @@
       <% } %>
     <% } } } %>
     <!-- custom fields -->
+
+    <!-- badges & emblems -->
+    <% if (L.profile?.["user_badges"] && count(L.profile?.["user_badges"]) > 0) { %>
+      <div class="border-t border-base-300 pt-4">
+        <h3 class="mb-3 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-base-content/50 uppercase">
+          <span class="icon-[tabler--award] size-4" aria-hidden="true"></span>
+          <%- (__("Badges & Emblems")) ?? '' %>
+        </h3>
+        <div class="flex flex-wrap gap-2">
+          <% { const __entries_b = _each(L.profile?.["user_badges"]); for (let __idx_b = 0; __idx_b < __entries_b.length; __idx_b++) { const [, _b] = __entries_b[__idx_b]; %>
+            <span class="badge badge-soft <%- (_b?.tone && _b.tone !== 'badge-neutral') ? _b.tone : '' %> badge-sm gap-1.5 rounded-full py-2.5 font-medium" title="<%- (_b?.description || _b?.label) ?? '' %>">
+              <% if (_b?.flag) { %>
+                <span class="text-sm leading-none" aria-hidden="true"><%- _b.flag %></span>
+              <% } else if (_b?.icon) { %>
+                <span class="<%- _b.icon %> size-3.5 shrink-0" aria-hidden="true"></span>
+              <% } %>
+              <span><%- (__(_b?.label)) ?? '' %></span>
+            </span>
+          <% } } %>
+        </div>
+      </div>
+    <% } %>
+    <!-- badges & emblems -->
 
     <!-- social links -->
     <%- _inc("__social_links.tpl", { "_social_links": (L.profile?.["social_links"]) }) %>

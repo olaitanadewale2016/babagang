@@ -148,7 +148,7 @@ async function main() {
         assert(authedHome.text.includes('</main>'), 'Nova home missing closing </main> (site_shell scope broken)');
         assert(authedHome.text.includes('js_site-bottom-bar'), 'Nova home missing mobile bottom bar');
         assert(authedHome.text.includes('lg:sticky lg:top-22'), 'Nova home missing sticky left sidebar');
-        assert(authedHome.text.includes('xl:sticky xl:top-22'), 'Nova home missing sticky right sidebar');
+        assert(authedHome.text.includes('xl:sticky xl:bottom-4'), 'Nova home missing PHP v5.1 sticky right sidebar');
         assert(authedHome.text.includes('class="post-actions'), 'Nova home missing post-actions (can_get_details)');
         assert(!authedHome.text.includes('missing nova partial'), 'Nova home has missing partial(s)');
         assert(authedHome.text.includes('<meta name="mobile-web-app-capable" content="yes">'), 'Missing mobile-web-app-capable meta tag');
@@ -977,14 +977,121 @@ async function main() {
         assert(pkgBySlug['pro-creator']?.verificationBadgeEnabled === true && pkgBySlug['pro-creator']?.boostPostsLimit === 10 && pkgBySlug['pro-creator']?.pointsBonus === 0, 'Pro Creator spec mismatch');
         assert(pkgBySlug['enterprise']?.verificationBadgeEnabled === true && pkgBySlug['enterprise']?.boostPostsLimit === 25 && pkgBySlug['enterprise']?.pointsBonus === 0, 'Enterprise spec mismatch');
 
-        console.log('[E2E] All 15 user-reported fixes & regressions verified (100% PASS).');
+        // (13) Emblems & Badges, Onboarding (/started), Messages Mobile/Desktop UI, Sticky Right Sidebar & Caching, Auth Navbar Parity
+        // 13a. Admin badges (Trusted Member, Founding Member, Administrator, Pro Member, Verified, Country) & regular user Country badge
+        const adminProfileCheck = await request(baseUrl, '/olaitanemmanuel', { cookie });
+        assert(
+            adminProfileCheck.status === 200
+            && adminProfileCheck.text.includes('Administrator')
+            && adminProfileCheck.text.includes('Founding Member')
+            && adminProfileCheck.text.includes('Trusted Member')
+            && adminProfileCheck.text.includes('Pro Member')
+            && adminProfileCheck.text.includes('Nigeria')
+            && adminProfileCheck.text.includes('Badges & Emblems'),
+            'Admin profile missing one or more required emblems/badges (Administrator, Founding Member, Trusted Member, Pro Member, Country)'
+        );
+        const memberProfileCheck = await request(baseUrl, `/${otherUser.username}`, { cookie });
+        assert(
+            memberProfileCheck.status === 200
+            && memberProfileCheck.text.includes('Nigeria')
+            && memberProfileCheck.text.includes('country-badge'),
+            'Member profile missing Country badge'
+        );
+        const adminEditUserPage = await request(baseUrl, `/admincp/users/edit/${otherUser._id}`, { cookie });
+        assert(
+            adminEditUserPage.status === 200
+            && adminEditUserPage.text.includes('name="user_trusted"')
+            && adminEditUserPage.text.includes('name="user_founder"'),
+            'AdminCP user edit missing Trusted Member / Founding Member switches'
+        );
+
+        // 13b. Full Onboarding Flow (/signup -> /started -> update -> finish -> /)
+        const freshSignPage = await request(baseUrl, '/signup');
+        assert(freshSignPage.status === 200 && freshSignPage.text.includes('site-topbar'), '/signup missing PHP v5.1 topbar on nova landing');
+        const freshCsrf = extractCsrf(freshSignPage.text);
+        let newUserCookie = mergeCookies('', freshSignPage.setCookies);
+        const signupRes = await request(baseUrl, '/includes/ajax/core/signup.php', {
+            method: 'POST',
+            cookie: newUserCookie,
+            headers: { 'X-CSRF-Token': freshCsrf },
+            body: {
+                first_name: 'Kofi',
+                last_name: 'Mensah',
+                username: 'kofimensah_e2e',
+                email: 'kofimensah_e2e@mygrovia.com',
+                password: 'Password@1234',
+                country: 'Ghana',
+            },
+        });
+        const signupJson = JSON.parse(signupRes.text || '{}');
+        assert(String(signupJson.callback || '').includes('/started'), `New signup should redirect to /started: ${JSON.stringify(signupJson)}`);
+        newUserCookie = mergeCookies(newUserCookie, signupRes.setCookies);
+        const startedPage = await request(baseUrl, '/started', { cookie: newUserCookie });
+        newUserCookie = mergeCookies(newUserCookie, startedPage.setCookies);
+        assert(
+            startedPage.status === 200
+            && startedPage.text.includes('users/started.php?do=update')
+            && startedPage.text.includes('name="city"')
+            && startedPage.text.includes('name="work_title"')
+            && startedPage.text.includes('name="edu_school"'),
+            '/started missing Step 2 location/work/education onboarding fields'
+        );
+        const newCsrf = extractCsrf(startedPage.text) || freshCsrf;
+        const startedUpdate = JSON.parse((await request(baseUrl, '/includes/ajax/users/started.php?do=update', {
+            method: 'POST',
+            cookie: newUserCookie,
+            headers: { 'X-CSRF-Token': newCsrf },
+            body: {
+                country: 'Ghana',
+                city: 'Accra',
+                hometown: 'Kumasi',
+                work_title: 'Software Engineer',
+                work_place: 'Accra Tech',
+                work_url: 'https://accratech.example',
+                edu_major: 'Computer Science',
+                edu_school: 'University of Ghana',
+                edu_class: '2025',
+            },
+        })).text || '{}');
+        assert(
+            startedUpdate.ok === true && String(startedUpdate.callback || '').includes('js_wizard-steps li:eq(2)'),
+            `started?do=update failed: ${JSON.stringify(startedUpdate)}`
+        );
+        const startedFinish = JSON.parse((await request(baseUrl, '/includes/ajax/users/started.php?do=finish', {
+            method: 'POST',
+            cookie: newUserCookie,
+            headers: { 'X-CSRF-Token': newCsrf },
+            body: {},
+        })).text || '{}');
+        assert(startedFinish.ok === true && String(startedFinish.callback || '').includes('"/"'), `started?do=finish failed: ${JSON.stringify(startedFinish)}`);
+        const kofiDoc = await User.findOne({ username: 'kofimensah_e2e' }).lean();
+        assert(kofiDoc && kofiDoc.userStarted === true && kofiDoc.country === 'Ghana' && kofiDoc.location === 'Accra' && kofiDoc.hometown === 'Kumasi', 'Onboarding data not persisted to User document');
+        const kofiProfile = await request(baseUrl, '/kofimensah_e2e', { cookie: newUserCookie });
+        assert(kofiProfile.status === 200 && kofiProfile.text.includes('Ghana') && kofiProfile.text.includes('🇬🇭'), 'Onboarded user missing Ghana country flag badge');
+
+        // 13c. Messages UI (Mobile & Desktop) + Conversation Info Drawer + Sticky Right Sidebar PHP Parity
+        const messagesPageRes = await request(baseUrl, '/messages', { cookie });
+        assert(
+            messagesPageRes.status === 200
+            && messagesPageRes.text.includes('body.is-chat-thread-open')
+            && !messagesPageRes.text.includes('class="chat-sidebar '),
+            '/messages mobile/desktop shell mismatch'
+        );
+        const homeStickyCheck = await request(baseUrl, '/', { cookie });
+        assert(
+            homeStickyCheck.status === 200
+            && homeStickyCheck.text.includes('xl:sticky xl:bottom-4 xl:block xl:min-h-[calc(100dvh-6.5rem)] xl:self-end'),
+            'Newsfeed right sidebar missing exact PHP v5.1 xl:sticky xl:bottom-4 xl:self-end classes'
+        );
+
+        console.log('[E2E] All 16 user-reported fixes & regressions verified (100% PASS).');
 
         console.log('[E2E] All AJAX CRUD, Translation, Payments, Monetization, AdminCP CRUD, RBAC, Deep Parity & Mobile API checks completed.');
     } finally {
         server.close();
         const { disconnectDB } = require('../config/db');
         await disconnectDB().catch(() => {});
-        await mongod.stop();
+        await mongod.stop({ force: true }).catch(() => {});
     }
 
     if (failures.length) {

@@ -112,7 +112,7 @@
               <select class="select w-full" name="country" id="country">
                 <option value="none"><%- (__("Select Country")) ?? '' %></option>
                 <% { const __entries_1 = _each(L.countries); if (__entries_1.length > 0) { for (let __idx_1 = 0; __idx_1 < __entries_1.length; __idx_1++) { const [__k_1, __v_1] = __entries_1[__idx_1]; L.country = __v_1;  L.__loop_country = { index: __idx_1, iteration: __idx_1 + 1, first: __idx_1 === 0, last: __idx_1 === __entries_1.length - 1, total: __entries_1.length, key: __k_1 }; %>
-                  <option <% if (L.user?._data?.["user_country"] == L.country?.["country_id"]) { %>selected<% } %> value="<%- (L.country?.["country_id"]) ?? '' %>"><%- (L.country?.["country_name_with_flag"]) ?? '' %></option>
+                  <option <% if (L.user?._data?.["user_country"] == L.country?.["country_id"] || String(L.user?._data?.["user_country"] || '').toLowerCase() == String(L.country?.["country_name"] || '').toLowerCase()) { %>selected<% } %> value="<%- (L.country?.["country_id"]) ?? '' %>"><%- (L.country?.["country_name_with_flag"]) ?? '' %></option>
                 <% } } } %>
               </select>
             </div>
@@ -204,7 +204,8 @@
         </div>
 
         <!-- buttons -->
-        <div class="mt-8 flex justify-end border-t border-base-300 pt-6">
+        <div class="mt-8 flex items-center justify-between border-t border-base-300 pt-6">
+          <button type="button" class="heroui button button--tertiary js_wizard-back" data-target="#step-1"><span class="icon-[tabler--arrow-left] size-4 rtl:rotate-180" aria-hidden="true"></span><%- (__("Back")) ?? '' %></button>
           <button type="submit" class="heroui button button--primary"><%- (__("Next")) ?? '' %><span class="icon-[tabler--arrow-right] size-4 rtl:rotate-180" aria-hidden="true"></span></button>
         </div>
         <!-- buttons -->
@@ -296,7 +297,8 @@
         </div>
 
         <!-- buttons -->
-        <div class="mt-8 flex justify-end border-t border-base-300 pt-6">
+        <div class="mt-8 flex items-center justify-between border-t border-base-300 pt-6">
+          <button type="button" class="heroui button button--tertiary js_wizard-back" data-target="#step-2"><span class="icon-[tabler--arrow-left] size-4 rtl:rotate-180" aria-hidden="true"></span><%- (__("Back")) ?? '' %></button>
           <button type="submit" class="heroui button button--primary"><span class="icon-[tabler--check] size-4" aria-hidden="true"></span><%- (__("Finish")) ?? '' %></button>
         </div>
         <!-- buttons -->
@@ -335,6 +337,13 @@
     $('#activate-step-2').on('click', function(e) {
       $('.js_wizard-steps li:eq(1) a').removeClass('disabled');
       $('.js_wizard-steps li a[href="#step-2"]').trigger('click');
+    });
+
+    $('.js_wizard-back').on('click', function() {
+      var target = $(this).data('target');
+      if (target) {
+        $('.js_wizard-steps li a[href="' + target + '"]').removeClass('disabled').trigger('click');
+      }
     });
 
   });

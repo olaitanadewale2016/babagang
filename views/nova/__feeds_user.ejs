@@ -29,6 +29,18 @@
         <% if (L._user?.["user_subscribed"]) { %>
           <%- _inc("__badge.tpl", { "_badge": ("pro"), "_badge_package": (L._user?.["package_name"]) }) %>
         <% } %>
+        <% if (L._user?.["user_is_admin"]) { %>
+          <%- _inc("__badge.tpl", { "_badge": ("admin"), "_badge_size": (16) }) %>
+        <% } %>
+        <% if (L._user?.["user_is_founder"]) { %>
+          <%- _inc("__badge.tpl", { "_badge": ("founder"), "_badge_size": (16) }) %>
+        <% } %>
+        <% if (L._user?.["user_trusted"]) { %>
+          <%- _inc("__badge.tpl", { "_badge": ("trusted"), "_badge_size": (16) }) %>
+        <% } %>
+        <% if (L._user?.["user_country_flag"]) { %>
+          <%- _inc("__badge.tpl", { "_badge": ("country"), "_badge_flag": (L._user?.["user_country_flag"]), "_badge_country_name": (L._user?.["user_country"]) }) %>
+        <% } %>
         <% if (L._user?.["permission"]) { %><span class="badge badge-soft badge-warning shrink-0"><%- (_mod(__(L._user?.["permission"]), "ucfirst")) ?? '' %></span><% } %>
       </div>
       <% if (L._connection != "me" && L._user?.["mutual_friends_count"] > 0) { %>

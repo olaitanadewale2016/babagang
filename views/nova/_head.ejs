@@ -150,9 +150,9 @@
       @media (min-width: 1024px) {
         aside.lg\:sticky:not(#site-sidebar) {
           position: sticky !important;
-          top: 5rem !important;
+          top: 5.5rem !important;
           align-self: flex-start !important;
-          max-height: calc(100dvh - 5.75rem);
+          max-height: calc(100dvh - 6.5rem);
           overflow-y: auto;
           scrollbar-width: thin;
         }
@@ -183,8 +183,22 @@
           max-height: calc(100dvh - 1.5rem) !important;
           margin-inline: auto !important;
         }
-        .sg-offcanvas {
-          height: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+        /* Mobile Messages UI: full-bleed chat thread when active conversation is open; keep bottom nav on thread list */
+        body.is-chat-thread-open {
+          padding-bottom: 0 !important;
+        }
+        body.is-chat-thread-open .js_site-bottom-bar {
+          display: none !important;
+        }
+        body.is-chat-thread-open .site-shell {
+          height: 100dvh !important;
+        }
+        body.is-chat-thread-open main.site-content {
+          padding: 0 !important;
+        }
+        body.is-chat-thread-open .sg-offcanvas > .card {
+          border-radius: 0 !important;
+          border-width: 0 !important;
         }
         .lightbox .lightbox-container {
           width: 100vw !important;

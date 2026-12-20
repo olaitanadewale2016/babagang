@@ -55,31 +55,36 @@ const {
     formatFundingAsSnginePost,
     formatOfferAsSnginePost,
     formatProductAsSnginePost,
+    getCachedCoreData,
     getViewerRelations,
     getActiveStories,
     getNewsfeedPosts,
     getNewsfeedSidebarContext,
 } = require('../services/sngineCoreService');
-const { formatConversation, formatMessage, getUnreadConversationSet } = require('./sngineAjax/chat');
+const { formatConversation, formatMessage, buildConversationProfile, getUnreadConversationSet } = require('./sngineAjax/chat');
 const { fulfillMarketplaceCheckout } = require('./sngineAjax/payments');
 const { getPaystackSettings, verifyPaystackTransaction } = require('../services/paystackService');
 
 const router = express.Router();
 
 async function loadCountriesAndGenders() {
-    const [countryDocs, genderDocs] = await Promise.all([
-        SystemCatalog.find({ catalogType: 'country', enabled: { $ne: false } }).sort({ order: 1, name: 1 }).lean(),
-        SystemCatalog.find({ catalogType: 'gender', enabled: { $ne: false } }).sort({ order: 1 }).lean(),
-    ]);
-    return {
-        countries: countryDocs.map(formatCountry),
-        genders: genderDocs.map(formatGender),
-    };
+    return getCachedCoreData('catalog:countries_genders', 120000, async () => {
+        const [countryDocs, genderDocs] = await Promise.all([
+            SystemCatalog.find({ catalogType: 'country', enabled: { $ne: false } }).sort({ order: 1, name: 1 }).lean(),
+            SystemCatalog.find({ catalogType: 'gender', enabled: { $ne: false } }).sort({ order: 1 }).lean(),
+        ]);
+        return {
+            countries: countryDocs.map(formatCountry),
+            genders: genderDocs.map(formatGender),
+        };
+    });
 }
 
 async function loadDomainCategories(domain) {
-    const docs = await SystemCatalog.find({ catalogType: 'category', domain }).sort({ order: 1, name: 1 }).lean();
-    return docs.map(formatCategory);
+    return getCachedCoreData(`catalog:domain:${domain}`, 120000, async () => {
+        const docs = await SystemCatalog.find({ catalogType: 'category', domain }).sort({ order: 1, name: 1 }).lean();
+        return docs.map(formatCategory);
+    });
 }
 
 function mapPageDoc(p, likedSet, viewerId) {
@@ -283,16 +288,40 @@ router.get(['/reset', '/forgot-password'], (req, res) => {
 router.get(['/activation', '/activation/:code'], requireAuth, (req, res) => {
     return res.renderNova('activation.tpl', { page: 'activation', page_title: 'Account Activation — Grovia' });
 });
-router.get(['/started', '/started/finished'], requireAuth, async (req, res) => {
-    const { countries, genders } = await loadCountriesAndGenders();
-    const suggestions = await User.find({ _id: { $ne: req.user._id }, status: 'active' }).limit(12).lean();
-    return res.renderNova('started.tpl', {
-        page: 'started',
-        countries,
-        genders,
-        new_people: suggestions.map((u) => toSngineUser(u)),
-        page_title: 'Get Started — Grovia',
-    });
+router.get(['/started', '/started/finished'], requireAuth, async (req, res, next) => {
+    try {
+        if (req.path === '/started/finished') {
+            await User.updateOne({ _id: req.user._id }, { $set: { userStarted: true } }).catch(() => {});
+            return res.redirect('/');
+        }
+        if (req.user.userStarted && req.query.preview !== '1') {
+            return res.redirect('/');
+        }
+        const viewerId = String(req.user._id);
+        const [{ countries, genders }, rels, suggestions, pageDocs, groupDocs] = await Promise.all([
+            loadCountriesAndGenders(),
+            getViewerRelations(viewerId),
+            User.find({ _id: { $ne: req.user._id }, status: 'active' }).sort({ followersCount: -1, createdAt: -1 }).limit(12).lean(),
+            Page.find().sort({ followersCount: -1 }).limit(6).lean(),
+            Group.find().sort({ membersCount: -1 }).limit(6).lean(),
+        ]);
+        const newPeople = suggestions.map((u) => toSngineUser(u, rels));
+        const mappedPages = pageDocs.map((p) => mapPageDoc(p, new Set(), viewerId));
+        const mappedGroups = groupDocs.map((g) => mapGroupDoc(g, new Set(), viewerId));
+        return res.renderNova('started.tpl', {
+            page: 'started',
+            countries,
+            genders,
+            new_people: newPeople.length ? newPeople : null,
+            friends: newPeople.length ? newPeople.slice(0, 6) : null,
+            followers: null,
+            pages: mappedPages.length ? mappedPages : null,
+            groups: mappedGroups.length ? mappedGroups : null,
+            page_title: 'Get Started — Grovia',
+        });
+    } catch (err) {
+        return next(err);
+    }
 });
 router.get('/signout', (req, res) => {
     req.session.destroy(() => {
@@ -366,10 +395,11 @@ async function renderMessagesPage(req, res, next, forceNew = false) {
             if (activeConv) {
                 activeConv.messages = messages;
                 activeConv.total_messages = messages.length;
-                if (activeConv.user_id && isOid(activeConv.user_id)) {
-                    const pDoc = await User.findById(activeConv.user_id).lean();
-                    if (pDoc) conversationProfile = toSngineUser(pDoc);
-                }
+                const [pDoc, rels] = await Promise.all([
+                    (activeConv.user_id && isOid(activeConv.user_id)) ? User.findById(activeConv.user_id).lean() : Promise.resolve(null),
+                    getViewerRelations(String(req.user._id)),
+                ]);
+                conversationProfile = buildConversationProfile(activeConv, messages, pDoc, rels);
             }
         }
         return res.renderNova('messages.tpl', {
@@ -2525,7 +2555,7 @@ async function renderProfileView(req, res, next, usernameParam, viewParam = '') 
             getViewerRelations(viewerId),
             getActiveStories(viewerId),
             getNewsfeedPosts(req, { authorId: target._id, view: 'posts_profile', limit: 30 }),
-            Follow.find({ targetType: 'user', targetId: target._id }).populate('followerId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').limit(40).lean(),
+            Follow.find({ targetType: 'user', targetId: target._id }).populate('followerId', 'firstName lastName username avatarUrl isVerifiedBadge planTier role isFounder isTrusted spamStatus country geo.country location').limit(40).lean(),
             Follow.find({ followerId: target._id, targetType: 'user' }).select('targetId').limit(40).lean(),
             Page.find({ ownerId: target._id }).limit(12).lean(),
             Group.find({ creatorId: target._id }).limit(12).lean(),
@@ -2537,8 +2567,8 @@ async function renderProfileView(req, res, next, usernameParam, viewParam = '') 
         const followingIds = followingDocs.map((f) => f.targetId).filter(Boolean);
         const friendIds = acceptedConns.map((c) => (String(c.requesterId) === String(target._id) ? c.recipientId : c.requesterId)).filter(Boolean);
         const [followingUsers, friendUsers] = await Promise.all([
-            followingIds.length ? User.find({ _id: { $in: followingIds } }).select('firstName lastName username avatarUrl isVerifiedBadge planTier').lean() : Promise.resolve([]),
-            friendIds.length ? User.find({ _id: { $in: friendIds } }).select('firstName lastName username avatarUrl isVerifiedBadge planTier').lean() : Promise.resolve([]),
+            followingIds.length ? User.find({ _id: { $in: followingIds } }).select('firstName lastName username avatarUrl isVerifiedBadge planTier role isFounder isTrusted spamStatus country geo.country location').lean() : Promise.resolve([]),
+            friendIds.length ? User.find({ _id: { $in: friendIds } }).select('firstName lastName username avatarUrl isVerifiedBadge planTier role isFounder isTrusted spamStatus country geo.country location').lean() : Promise.resolve([]),
         ]);
 
         const relOpts = { ...rels, storyUserSet, unviewedStorySet };

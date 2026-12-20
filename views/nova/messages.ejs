@@ -2,8 +2,8 @@
 <%- _inc("_header.tpl", {}) %>
 
 <!-- page content -->
-<div class="sg-offcanvas group/offcanvas flex min-h-0 flex-1 flex-col overflow-hidden <% if (L.view == "message" && L.sub_view == "all") { %>active<% } %>">
-  <div class="card flex min-h-0 flex-1 flex-row overflow-hidden border border-base-300 bg-base-100 shadow-none">
+<div class="sg-offcanvas group/offcanvas flex h-full min-h-0 flex-1 flex-col overflow-hidden <% if (L.view == "message" && L.sub_view == "all") { %>active<% } %>">
+  <div class="card flex h-full min-h-0 flex-1 flex-row overflow-hidden rounded-2xl border border-base-300 bg-base-100 shadow-none md:rounded-3xl">
 
     <!-- threads -->
     <div class="sg-offcanvas-sidebar hidden h-full min-h-0 w-full shrink-0 flex-col border-e border-base-300 max-lg:group-[.active]/offcanvas:flex lg:flex lg:w-80 xl:w-88">
@@ -30,8 +30,8 @@
           </button>
         </div>
       </div>
-      <div class="js_live-messages-alt min-h-0 flex-1">
-        <div class="js_scroller h-full px-2 pb-2" data-slimScroll-height="100%">
+      <div class="js_live-messages-alt flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div class="js_scroller h-full min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-width:thin]" data-slimScroll-height="100%">
           <% if (L.user?._data?.["conversations"]) { %>
             <ul class="m-0 flex list-none flex-col gap-1 p-0">
               <% { const __entries_1 = _each(L.user?._data?.["conversations"]); if (__entries_1.length > 0) { for (let __idx_1 = 0; __idx_1 < __entries_1.length; __idx_1++) { const [__k_1, __v_1] = __entries_1[__idx_1]; L._conversation = __v_1;  L.__loop__conversation = { index: __idx_1, iteration: __idx_1 + 1, first: __idx_1 === 0, last: __idx_1 === __entries_1.length - 1, total: __entries_1.length, key: __k_1 }; %>
