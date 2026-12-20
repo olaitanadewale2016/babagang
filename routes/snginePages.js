@@ -61,7 +61,8 @@ const {
     getNewsfeedSidebarContext,
 } = require('../services/sngineCoreService');
 const { formatConversation, formatMessage, getUnreadConversationSet } = require('./sngineAjax/chat');
-const { verifyPaystackTransaction } = require('../services/paystackService');
+const { fulfillMarketplaceCheckout } = require('./sngineAjax/payments');
+const { getPaystackSettings, verifyPaystackTransaction } = require('../services/paystackService');
 
 const router = express.Router();
 
@@ -85,7 +86,8 @@ function mapPageDoc(p, likedSet, viewerId) {
     const title = p.displayName || p.pageName || p.name || 'Page';
     const pid = String(p._id);
     const pic = p.avatarUrl || '/nova/images/blank/blank_page.png';
-    const cov = p.coverUrl || '/images/bg/02.jpg';
+    const cov = p.coverUrl || '';
+    const isAdmin = Boolean(viewerId && p.ownerId && String(p.ownerId) === String(viewerId));
     return {
         page_id: pid,
         page_name: p.slug || pid,
@@ -104,14 +106,16 @@ function mapPageDoc(p, likedSet, viewerId) {
         page_category_name: p.category || 'General',
         page_company: p.displayName || p.pageName || '',
         page_location: p.location || 'Lagos, Nigeria',
+        page_country: p.country || 'Nigeria',
         page_website: p.websiteUrl || '',
         page_phone: p.phone || '',
         page_admin: p.ownerId ? String(p.ownerId) : '',
+        page_admins_count: 1,
         page_messages_enabled: true,
         can_receive_messages: true,
         can_receive_tips: true,
         page_tips_enabled: true,
-        i_admin: Boolean(viewerId && p.ownerId && String(p.ownerId) === String(viewerId)),
+        i_admin: isAdmin,
         i_like: Boolean(likedSet && likedSet.has(pid)),
     };
 }
@@ -119,7 +123,7 @@ function mapPageDoc(p, likedSet, viewerId) {
 function mapGroupDoc(g, joinedSet, viewerId) {
     const gid = String(g._id);
     const pic = g.avatarUrl || '/nova/images/blank/blank_group.png';
-    const cov = g.coverUrl || '/images/bg/01.jpg';
+    const cov = g.coverUrl || '';
     const isAdmin = Boolean(viewerId && g.creatorId && String(g.creatorId) === String(viewerId));
     const isMember = isAdmin || Boolean(joinedSet && joinedSet.has(gid));
     return {
@@ -138,8 +142,12 @@ function mapGroupDoc(g, joinedSet, viewerId) {
         group_members: Number(g.membersCount || 1),
         group_privacy: g.privacy === 'private' ? 'closed' : (g.privacy || 'public'),
         group_category_name: g.category || 'General',
+        group_country: g.country || 'Nigeria',
         group_admin: g.creatorId ? String(g.creatorId) : '',
+        group_admins_count: 1,
+        group_publish_enabled: true,
         group_chatbox_enabled: g.chatboxEnabled !== false,
+        chatbox_enabled: g.chatboxEnabled !== false,
         i_admin: isAdmin,
         i_joined: isMember ? 'approved' : false,
     };
@@ -166,6 +174,8 @@ function mapEventDoc(e, rsvpMap, viewerId) {
         event_interested: Number(e.interestedCount || 0),
         event_privacy: 'public',
         event_category_name: e.category || 'Technology',
+        event_publish_enabled: true,
+        chatbox_enabled: true,
         i_admin: Boolean(viewerId && e.creatorId && String(e.creatorId) === String(viewerId)),
         i_joined: myStatus ? { is_going: myStatus === 'going', is_interested: myStatus === 'interested' } : false,
     };
@@ -196,8 +206,18 @@ async function renderNewsfeedView(req, res, next, viewName = '') {
                 page_title: 'Grovia — Pan-African Student & Professional Network',
             });
         }
+        const { countries } = await loadCountriesAndGenders();
+        const countryParam = String(req.query.country || '').trim();
+        const selectedCountry = (countryParam && countryParam !== 'all' && countryParam !== 'none')
+            ? (countries.find((c) => c.country_id === countryParam || c.country_name.toLowerCase() === countryParam.toLowerCase() || c.country_name_native.toLowerCase() === countryParam.toLowerCase()) || null)
+            : null;
         const [posts, sidebar] = await Promise.all([
-            getNewsfeedPosts(req, { view: viewName || 'newsfeed', limit: 12, offset: 0 }),
+            getNewsfeedPosts(req, {
+                view: viewName || 'newsfeed',
+                country: selectedCountry ? selectedCountry.country_name : '',
+                limit: 12,
+                offset: 0,
+            }),
             getNewsfeedSidebarContext(req),
         ]);
 
@@ -220,6 +240,8 @@ async function renderNewsfeedView(req, res, next, viewName = '') {
             ...sidebar,
             page: 'index',
             view: viewName,
+            countries,
+            selected_country: selectedCountry,
             posts: posts.length ? posts : null,
             archive,
             page_title: viewName ? `${viewName.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())} — Grovia` : 'Grovia',
@@ -290,13 +312,39 @@ async function renderMessagesPage(req, res, next, forceNew = false) {
             participants: { $elemMatch: { userId: req.user._id, isDeletedForUser: { $ne: true } } },
         })
             .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+            .populate('pageId', 'displayName pageName slug avatarUrl')
             .sort({ lastMessageAt: -1 })
             .limit(40)
             .lean();
         const unreadSet = await getUnreadConversationSet(convs.map((c) => c._id), req.user._id);
         const formattedConvs = convs.map((c) => formatConversation(c, req.user._id, null, { unread: unreadSet.has(String(c._id)) }));
-        const isNew = forceNew || req.params.cid === 'new';
-        const explicitCid = !isNew && req.params.cid && isOid(req.params.cid) ? req.params.cid : '';
+        const queryPageId = String(req.query.page_id || '').trim();
+        const queryUid = String(req.query.uid || '').trim();
+        let recipientPage = null;
+        let recipientUser = null;
+        let isNew = forceNew || req.params.cid === 'new' || Boolean(queryPageId) || Boolean(queryUid);
+        let explicitCid = !isNew && req.params.cid && isOid(req.params.cid) ? req.params.cid : '';
+
+        if (isOid(queryPageId)) {
+            const existingPageConv = formattedConvs.find((c) => c.page_id === queryPageId);
+            if (existingPageConv) {
+                explicitCid = existingPageConv.conversation_id;
+                isNew = false;
+            } else {
+                const pDoc = await Page.findById(queryPageId).lean();
+                if (pDoc) recipientPage = mapPageDoc(pDoc, new Set(), String(req.user._id));
+            }
+        } else if (isOid(queryUid)) {
+            const existingUserConv = formattedConvs.find((c) => !c.page_id && !c.multiple_recipients && c.user_id === queryUid);
+            if (existingUserConv) {
+                explicitCid = existingUserConv.conversation_id;
+                isNew = false;
+            } else {
+                const uDoc = await User.findById(queryUid).lean();
+                if (uDoc) recipientUser = toSngineUser(uDoc);
+            }
+        }
+
         const activeCid = explicitCid || (!isNew ? (formattedConvs[0]?.conversation_id || '') : '');
         const activeConv = formattedConvs.find((c) => c.conversation_id === activeCid) || null;
         let messages = [];
@@ -331,6 +379,8 @@ async function renderMessagesPage(req, res, next, forceNew = false) {
             conversations: formattedConvs,
             conversation: activeConv,
             conversation_profile: conversationProfile,
+            recipient_page: recipientPage,
+            recipient: recipientUser,
             messages,
             page_title: 'Messages — Grovia',
         });
@@ -558,13 +608,23 @@ router.get(['/birthdays', '/celebration'], async (req, res, next) => {
 async function resolveUniversalPost(id, req) {
     if (!isOid(id)) return null;
     const viewerId = req.user ? String(req.user._id) : null;
+    const isAdmin = Boolean(req.user && ['admin', 'super_admin', 'moderator'].includes(req.user.role));
     const commentsRaw = await Comment.find({ targetId: id }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').sort({ createdAt: -1 }).limit(40).lean();
     const commentsMapped = commentsRaw.map((c) => toSngineComment(c, viewerId));
 
     const postDoc = await Post.findById(id).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean();
     if (postDoc) {
+        if (postDoc.listingRef && postDoc.listingRef.refId) {
+            const inner = await resolveUniversalPost(String(postDoc.listingRef.refId), req);
+            if (inner) return inner;
+        }
         const commentsMap = new Map([[String(id), commentsMapped]]);
-        return toSnginePost(postDoc, { viewerId, viewerLang: req.viewerLang || 'en', commentsMap });
+        const liveStreamMap = new Map();
+        if (postDoc.type === 'live') {
+            const ls = await LiveStream.findOne({ postId: postDoc._id }).lean().catch(() => null);
+            if (ls) liveStreamMap.set(String(postDoc._id), ls);
+        }
+        return toSnginePost(postDoc, { viewerId, isAdmin, viewerLang: req.viewerLang || 'en', commentsMap, liveStreamMap });
     }
 
     const [job, course, fund, offer, prod, blog] = await Promise.all([
@@ -577,12 +637,12 @@ async function resolveUniversalPost(id, req) {
     ]);
 
     let formatted = null;
-    if (job) formatted = formatJobAsSnginePost(job);
-    else if (course) formatted = formatCourseAsSnginePost(course);
-    else if (fund) formatted = formatFundingAsSnginePost(fund);
-    else if (offer) formatted = formatOfferAsSnginePost(offer);
-    else if (prod) formatted = formatProductAsSnginePost(prod);
-    else if (blog) formatted = formatBlogAsSnginePost(blog);
+    if (job) formatted = formatJobAsSnginePost(job, viewerId, isAdmin);
+    else if (course) formatted = formatCourseAsSnginePost(course, viewerId, isAdmin);
+    else if (fund) formatted = formatFundingAsSnginePost(fund, viewerId, isAdmin);
+    else if (offer) formatted = formatOfferAsSnginePost(offer, viewerId, isAdmin);
+    else if (prod) formatted = formatProductAsSnginePost(prod, viewerId, isAdmin);
+    else if (blog) formatted = formatBlogAsSnginePost(blog, viewerId, isAdmin);
 
     if (formatted) {
         formatted.post_comments = commentsMapped;
@@ -745,13 +805,13 @@ router.get('/pages/liked', requireAuth, (req, res, next) => renderPagesList(req,
 router.get('/pages/manage', requireAuth, (req, res, next) => renderPagesList(req, res, next, 'manage'));
 router.get(['/pages/category/:catId', '/pages/category/:catId/:catSlug'], (req, res, next) => renderPagesList(req, res, next, 'category'));
 
-router.get(['/pages/:slug', '/pages/:slug/:view'], async (req, res, next) => {
+router.get(['/pages/:slug', '/pages/:slug/:view', '/pages/:slug/:view/:sub_view'], async (req, res, next) => {
     try {
         const doc = await Page.findOne({ slug: req.params.slug }).lean() || (isOid(req.params.slug) ? await Page.findById(req.params.slug).lean() : null);
         if (!doc) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Page Not Found — Grovia' }, 404);
         const viewerId = req.user ? String(req.user._id) : null;
         const [posts, likedDoc, categories, { countries }] = await Promise.all([
-            getNewsfeedPosts(req, { pageId: doc._id }),
+            getNewsfeedPosts(req, { pageId: doc._id, view: 'posts_page' }),
             viewerId ? UserSocialMeta.findOne({ metaType: 'page_like', userId: viewerId, nodeId: doc._id }).lean() : Promise.resolve(null),
             loadDomainCategories('pages'),
             loadCountriesAndGenders(),
@@ -774,6 +834,8 @@ router.get(['/pages/:slug', '/pages/:slug/:view'], async (req, res, next) => {
         return res.renderNova('page.tpl', {
             page: 'page',
             view: req.params.view || '',
+            sub_view: req.params.sub_view || '',
+            get: 'posts_page',
             spage,
             posts: posts.length ? posts : null,
             categories,
@@ -853,13 +915,13 @@ router.get('/groups/joined', requireAuth, (req, res, next) => renderGroupsList(r
 router.get('/groups/manage', requireAuth, (req, res, next) => renderGroupsList(req, res, next, 'manage'));
 router.get(['/groups/category/:catId', '/groups/category/:catId/:catSlug'], (req, res, next) => renderGroupsList(req, res, next, 'category'));
 
-router.get(['/groups/:slug', '/groups/:slug/:view'], async (req, res, next) => {
+router.get(['/groups/:slug', '/groups/:slug/:view', '/groups/:slug/:view/:sub_view'], async (req, res, next) => {
     try {
         const doc = await Group.findOne({ slug: req.params.slug }).lean() || (isOid(req.params.slug) ? await Group.findById(req.params.slug).lean() : null);
         if (!doc) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Group Not Found — Grovia' }, 404);
         const viewerId = req.user ? String(req.user._id) : null;
         const [posts, members, categories, { countries }] = await Promise.all([
-            getNewsfeedPosts(req, { groupId: doc._id }),
+            getNewsfeedPosts(req, { groupId: doc._id, view: 'posts_group' }),
             GroupMember.find({ groupId: doc._id }).populate('userId', 'firstName lastName username avatarUrl isVerifiedBadge').limit(40).lean(),
             loadDomainCategories('groups'),
             loadCountriesAndGenders(),
@@ -885,6 +947,8 @@ router.get(['/groups/:slug', '/groups/:slug/:view'], async (req, res, next) => {
         return res.renderNova('group.tpl', {
             page: 'group',
             view: req.params.view || '',
+            sub_view: req.params.sub_view || '',
+            get: req.query.pending !== undefined ? 'posts_group_pending' : 'posts_group',
             group,
             posts: posts.length ? posts : null,
             categories,
@@ -959,14 +1023,16 @@ router.get('/events/invited', requireAuth, (req, res, next) => renderEventsList(
 router.get('/events/manage', requireAuth, (req, res, next) => renderEventsList(req, res, next, 'manage'));
 router.get(['/events/category/:catId', '/events/category/:catId/:catSlug'], (req, res, next) => renderEventsList(req, res, next, 'category'));
 
-router.get(['/events/:id', '/events/:id/:view'], async (req, res, next) => {
+router.get(['/events/:id', '/events/:id/:view', '/events/:id/:view/:sub_view'], async (req, res, next) => {
     try {
         const doc = isOid(req.params.id) ? await Event.findById(req.params.id).lean() : await Event.findOne({ slug: req.params.id }).lean();
         if (!doc) return res.status(404).renderNova('404.tpl', { page: '404', page_title: 'Event Not Found — Grovia' }, 404);
         const viewerId = req.user ? String(req.user._id) : null;
-        const [posts, rsvps] = await Promise.all([
-            getNewsfeedPosts(req, { eventId: doc._id }),
+        const [posts, rsvps, categories, { countries }] = await Promise.all([
+            getNewsfeedPosts(req, { eventId: doc._id, view: 'posts_event' }),
             EventRsvp.find({ eventId: doc._id }).populate('userId', 'firstName lastName username avatarUrl').limit(40).lean(),
+            loadDomainCategories('events'),
+            loadCountriesAndGenders(),
         ]);
         const myRsvp = viewerId ? rsvps.find((r) => r.userId && String(r.userId._id) === viewerId) : null;
         const rsvpMap = myRsvp ? new Map([[String(doc._id), myRsvp.status]]) : new Map();
@@ -979,7 +1045,18 @@ router.get(['/events/:id', '/events/:id/:view'], async (req, res, next) => {
             reels: posts.filter((p) => p.reel).map((p) => p.reel),
             reviews: [],
         };
-        return res.renderNova('event.tpl', { page: 'event', view: req.params.view || '', event, posts: posts.length ? posts : null, page_title: `${event.event_title} — Grovia` });
+        return res.renderNova('event.tpl', {
+            page: 'event',
+            view: req.params.view || '',
+            sub_view: req.params.sub_view || '',
+            get: 'posts_event',
+            event,
+            categories,
+            countries,
+            languages: req.sngineEnabledLanguages || [],
+            posts: posts.length ? posts : null,
+            page_title: `${event.event_title} — Grovia`,
+        });
     } catch (err) { return next(err); }
 });
 
@@ -1182,27 +1259,87 @@ async function renderMarketPage(req, res, next, view = '') {
             filter.location = new RegExp(selectedCountry.country_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
         }
         const sortSpec = sortParam === 'price-high' ? { price: -1 } : (sortParam === 'price-low' ? { price: 1 } : { createdAt: -1 });
+        const isAdmin = Boolean(req.user && ['admin', 'super_admin', 'moderator'].includes(req.user.role));
         const products = await MarketProduct.find(filter).populate('sellerId', 'firstName lastName username avatarUrl isVerifiedBadge').sort(sortSpec).limit(60).lean();
-        const rows = products.map(formatProductAsSnginePost);
+        const rows = products.map((p) => formatProductAsSnginePost(p, viewerId, isAdmin));
 
         let cart = null;
         let orders = null;
         let addresses = [];
+        let monthlySales = 0;
         if (viewerId && (view === 'cart' || view === 'orders' || view === 'sales')) {
-            const allProds = await MarketProduct.find().populate('sellerId', 'firstName lastName username avatarUrl').lean();
+            const allProds = await MarketProduct.find()
+                .populate('sellerId', 'firstName lastName username avatarUrl isVerifiedBadge')
+                .populate('orders.buyerId', 'firstName lastName username avatarUrl')
+                .lean();
             if (view === 'cart') {
                 const items = [];
+                let cartTotal = 0;
                 for (const p of allProds) {
                     const ci = (p.cartItems || []).find((c) => String(c.userId) === viewerId);
-                    if (ci) items.push({ product_id: String(p._id), name: p.name, price: p.price, quantity: ci.quantity, total: p.price * ci.quantity, photo: (p.photos && p.photos[0]) || '/images/post/4by3/01.jpg' });
+                    if (ci) {
+                        const qty = Math.max(1, Number(ci.quantity || 1));
+                        const lineTotal = Number(p.price || 0) * qty;
+                        cartTotal += lineTotal;
+                        items.push({
+                            product_id: String(p._id),
+                            product_post_id: String(p._id),
+                            quantity: qty,
+                            total: lineTotal,
+                            post: formatProductAsSnginePost(p, viewerId, isAdmin),
+                        });
+                    }
                 }
-                cart = { items, total: items.reduce((s, it) => s + it.total, 0) };
+                cart = { items: items.length ? items : null, total: cartTotal };
                 const addrDocs = await UserSocialMeta.find({ metaType: 'user_address', userId: viewerId }).lean();
-                addresses = addrDocs.map((a) => ({ address_id: String(a._id), address_title: a.title, ...(a.data || {}) }));
+                addresses = addrDocs.map((a) => {
+                    const d = a.data || {};
+                    return {
+                        address_id: String(a._id),
+                        address_title: a.title || 'Address',
+                        address_details: d.address || d.details || '',
+                        address_city: d.city || '',
+                        address_country: d.country || '',
+                        address_zip_code: d.zip_code || d.zip || '',
+                        address_phone: d.phone || '',
+                    };
+                });
             } else {
+                const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
                 const ordList = allProds.flatMap((p) => (p.orders || [])
-                    .filter((o) => (view === 'sales' ? String(p.sellerId?._id || p.sellerId) === viewerId : String(o.buyerId) === viewerId))
-                    .map((o) => ({ order_id: String(o._id), order_hash: o.orderHash, product_name: p.name, quantity: o.quantity, total: o.total, status: o.status, insert_time: o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '' })));
+                    .filter((o) => (view === 'sales' ? String(p.sellerId?._id || p.sellerId) === viewerId : String(o.buyerId?._id || o.buyerId) === viewerId))
+                    .map((o) => {
+                        const addr = o.shippingAddressDetails || {};
+                        const buyer = o.buyerId && typeof o.buyerId === 'object' ? o.buyerId : null;
+                        const buyerName = buyer ? ([buyer.firstName, buyer.lastName].filter(Boolean).join(' ') || buyer.username) : 'Grovia Buyer';
+                        const subTotal = Number(o.subTotal ?? o.total ?? 0);
+                        const comm = Number(o.commission || 0);
+                        const finalPrice = Math.max(0, subTotal - (view === 'sales' ? comm : 0));
+                        if (view === 'sales' && o.createdAt && new Date(o.createdAt) >= monthStart) {
+                            monthlySales += finalPrice;
+                        }
+                        return {
+                            order_id: String(o._id),
+                            order_hash: o.orderHash || String(o._id).slice(-8).toUpperCase(),
+                            seller_id: String(p.sellerId?._id || p.sellerId || ''),
+                            buyer_fullname: buyerName,
+                            status: o.status || 'placed',
+                            insert_time: o.createdAt ? new Date(o.createdAt).toISOString() : new Date().toISOString(),
+                            is_digital: Boolean(p.isDigital),
+                            tracking_number: o.trackingNumber || '',
+                            tracking_link: o.trackingLink || '',
+                            automatic_delivery_days: 0,
+                            address_details: addr.address || o.shippingAddress || '',
+                            address_city: addr.city || '',
+                            address_country: addr.country || '',
+                            address_zip_code: addr.zip_code || addr.zip || '',
+                            address_phone: addr.phone || '',
+                            sub_total: subTotal,
+                            total_commission: comm,
+                            final_price: finalPrice,
+                            items: [{ quantity: o.quantity || 1, post: formatProductAsSnginePost(p, viewerId, isAdmin) }],
+                        };
+                    }));
                 orders = ordList.length ? ordList : null;
             }
         }
@@ -1216,11 +1353,12 @@ async function renderMarketPage(req, res, next, view = '') {
             total: rows.length,
             categories,
             countries,
+            selected_country: selectedCountry,
             cart,
             orders,
             orders_count: orders ? orders.length : 0,
-            monthly_sales: 0,
-            addresses,
+            monthly_sales: monthlySales,
+            addresses: addresses.length ? addresses : null,
             page_title: 'Marketplace — Grovia',
         });
     } catch (err) { return next(err); }
@@ -1258,8 +1396,10 @@ async function renderJobsPage(req, res, next, view = '') {
             filter.jobType = typeParam;
         }
         const sortSpec = sortParam === 'salary-high' ? { salaryMaximum: -1 } : (sortParam === 'salary-low' ? { salaryMinimum: 1 } : { createdAt: -1 });
+        const viewerId = req.user ? String(req.user._id) : null;
+        const isAdmin = Boolean(req.user && ['admin', 'super_admin', 'moderator'].includes(req.user.role));
         const jobs = await JobListing.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort(sortSpec).limit(60).lean();
-        const rows = jobs.map(formatJobAsSnginePost);
+        const rows = jobs.map((j) => formatJobAsSnginePost(j, viewerId, isAdmin));
         return res.renderNova('jobs.tpl', {
             page: 'jobs',
             view,
@@ -1300,8 +1440,10 @@ async function renderCoursesPage(req, res, next, view = '') {
             filter.$or = [{ title: re }, { description: re }, { location: re }];
         }
         const sortSpec = sortParam === 'fees-high' ? { fees: -1 } : (sortParam === 'fees-low' ? { fees: 1 } : { createdAt: -1 });
+        const viewerId = req.user ? String(req.user._id) : null;
+        const isAdmin = Boolean(req.user && ['admin', 'super_admin', 'moderator'].includes(req.user.role));
         const courses = await CourseListing.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort(sortSpec).limit(60).lean();
-        const rows = courses.map(formatCourseAsSnginePost);
+        const rows = courses.map((c) => formatCourseAsSnginePost(c, viewerId, isAdmin));
         return res.renderNova('courses.tpl', {
             page: 'courses',
             view,
@@ -1345,8 +1487,10 @@ async function renderFundingPage(req, res, next, view = '') {
             const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
             filter.$or = [{ title: re }, { description: re }];
         }
+        const viewerId = req.user ? String(req.user._id) : null;
+        const isAdmin = Boolean(req.user && ['admin', 'super_admin', 'moderator'].includes(req.user.role));
         const funds = await FundingCampaign.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(40).lean();
-        const rows = funds.map(formatFundingAsSnginePost);
+        const rows = funds.map((f) => formatFundingAsSnginePost(f, viewerId, isAdmin));
         return res.renderNova('funding.tpl', {
             page: 'funding',
             view,
@@ -1386,8 +1530,10 @@ async function renderOffersPage(req, res, next, view = '') {
             const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
             filter.$or = [{ title: re }, { description: re }];
         }
+        const viewerId = req.user ? String(req.user._id) : null;
+        const isAdmin = Boolean(req.user && ['admin', 'super_admin', 'moderator'].includes(req.user.role));
         const offers = await OfferListing.find(filter).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge').sort({ createdAt: -1 }).limit(40).lean();
-        const rows = offers.map(formatOfferAsSnginePost);
+        const rows = offers.map((o) => formatOfferAsSnginePost(o, viewerId, isAdmin));
         return res.renderNova('offers.tpl', {
             page: 'offers',
             view,
@@ -1417,15 +1563,21 @@ router.get(['/wallet', '/wallet/:view'], requireAuth, async (req, res, next) => 
             if (pendingTx) {
                 let paidOk = false;
                 try {
-                    const ver = await verifyPaystackTransaction(ref);
-                    if (ver && ver.paid) paidOk = true;
+                    const ps = getPaystackSettings(req.platformConfig);
+                    const ver = await verifyPaystackTransaction({
+                        secretKey: ps.secretKey,
+                        reference: ref,
+                        expectedAmountMajor: Number(pendingTx.amount || 0),
+                    });
+                    if (ver && ver.verified) paidOk = true;
                 } catch {
                     // pending verification
                 }
                 if (paidOk) {
                     pendingTx.status = 'completed';
                     await pendingTx.save();
-                    if (pendingTx.nodeType === 'packages' && isOid(pendingTx.nodeId)) {
+                    const handle = pendingTx.meta?.handle || pendingTx.nodeType || 'recharge';
+                    if ((handle === 'packages' || pendingTx.nodeType === 'package' || pendingTx.nodeType === 'packages') && isOid(pendingTx.nodeId)) {
                         const pkg = await ProPackage.findById(pendingTx.nodeId).lean();
                         if (pkg) {
                             await User.updateOne(
@@ -1441,6 +1593,20 @@ router.get(['/wallet', '/wallet/:view'], requireAuth, async (req, res, next) => 
                                 }
                             );
                         }
+                    } else if (handle === 'marketplace' || pendingTx.nodeType === 'marketplace') {
+                        const commissionPct = Number(req.platformConfig?.sngineOptions?.market_commission || 5);
+                        await fulfillMarketplaceCheckout(req.user._id, pendingTx.nodeId, 'paystack', commissionPct);
+                        return res.redirect('/market/orders');
+                    } else if ((handle === 'donate' || pendingTx.nodeType === 'donate') && isOid(pendingTx.nodeId)) {
+                        await FundingCampaign.updateOne(
+                            { _id: pendingTx.nodeId },
+                            { $inc: { raisedAmount: Number(pendingTx.amount || 0) }, $push: { donors: { userId: req.user._id, amount: Number(pendingTx.amount || 0) } } }
+                        ).catch(() => {});
+                    } else if ((handle === 'movies' || pendingTx.nodeType === 'movie') && isOid(pendingTx.nodeId)) {
+                        await Movie.updateOne(
+                            { _id: pendingTx.nodeId },
+                            { $push: { purchasedBy: { userId: req.user._id, purchasedAt: new Date() } } }
+                        ).catch(() => {});
                     } else {
                         await User.updateOne({ _id: req.user._id }, { $inc: { walletBalance: Number(pendingTx.amount || 0) } });
                         req.user.walletBalance = Number(req.user.walletBalance || 0) + Number(pendingTx.amount || 0);
@@ -1573,7 +1739,7 @@ router.get(['/packages', '/upgraded'], async (req, res, next) => {
             package_popular: idx === 1,
             custom_description: p.customDescription || '',
             verification_badge_enabled: Boolean(p.verificationBadgeEnabled),
-            free_points: Number(p.pointsBonus || 0),
+            free_points: 0,
             boost_posts_enabled: Boolean(p.boostPostsEnabled),
             boost_posts: Number(p.boostPostsLimit || 0),
             boost_pages_enabled: Boolean(p.boostPagesEnabled),
@@ -1586,14 +1752,46 @@ router.get(['/packages', '/upgraded'], async (req, res, next) => {
             groups_permission: true,
             events_permission: true,
             reels_permission: true,
+            watch_permission: true,
+            allowed_videos_categories: '0',
             blogs_permission: true,
+            blogs_permission_read: true,
+            allowed_blogs_categories: '0',
             market_permission: true,
+            allowed_products: '0',
+            offers_permission: true,
+            offers_permission_read: true,
             jobs_permission: true,
             courses_permission: true,
-            funding_permission: true,
-            offers_permission: true,
+            forums_permission: true,
+            movies_permission: true,
+            games_permission: true,
+            gifts_permission: true,
+            stories_permission: true,
+            posts_permission: true,
+            comments_permission: true,
+            schedule_posts_permission: true,
+            anonymous_posts_permission: true,
+            collaborative_posts_permission: true,
+            rich_text_posts_permission: true,
+            colored_posts_permission: true,
+            activity_posts_permission: true,
+            polls_posts_permission: true,
+            geolocation_posts_permission: true,
+            gif_posts_permission: true,
+            ai_posts_permission: true,
+            ai_blogs_permission: true,
+            ai_images_permission: true,
+            audio_call_permission: true,
+            video_call_permission: true,
             live_permission: true,
+            videos_upload_permission: true,
+            audios_upload_permission: true,
+            files_upload_permission: true,
+            ads_permission: true,
+            funding_permission: true,
             monetization_permission: true,
+            tips_permission: true,
             ai_permission: true,
         }));
         return res.renderNova('packages.tpl', {
@@ -1619,6 +1817,7 @@ async function renderLivePage(req, res, next, view = '') {
         ]);
         const mapStream = (s) => {
             const h = s.hostId && typeof s.hostId === 'object' ? s.hostId : null;
+            const thumb = (s.videoThumbnail && s.videoThumbnail !== 'data:,') ? s.videoThumbnail : '/images/events/01.jpg';
             return {
                 post_id: String(s.postId || s._id),
                 user_type: 'user',
@@ -1628,16 +1827,17 @@ async function renderLivePage(req, res, next, view = '') {
                 post_author_picture: h?.avatarUrl || '/images/avatar/placeholder.jpg',
                 time: s.createdAt ? new Date(s.createdAt).toISOString() : new Date().toISOString(),
                 live: {
+                    live_id: String(s._id),
                     live_title: s.title || 'Live Stream',
-                    live_ended: s.status === 'ended',
-                    live_viewers: Number(s.viewersCount || 1),
-                    video_thumbnail: s.thumbnail || '/images/events/01.jpg',
-                    category_name: s.category || 'Founders Fireside',
+                    live_ended: !s.isLive,
+                    live_viewers: Math.max(1, (s.viewers || []).length),
+                    video_thumbnail: thumb,
+                    category_name: s.categoryId || 'Founders Fireside',
                 },
             };
         };
-        const livesNow = streams.filter((s) => s.status !== 'ended').map(mapStream);
-        const livesEnded = streams.filter((s) => s.status === 'ended').map(mapStream);
+        const livesNow = streams.filter((s) => s.isLive).map(mapStream);
+        const livesEnded = streams.filter((s) => !s.isLive).map(mapStream);
         return res.renderNova('live.tpl', {
             page: 'live',
             view,
@@ -2264,9 +2464,30 @@ router.get(['/settings', '/settings/:view', '/settings/:view/:sub_view'], requir
             genders,
             sessions: sessions.map((s) => ({ session_id: String(s._id), user_browser: s.userAgent || 'Browser', user_os: s.device || 'Web', user_ip: s.ip || '', session_date: s.lastSeenAt ? new Date(s.lastSeenAt).toISOString() : '' })),
             blocks: blocks.map((b) => toSngineUser(b)),
-            addresses: addresses.map((a) => ({ address_id: String(a._id), address_title: a.title, ...(a.data || {}) })),
+            addresses: addresses.length ? addresses.map((a) => {
+                const d = a.data || {};
+                return {
+                    address_id: String(a._id),
+                    address_title: a.title || 'Address',
+                    address_details: d.address || d.details || '',
+                    address_city: d.city || '',
+                    address_country: d.country || '',
+                    address_zip_code: d.zip_code || d.zip || '',
+                    address_phone: d.phone || '',
+                };
+            }) : null,
             monetization_plans: plans.map((p) => ({ plan_id: String(p._id), title: p.title, price: p.price, period_num: p.periodNum, period: p.period, custom_description: p.customDescription || '' })),
-            invitation_codes: invitations.map((iv) => ({ code: iv.code, status: iv.status, created_date: iv.createdAt ? new Date(iv.createdAt).toISOString().slice(0, 10) : '' })),
+            invitation_codes: invitations.length ? invitations.map((iv) => ({
+                code: iv.code,
+                used: iv.status === 'used',
+                status: iv.status,
+                created_date: iv.createdAt ? new Date(iv.createdAt).toISOString() : '',
+            })) : null,
+            invitation_codes_stats: {
+                available: 99,
+                generated: invitations.length,
+                used: invitations.filter((iv) => iv.status === 'used').length,
+            },
             payments: payouts.map((p) => ({ payment_id: String(p._id), amount: p.amount, method: p.method, method_value: p.methodValue, status: p.status === 'paid' ? 1 : (p.status === 'declined' ? -1 : 0), time: p.createdAt ? new Date(p.createdAt).toISOString().slice(0, 10) : '' })),
             package: myPkg ? { package_id: String(myPkg._id), name: myPkg.name, price: myPkg.price, period_num: myPkg.periodNum, period: myPkg.period } : null,
             page_title: 'Settings — Grovia',

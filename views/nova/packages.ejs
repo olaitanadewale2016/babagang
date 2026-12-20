@@ -94,6 +94,7 @@
                   <%- _inc("__package_cell.tpl", { "_enabled": (L.package?.["verification_badge_enabled"]), "_value": (""), "_popular": (L.package?.["package_popular"]) }) %>
                 <% } } } %>
               </tr>
+              <% if (Array.isArray(L.packages) && L.packages.some((p) => Number(p?.free_points || 0) > 0)) { %>
               <tr>
                 <td class="font-medium"><%- (__("Free Points")) ?? '' %></td>
                 <% { const __entries_6 = _each(L.packages); if (__entries_6.length > 0) { for (let __idx_6 = 0; __idx_6 < __entries_6.length; __idx_6++) { const [__k_6, __v_6] = __entries_6[__idx_6]; L.package = __v_6;  L.__loop_package = { index: __idx_6, iteration: __idx_6 + 1, first: __idx_6 === 0, last: __idx_6 === __entries_6.length - 1, total: __entries_6.length, key: __k_6 }; %>
@@ -101,6 +102,7 @@
                   <%- _inc("__package_cell.tpl", { "_enabled": ((L.package?.["free_points"] > 0)), "_value": (L._value), "_popular": (L.package?.["package_popular"]) }) %>
                 <% } } } %>
               </tr>
+              <% } %>
               <tr>
                 <td class="font-medium"><%- (__("Posts Promotion")) ?? '' %></td>
                 <% { const __entries_8 = _each(L.packages); if (__entries_8.length > 0) { for (let __idx_8 = 0; __idx_8 < __entries_8.length; __idx_8++) { const [__k_8, __v_8] = __entries_8[__idx_8]; L.package = __v_8;  L.__loop_package = { index: __idx_8, iteration: __idx_8 + 1, first: __idx_8 === 0, last: __idx_8 === __entries_8.length - 1, total: __entries_8.length, key: __k_8 }; %>

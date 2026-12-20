@@ -155,7 +155,7 @@
 
       <% if (L._discovery) { %>
       <!-- categories -->
-      <aside class="lg:sticky lg:top-24">
+      <aside class="lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto [scrollbar-width:thin]">
         <!-- categories dropdown -->
         <div class="dropdown relative z-20 flex w-full lg:hidden [--placement:bottom-start] [--strategy:absolute]">
           <button id="market-categories-dropdown" type="button" class="dropdown-toggle heroui button button--tertiary w-full border-base-300 bg-base-100 text-base-content hover:border-primary/30 hover:bg-primary/5 rounded-[0.75rem] corner-squircle supports-[corner-shape:squircle]:rounded-[1rem]" aria-haspopup="menu" aria-expanded="false">
@@ -354,7 +354,7 @@
                     <label class="flex items-center gap-2 text-sm text-base-content/60">
                       <span><%- (__("Qty:")) ?? '' %></span>
                       <select class="select select-sm w-20 rounded-xl corner-squircle supports-[corner-shape:squircle]:rounded-2xl bg-base-100 js_shopping-update-cart" name="quantity" data-id="<%- (L.cart_item?.["product_post_id"]) ?? '' %>">
-                        <% { if (false) { %>
+                        <% { const __maxQty = Math.max(1, Math.min(20, Number(L.cart_item?.["post"]?.["product"]?.["quantity"] || 10))); for (L.i = 1; L.i <= __maxQty; L.i++) { %>
                           <option value="<%- (L.i) ?? '' %>" <% if (L.i == L.cart_item?.["quantity"]) { %>selected<% } %>><%- (L.i) ?? '' %></option>
                         <% } } %>
                       </select>
@@ -393,7 +393,7 @@
       </div>
 
       <!-- checkout -->
-      <aside class="lg:sticky lg:top-24">
+      <aside class="lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto [scrollbar-width:thin]">
         <section class="flex flex-col gap-5 rounded-3xl corner-squircle supports-[corner-shape:squircle]:rounded-[2.5rem] border border-base-300 bg-base-100 p-5 sm:p-6" aria-labelledby="market-shipping-title">
           <div class="flex items-center gap-3">
             <span class="inline-flex size-11 shrink-0 items-center justify-center rounded-xl corner-squircle supports-[corner-shape:squircle]:rounded-2xl bg-success/10 text-success" aria-hidden="true">

@@ -10,6 +10,7 @@ const userSocialMetaSchema = new Schema({
             'linked_account', 'ai_usage', 'push_device', 'sms_log', 'login_country',
             'pending_upload', 'page_like', 'page_admin', 'page_invite',
             'group_admin', 'group_invite', 'group_question', 'group_answer', 'call_log',
+            'market_checkout', 'user_shortcuts', 'live_mod_settings',
         ],
         required: true,
         index: true,

@@ -11,9 +11,9 @@ const postSchema = new Schema({
         enum: [
             'text', 'photo', 'video', 'poll', 'question', 'repost', 'sponsored',
             'photos', 'album', 'reel', 'audio', 'file', 'colored', 'link', 'media',
-            'article', 'product', 'job', 'course', 'funding', 'offer', 'live',
+            'article', 'blog', 'product', 'job', 'course', 'funding', 'offer', 'live',
             'shared', 'profile_picture', 'profile_cover', 'page_picture', 'group_picture',
-            'merit', 'rich_text', 'paid',
+            'group', 'event', 'merit', 'rich_text', 'paid',
         ],
         default: 'text',
         index: true,
@@ -147,6 +147,10 @@ const postSchema = new Schema({
     richTextHtml: { type: String, default: '' },
     linkedRefId: { type: Schema.Types.ObjectId, default: null },
     linkedRefModel: { type: String, default: '' },
+    listingRef: {
+        kind: { type: String, default: '' },
+        refId: { type: Schema.Types.ObjectId, default: null },
+    },
 }, { timestamps: true });
 
 postSchema.index({ authorId: 1, createdAt: -1 });

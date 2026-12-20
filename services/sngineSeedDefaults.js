@@ -34,7 +34,7 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
     const authorId = founderUser?._id;
     const altUserId = (demoUsers[0] && demoUsers[0]._id) || authorId;
 
-    // 1. Pro Packages
+    // 1. Pro Packages (Grovia Student Plus / Pro Creator / Enterprise)
     if (await ProPackage.countDocuments() === 0) {
         await ProPackage.insertMany([
             {
@@ -45,13 +45,17 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
                 periodNum: 1,
                 period: 'month',
                 color: '#0f6fec',
-                verificationBadgeEnabled: true,
+                verificationBadgeEnabled: false,
                 boostPostsEnabled: true,
-                boostPostsLimit: 3,
+                boostPostsLimit: 5,
                 boostPagesEnabled: true,
-                boostPagesLimit: 1,
-                pointsBonus: 250,
-                customDescription: 'Verified badge, AI study & career tools, and 3 boosted posts per month.',
+                boostPagesLimit: 5,
+                boostGroupsEnabled: true,
+                boostGroupsLimit: 5,
+                boostEventsEnabled: true,
+                boostEventsLimit: 5,
+                pointsBonus: 0,
+                customDescription: 'Featured member spotlight, full creator & AI tools, and boost up to 5 posts, pages, groups, and events.',
                 order: 1,
             },
             {
@@ -64,15 +68,15 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
                 color: '#FF442A',
                 verificationBadgeEnabled: true,
                 boostPostsEnabled: true,
-                boostPostsLimit: 15,
+                boostPostsLimit: 10,
                 boostPagesEnabled: true,
-                boostPagesLimit: 5,
+                boostPagesLimit: 10,
                 boostGroupsEnabled: true,
-                boostGroupsLimit: 3,
+                boostGroupsLimit: 10,
                 boostEventsEnabled: true,
-                boostEventsLimit: 5,
-                pointsBonus: 1000,
-                customDescription: 'Full creator monetization, verified badge, priority reach, and unlimited communities.',
+                boostEventsLimit: 10,
+                pointsBonus: 0,
+                customDescription: 'Featured member spotlight, verified badge, full creator monetization, and boost up to 10 posts, pages, groups, and events.',
                 order: 2,
             },
             {
@@ -85,15 +89,15 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
                 color: '#10b981',
                 verificationBadgeEnabled: true,
                 boostPostsEnabled: true,
-                boostPostsLimit: 100,
+                boostPostsLimit: 25,
                 boostPagesEnabled: true,
-                boostPagesLimit: 20,
+                boostPagesLimit: 25,
                 boostGroupsEnabled: true,
-                boostGroupsLimit: 10,
+                boostGroupsLimit: 25,
                 boostEventsEnabled: true,
-                boostEventsLimit: 20,
-                pointsBonus: 5000,
-                customDescription: 'Built for universities, startups, recruiters, and pan-African organizations.',
+                boostEventsLimit: 25,
+                pointsBonus: 0,
+                customDescription: 'Featured member spotlight, verified badge, built for universities, startups & organizations, and boost up to 25 posts, pages, groups, and events.',
                 order: 3,
             },
         ]);
@@ -787,7 +791,8 @@ async function seedSngineDefaults(founderUser, demoUsers = []) {
     if (authorId && await LiveStream.countDocuments() === 0) {
         const livePost = await Post.create({
             authorId,
-            type: 'video',
+            type: 'live',
+            isLiveVideo: true,
             content: 'LIVE Q&A: Building Careers, Startups & Student Communities Across Africa 🚀',
             hashtags: ['grovia', 'live'],
             audience: 'public',

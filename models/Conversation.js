@@ -4,6 +4,8 @@ const { Schema } = mongoose;
 const conversationSchema = new Schema({
     type: { type: String, enum: ['direct', 'group'], default: 'direct' },
     title: { type: String, default: '' },
+    pageId: { type: Schema.Types.ObjectId, ref: 'Page', default: null, index: true },
+    color: { type: String, default: '#0f6fec' },
     participants: [{
         userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
         role: { type: String, enum: ['admin', 'member'], default: 'member' },

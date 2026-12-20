@@ -147,6 +147,22 @@
       body {
         overflow-x: visible !important;
       }
+      @media (min-width: 1024px) {
+        aside.lg\:sticky:not(#site-sidebar) {
+          position: sticky !important;
+          top: 5rem !important;
+          align-self: flex-start !important;
+          max-height: calc(100dvh - 5.75rem);
+          overflow-y: auto;
+          scrollbar-width: thin;
+        }
+      }
+      .tagify__dropdown__item {
+        display: flex !important;
+        align-items: center !important;
+        gap: 0.625rem !important;
+        padding: 0.5rem 0.75rem !important;
+      }
       .emoji-menu {
         z-index: 100060 !important;
       }

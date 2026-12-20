@@ -19,7 +19,7 @@ const {
     MediaAsset,
 } = require('../../models');
 const { formatConversation, formatMessage, getUnreadConversationSet } = require('./chat');
-const { uploadBufferToR2 } = require('../../config/r2');
+const { uploadBufferToR2, getR2ObjectStream, deleteR2Object } = require('../../config/r2');
 const { CHAT_IMAGE_MIMES } = require('../../services/mediaService');
 const { translateWithGoogle } = require('../../services/translationService');
 const { isOid, getNewsfeedPosts } = require('../../services/sngineCoreService');
@@ -32,6 +32,46 @@ function collectUploadedFiles(reqFiles) {
         else if (val && val.data) out.push(val);
     }
     return out;
+}
+
+function streamToBuffer(stream) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        stream.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+        stream.on('end', () => resolve(Buffer.concat(chunks)));
+        stream.on('error', reject);
+    });
+}
+
+function guessMimeFromExt(ext, fallbackMime) {
+    const map = {
+        '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp',
+        '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4v': 'video/x-m4v', '.ogg': 'video/ogg',
+        '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
+        '.pdf': 'application/pdf', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '.xls': 'application/vnd.ms-excel', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '.ppt': 'application/vnd.ms-powerpoint', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        '.zip': 'application/zip', '.rar': 'application/vnd.rar', '.txt': 'text/plain', '.csv': 'text/csv',
+    };
+    return map[ext] || (fallbackMime && fallbackMime !== 'application/octet-stream' ? fallbackMime : 'application/octet-stream');
+}
+
+async function storeFinalBuffer({ buf, key, uploadType, ext, mime }) {
+    try {
+        const uploaded = await uploadBufferToR2(key, buf, mime);
+        if (uploaded && (uploaded.url || uploaded.publicUrl)) {
+            return uploaded.url || uploaded.publicUrl;
+        }
+    } catch (r2Err) {
+        console.error('[R2 Upload Fallback]', r2Err?.message || r2Err);
+    }
+    const localBase = process.env.VERCEL
+        ? path.join(os.tmpdir(), 'grovia-uploads', uploadType)
+        : path.resolve(__dirname, '..', '..', 'public', 'uploads', uploadType);
+    fs.mkdirSync(localBase, { recursive: true });
+    const localName = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+    fs.writeFileSync(path.join(localBase, localName), buf);
+    return `/uploads/${uploadType}/${localName}`;
 }
 
 /**
@@ -49,35 +89,104 @@ async function handleDataAjax(req, res) {
             if (!files.length) return res.json({ error: true, message: 'No file received.' });
 
             const body = { ...(req.query || {}), ...(req.body || {}) };
-            const uploadType = String(body.type || 'photos');
+            const uploadType = String(body.type || 'photos').replace(/[^a-z0-9_-]/gi, '') || 'photos';
             const handle = String(body.handle || 'publisher');
             const allowChatFiles = Boolean(req.platformConfig?.chatSettings?.allowOtherFileTypes);
+            const totalChunks = Math.max(1, Number(body.totalChunks || 1));
+            const chunkIndex = Math.max(0, Number(body.chunkIndex || 0));
+            const chunkGuid = String(body.guid || '').replace(/[^a-zA-Z0-9_-]/g, '');
+
+            // Handle multi-chunk uploads cleanly (works on both local disk & stateless Vercel via R2 chunk staging!)
+            if (totalChunks > 1 && chunkGuid) {
+                const f = files[0];
+                const origName = String(body.name || f.name || f.originalname || 'upload.bin');
+                const ext = path.extname(origName).toLowerCase().replace(/[^a-z0-9.]/g, '') || '.bin';
+                const mime = guessMimeFromExt(ext, f.mimetype);
+                const chunkBuf = f.data || f.buffer;
+
+                if (handle === 'chat' && !allowChatFiles && !CHAT_IMAGE_MIMES.includes(mime)) {
+                    return res.json({ error: true, message: 'Only image attachments are currently enabled in chat.' });
+                }
+
+                const chunkKey = `_chunks/${chunkGuid}/${String(chunkIndex).padStart(5, '0')}`;
+                let storedInR2 = false;
+                try {
+                    const r2Res = await uploadBufferToR2(chunkKey, chunkBuf, 'application/octet-stream');
+                    storedInR2 = Boolean(r2Res && (r2Res.url || r2Res.publicUrl || r2Res.key));
+                } catch {
+                    storedInR2 = false;
+                }
+                if (!storedInR2) {
+                    const tmpDir = path.join(os.tmpdir(), 'grovia-chunks', chunkGuid);
+                    fs.mkdirSync(tmpDir, { recursive: true });
+                    fs.writeFileSync(path.join(tmpDir, `${String(chunkIndex).padStart(5, '0')}.part`), chunkBuf);
+                }
+
+                if (chunkIndex < totalChunks - 1) {
+                    return res.json({ ok: true, status: 'chunk_uploaded', chunkIndex, totalChunks });
+                }
+
+                // Assemble all chunks in order
+                const assembledParts = [];
+                for (let i = 0; i < totalChunks; i += 1) {
+                    const partName = String(i).padStart(5, '0');
+                    let partBuf = null;
+                    if (storedInR2 && typeof getR2ObjectStream === 'function') {
+                        try {
+                            const obj = await getR2ObjectStream(`_chunks/${chunkGuid}/${partName}`);
+                            if (obj && obj.stream) partBuf = await streamToBuffer(obj.stream);
+                        } catch {}
+                    }
+                    if (!partBuf) {
+                        const tmpPath = path.join(os.tmpdir(), 'grovia-chunks', chunkGuid, `${partName}.part`);
+                        if (fs.existsSync(tmpPath)) partBuf = fs.readFileSync(tmpPath);
+                    }
+                    if (!partBuf) {
+                        return res.json({ error: true, message: 'Upload chunk missing. Please try uploading again.' });
+                    }
+                    assembledParts.push(partBuf);
+                }
+                const fullBuf = Buffer.concat(assembledParts);
+                const key = `${uploadType}/${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}${ext}`;
+                const publicUrl = await storeFinalBuffer({ buf: fullBuf, key, uploadType, ext, mime });
+
+                // Best-effort cleanup of staged chunks
+                for (let i = 0; i < totalChunks; i += 1) {
+                    const partName = String(i).padStart(5, '0');
+                    if (storedInR2 && typeof deleteR2Object === 'function') {
+                        deleteR2Object(`_chunks/${chunkGuid}/${partName}`).catch(() => {});
+                    }
+                    const tmpPath = path.join(os.tmpdir(), 'grovia-chunks', chunkGuid, `${partName}.part`);
+                    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+                }
+
+                await MediaAsset.create({
+                    ownerId: viewer._id,
+                    purpose: handle === 'chat' ? 'chat' : 'post',
+                    storageKey: key,
+                    url: publicUrl,
+                    mimeType: mime,
+                    sizeBytes: fullBuf.length,
+                }).catch(() => {});
+
+                const itemRes = { source: publicUrl, blur: 0, name: origName, size: fullBuf.length };
+                if (body.multiple === 'true') {
+                    return res.json({ files: [itemRes], file: publicUrl, source: publicUrl, name: origName });
+                }
+                return res.json({ file: publicUrl, source: publicUrl, name: origName });
+            }
 
             const results = [];
             for (const f of files) {
-                const origName = f.name || f.originalname || 'upload.bin';
-                const mime = f.mimetype || 'application/octet-stream';
+                const origName = String(body.name || f.name || f.originalname || 'upload.bin');
+                const ext = path.extname(origName).toLowerCase().replace(/[^a-z0-9.]/g, '') || '.bin';
+                const mime = guessMimeFromExt(ext, f.mimetype);
                 const buf = f.data || f.buffer;
                 if (handle === 'chat' && !allowChatFiles && !CHAT_IMAGE_MIMES.includes(mime)) {
                     return res.json({ error: true, message: 'Only image attachments are currently enabled in chat.' });
                 }
-                const ext = path.extname(origName).toLowerCase().replace(/[^a-z0-9.]/g, '') || '.bin';
                 const key = `${uploadType}/${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}${ext}`;
-                let publicUrl = '';
-                try {
-                    const uploaded = await uploadBufferToR2(key, buf, mime);
-                    publicUrl = uploaded.url || uploaded.publicUrl || '';
-                } catch (r2Err) {
-                    console.error('[R2 Upload Fallback]', r2Err?.message || r2Err);
-                    // Local static fallback if R2 is not configured in local dev/CI
-                    const localBase = process.env.VERCEL
-                        ? path.join(os.tmpdir(), 'grovia-uploads', uploadType)
-                        : path.resolve(__dirname, '..', '..', 'public', 'uploads', uploadType);
-                    fs.mkdirSync(localBase, { recursive: true });
-                    const localName = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
-                    fs.writeFileSync(path.join(localBase, localName), buf);
-                    publicUrl = `/uploads/${uploadType}/${localName}`;
-                }
+                const publicUrl = await storeFinalBuffer({ buf, key, uploadType, ext, mime });
 
                 await MediaAsset.create({
                     ownerId: viewer._id,
@@ -88,13 +197,11 @@ async function handleDataAjax(req, res) {
                     sizeBytes: f.size || (buf ? buf.length : 0),
                 }).catch(() => {});
 
-                results.push({ source: publicUrl, blur: 0, name: origName });
+                results.push({ source: publicUrl, blur: 0, name: origName, size: f.size || (buf ? buf.length : 0) });
             }
 
             if (body.multiple === 'true') {
-                const map = {};
-                results.forEach((r, idx) => { map[idx] = r; });
-                return res.json({ files: map });
+                return res.json({ files: results, file: results[0].source, source: results[0].source, name: results[0].name });
             }
             return res.json({ file: results[0].source, source: results[0].source, name: results[0].name });
         }
@@ -149,6 +256,8 @@ async function handleDataAjax(req, res) {
                     view: getType,
                     limit: pageSize,
                     offset,
+                    filterType: body.filter || 'all',
+                    country: body.country && body.country !== 'all' ? body.country : null,
                     authorId: getType === 'posts_profile' ? body.id : null,
                     pageId: getType === 'posts_page' ? body.id : null,
                     groupId: getType === 'posts_group' ? body.id : null,

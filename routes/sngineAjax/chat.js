@@ -1,6 +1,6 @@
 'use strict';
 
-const { Conversation, Message, User, UserSocialMeta, Reaction } = require('../../models');
+const { Conversation, Message, User, Page, UserSocialMeta, Reaction } = require('../../models');
 const { CHANNELS, triggerEvent } = require('../../config/pusher');
 const { translateBiDirectional } = require('../../services/translationService');
 const { isOid, toSngineUser } = require('../../services/sngineCoreService');
@@ -73,12 +73,16 @@ function formatConversation(conv, viewerId, messagesList = null, opts = {}) {
     const participants = rawParts.map((p) => (p && p.userId && typeof p.userId === 'object' ? p.userId : null)).filter(Boolean);
     const others = participants.filter((p) => String(p._id) !== String(viewerId));
     const primary = others[0] || participants[0] || {};
+    const pageDoc = conv.pageId && typeof conv.pageId === 'object' && conv.pageId._id ? conv.pageId : null;
     const primaryName = [primary.firstName, primary.lastName].filter(Boolean).join(' ') || primary.username || 'Member';
-    const name = conv.title || others.map((p) => [p.firstName, p.lastName].filter(Boolean).join(' ') || p.username).join(', ') || primaryName;
-    const isOnline = Boolean(primary.lastActiveAt && (Date.now() - new Date(primary.lastActiveAt).getTime()) < 600000);
+    const pageName = pageDoc ? (pageDoc.displayName || pageDoc.pageName || pageDoc.slug || 'Page') : '';
+    const name = pageDoc
+        ? pageName
+        : (conv.title || others.map((p) => [p.firstName, p.lastName].filter(Boolean).join(' ') || p.username).join(', ') || primaryName);
+    const isOnline = Boolean(!pageDoc && primary.lastActiveAt && (Date.now() - new Date(primary.lastActiveAt).getTime()) < 600000);
     const lastSeenDt = primary.lastActiveAt ? new Date(primary.lastActiveAt) : null;
     const lastSeen = (lastSeenDt && !Number.isNaN(lastSeenDt.getTime())) ? lastSeenDt.toISOString() : '';
-    const link = primary.username || '';
+    const link = pageDoc ? `pages/${pageDoc.slug}` : (primary.username || '');
     const formattedMsgs = Array.isArray(messagesList) ? messagesList : [];
     const lastSeenMsg = formattedMsgs.slice().reverse().find((m) => m.is_mine && m.seen);
     const lastMsgItem = formattedMsgs.length ? formattedMsgs[formattedMsgs.length - 1] : null;
@@ -99,19 +103,24 @@ function formatConversation(conv, viewerId, messagesList = null, opts = {}) {
         media: null,
         time: lastTime,
     };
-    const isGroup = conv.type === 'group' || others.length > 1;
+    const isGroup = !pageDoc && (conv.type === 'group' || others.length > 1);
     const isUnread = Boolean(opts.unread);
+    const avatarPic = pageDoc
+        ? (pageDoc.avatarUrl || '/nova/images/blank/blank_page.png')
+        : (isGroup ? '' : (primary.avatarUrl || '/images/avatar/placeholder.jpg'));
 
     return {
         conversation_id: String(conv._id),
         user_id: primary._id ? String(primary._id) : '',
+        page_id: pageDoc ? String(pageDoc._id) : (conv.pageId ? String(conv.pageId) : ''),
+        is_page: Boolean(pageDoc),
         type: isGroup ? 'group' : 'direct',
         link,
         name,
         name_html: link ? `<a href="/${link}">${name}</a>` : name,
         name_list: name,
         multiple_recipients: isGroup,
-        picture: isGroup ? '' : (primary.avatarUrl || '/images/avatar/placeholder.jpg'),
+        picture: avatarPic,
         picture_left: others[0]?.avatarUrl || '/images/avatar/placeholder.jpg',
         picture_right: others[1]?.avatarUrl || primary.avatarUrl || '/images/avatar/placeholder.jpg',
         user_online: isOnline,
@@ -177,12 +186,29 @@ async function handleChatAjax(req, res) {
         switch (action) {
             case 'post': {
                 let cid = String(body.conversation_id || '');
+                const pageId = String(body.page_id || '');
                 const recipients = parseRecipientIds(body.recipients, body.user_id || body.uid);
 
                 let conv = isOid(cid) ? await Conversation.findById(cid) : null;
+                if (!conv && isOid(pageId)) {
+                    const targetPage = await Page.findById(pageId).select('ownerId displayName pageName slug avatarUrl').lean();
+                    if (targetPage && targetPage.ownerId) {
+                        const allIds = [...new Set([String(viewer._id), String(targetPage.ownerId)])];
+                        conv = await Conversation.findOne({ pageId: targetPage._id, 'participants.userId': { $all: allIds } });
+                        if (!conv) {
+                            conv = await Conversation.create({
+                                type: 'direct',
+                                pageId: targetPage._id,
+                                title: targetPage.displayName || targetPage.pageName || 'Page Chat',
+                                participants: allIds.map((uid) => ({ userId: uid, role: uid === String(targetPage.ownerId) ? 'admin' : 'member' })),
+                            });
+                        }
+                        cid = String(conv._id);
+                    }
+                }
                 if (!conv && recipients.length) {
                     const allIds = [...new Set([String(viewer._id), ...recipients])];
-                    conv = await Conversation.findOne({ 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } });
+                    conv = await Conversation.findOne({ pageId: null, 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } });
                     if (!conv) {
                         conv = await Conversation.create({
                             type: allIds.length > 2 ? 'group' : 'direct',
@@ -245,7 +271,10 @@ async function handleChatAjax(req, res) {
                 }
 
                 const [populatedConv, populatedMsg, stickers] = await Promise.all([
-                    Conversation.findById(conv._id).populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt').lean(),
+                    Conversation.findById(conv._id)
+                        .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                        .populate('pageId', 'displayName pageName slug avatarUrl')
+                        .lean(),
                     Message.findById(msg._id).populate('senderId', 'firstName lastName username avatarUrl').lean(),
                     getStickers(),
                 ]);
@@ -256,6 +285,7 @@ async function handleChatAjax(req, res) {
                 return res.json({
                     conversation_id: cid,
                     user_id: fmtConv.user_id,
+                    page_id: fmtConv.page_id || '',
                     name: fmtConv.name,
                     name_list: fmtConv.name_list,
                     multiple_recipients: fmtConv.multiple_recipients,
@@ -271,20 +301,44 @@ async function handleChatAjax(req, res) {
             case 'messages': {
                 let cid = String(body.conversation_id || body.id || '');
                 const targetUid = String(body.user_id || body.uid || '');
+                const targetPageId = String(body.page_id || '');
                 let conv = isOid(cid)
-                    ? await Conversation.findById(cid).populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt').lean()
+                    ? await Conversation.findById(cid)
+                        .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                        .populate('pageId', 'displayName pageName slug avatarUrl')
+                        .lean()
                     : null;
+
+                if (!conv && isOid(targetPageId)) {
+                    conv = await Conversation.findOne({ pageId: targetPageId, 'participants.userId': viewer._id })
+                        .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                        .populate('pageId', 'displayName pageName slug avatarUrl')
+                        .lean();
+                    if (conv) cid = String(conv._id);
+                }
 
                 if (!conv && isOid(targetUid)) {
                     const allIds = [...new Set([String(viewer._id), targetUid])];
-                    conv = await Conversation.findOne({ 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } })
+                    conv = await Conversation.findOne({ pageId: null, 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } })
                         .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                        .populate('pageId', 'displayName pageName slug avatarUrl')
                         .lean();
                     if (conv) cid = String(conv._id);
                 }
 
                 if (!conv) {
                     const emptyHtml = '<ul class="m-0 flex list-none flex-col gap-3 p-0"></ul>';
+                    if (isOid(targetPageId)) {
+                        const targetPage = await Page.findById(targetPageId).select('displayName pageName slug avatarUrl').lean();
+                        return res.json({
+                            conversation_id: '',
+                            page_id: targetPageId,
+                            messages: emptyHtml,
+                            color: '#0f6fec',
+                            user_online: false,
+                            picture: targetPage?.avatarUrl || '/nova/images/blank/blank_page.png',
+                        });
+                    }
                     const targetUser = isOid(targetUid) ? await User.findById(targetUid).select('firstName lastName username avatarUrl lastActiveAt').lean() : null;
                     return res.json({
                         conversation_id: '',
@@ -321,10 +375,15 @@ async function handleChatAjax(req, res) {
             case 'conversation': {
                 const doAct = String(body.do || 'get');
                 if (doAct === 'check') {
+                    const pageId = String(body.page_id || '');
+                    if (isOid(pageId)) {
+                        const existing = await Conversation.findOne({ pageId, 'participants.userId': viewer._id }).select('_id').lean();
+                        return res.json({ conversation_id: existing ? String(existing._id) : '' });
+                    }
                     const uid = String(body.uid || body.user_id || '');
                     if (isOid(uid)) {
                         const allIds = [...new Set([String(viewer._id), uid])];
-                        const existing = await Conversation.findOne({ 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } }).select('_id').lean();
+                        const existing = await Conversation.findOne({ pageId: null, 'participants.userId': { $all: allIds }, participants: { $size: allIds.length } }).select('_id').lean();
                         return res.json({ conversation_id: existing ? String(existing._id) : '' });
                     }
                     return res.json({ conversation_id: '' });
@@ -332,7 +391,10 @@ async function handleChatAjax(req, res) {
 
                 const cid = String(body.conversation_id || body.id || '');
                 if (!isOid(cid)) return res.json({ conversation: null, conversation_html: '', messages: [] });
-                const conv = await Conversation.findById(cid).populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt').lean();
+                const conv = await Conversation.findById(cid)
+                    .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                    .populate('pageId', 'displayName pageName slug avatarUrl')
+                    .lean();
                 if (!conv) return res.json({ conversation: null, conversation_html: '', messages: [] });
 
                 const msgs = await Message.find({ conversationId: cid })
@@ -371,6 +433,7 @@ async function handleChatAjax(req, res) {
                 const [convs, contacts] = await Promise.all([
                     Conversation.find({ 'participants.userId': viewer._id })
                         .populate('participants.userId', 'firstName lastName username avatarUrl lastActiveAt')
+                        .populate('pageId', 'displayName pageName slug avatarUrl')
                         .sort({ lastMessageAt: -1 })
                         .limit(20)
                         .lean(),

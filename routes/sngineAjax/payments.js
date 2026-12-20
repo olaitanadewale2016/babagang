@@ -9,9 +9,73 @@ const {
     MonetizationPlan,
     FundingCampaign,
     MarketProduct,
+    UserSocialMeta,
+    Notification,
 } = require('../../models');
-const { initializePaystackTransaction } = require('../../services/paystackService');
+const { getPaystackSettings, initializePaystackTransaction } = require('../../services/paystackService');
 const { isOid } = require('../../services/sngineCoreService');
+
+async function fulfillMarketplaceCheckout(buyerId, checkoutId = null, gateway = 'wallet', commissionPct = 5) {
+    let checkoutMeta = null;
+    if (checkoutId && isOid(checkoutId)) {
+        checkoutMeta = await UserSocialMeta.findOne({ _id: checkoutId, userId: buyerId, metaType: 'market_checkout' });
+    }
+    const addr = (checkoutMeta && checkoutMeta.data && checkoutMeta.data.address) || {};
+    const shippingSummary = [addr.address, addr.city, addr.country, addr.zip_code, addr.phone].filter(Boolean).join(', ') || 'Lagos, Nigeria';
+    const prods = await MarketProduct.find({ 'cartItems.userId': buyerId });
+    const createdOrders = [];
+    let grandTotal = 0;
+
+    for (const p of prods) {
+        const myItem = p.cartItems.find((c) => String(c.userId) === String(buyerId));
+        if (!myItem) continue;
+        const qty = Math.max(1, Number(myItem.quantity || 1));
+        const subTotal = Number((Number(p.price || 0) * qty).toFixed(2));
+        const commission = Number(((subTotal * Math.max(0, commissionPct)) / 100).toFixed(2));
+        const sellerNet = Math.max(0, Number((subTotal - commission).toFixed(2)));
+        grandTotal += subTotal;
+
+        const orderHash = `GRV-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+        p.orders.push({
+            orderHash,
+            buyerId,
+            quantity: qty,
+            subTotal,
+            commission,
+            total: subTotal,
+            shippingAddress: shippingSummary,
+            shippingAddressDetails: addr,
+            status: 'placed',
+            createdAt: new Date(),
+        });
+        if (Number(p.quantity || 0) > 0 && !p.isDigital) {
+            p.quantity = Math.max(0, Number(p.quantity) - qty);
+            if (p.quantity === 0) p.status = 'out_of_stock';
+        }
+        p.cartItems = p.cartItems.filter((c) => String(c.userId) !== String(buyerId));
+        await p.save();
+        createdOrders.push({ productId: String(p._id), orderHash, total: subTotal });
+
+        if (sellerNet > 0 && p.sellerId && String(p.sellerId) !== String(buyerId)) {
+            await User.updateOne({ _id: p.sellerId }, { $inc: { marketBalance: sellerNet } }).catch(() => {});
+            await Notification.create({
+                recipientId: p.sellerId,
+                latestActorId: buyerId,
+                actorIds: [buyerId],
+                type: 'celebration',
+                message: `You received a new Marketplace order (#${orderHash}) for ${p.name}!`,
+                actionUrl: '/market/sales',
+            }).catch(() => {});
+        }
+    }
+
+    if (checkoutMeta) {
+        checkoutMeta.status = 'completed';
+        checkoutMeta.data = { ...(checkoutMeta.data || {}), gateway, completedAt: new Date(), orders: createdOrders };
+        await checkoutMeta.save();
+    }
+    return { createdOrders, grandTotal };
+}
 
 /**
  * Handles ALL Sngine payments & monetization AJAX actions:
@@ -68,12 +132,30 @@ async function handlePaymentsAjax(req, res) {
 
         // 3. Paystack online checkout
         if (action === 'paystack' || body.method === 'paystack') {
-            const amount = Math.max(100, Number(body.price || body.amount || 1000));
-            const currency = req.viewerCurrency || req.platformConfig?.payments?.currency || 'NGN';
-            const ref = `GRV-PAY-${Date.now().toString(36).toUpperCase()}`;
+            const ps = getPaystackSettings(req.platformConfig);
+            const rawHandle = String(body.handle || 'wallet');
+            const nodeTypeMap = {
+                wallet: 'recharge',
+                packages: 'package',
+                package: 'package',
+                marketplace: 'marketplace',
+                donate: 'donate',
+                movies: 'movie',
+                paid_post: 'paid_post',
+                monetization: 'subscribe',
+            };
+            const amount = Math.max(1, Number(body.price || body.amount || 1000));
+            const currency = String(req.viewerCurrency || ps.currency || 'NGN').toUpperCase();
+            if (!ps.secretKey) {
+                return res.json({
+                    error: true,
+                    message: 'Paystack keys are not configured yet. Please pay with your Grovia Wallet, submit a Bank Transfer, or configure Paystack in AdminCP -> Payments.',
+                });
+            }
+            const ref = `GRV-PAY-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
             await WalletTransaction.create({
                 userId: viewer._id,
-                nodeType: body.handle || 'recharge',
+                nodeType: nodeTypeMap[rawHandle] || 'recharge',
                 nodeId: isOid(body.id) ? body.id : null,
                 type: 'in',
                 amount,
@@ -81,27 +163,35 @@ async function handlePaymentsAjax(req, res) {
                 gateway: 'paystack',
                 reference: ref,
                 status: 'pending',
+                meta: { handle: rawHandle, targetId: String(body.id || '') },
             });
             try {
                 const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
                 const host = req.headers['x-forwarded-host'] || req.get('host');
                 const init = await initializePaystackTransaction({
+                    secretKey: ps.secretKey,
                     email: viewer.email,
-                    amount,
+                    amountMajor: amount,
                     currency,
                     reference: ref,
                     callbackUrl: `${proto}://${host}/wallet?ref=${encodeURIComponent(ref)}`,
+                    metadata: { handle: rawHandle, id: String(body.id || ''), userId: String(viewer._id) },
                 });
-                if (init && init.authorizationUrl) {
-                    return res.json({ callback: `window.location.href = ${JSON.stringify(init.authorizationUrl)};` });
+                if (!init || !init.ok || !init.authorizationUrl) {
+                    await WalletTransaction.updateOne({ reference: ref }, { $set: { status: 'failed' } }).catch(() => {});
+                    return res.json({
+                        error: true,
+                        message: (init && init.message) || 'Paystack transaction initialization failed. Please try again or use Wallet / Bank Transfer.',
+                    });
                 }
+                return res.json({ callback: `window.location.href = ${JSON.stringify(init.authorizationUrl)};` });
             } catch (payErr) {
+                await WalletTransaction.updateOne({ reference: ref }, { $set: { status: 'failed' } }).catch(() => {});
                 return res.json({
                     error: true,
-                    message: payErr.message || 'Paystack checkout is not configured yet. Please use Wallet or Bank Transfer, or configure Paystack keys in AdminCP -> Payments.',
+                    message: payErr.message || 'Paystack checkout connection failed. Please use Wallet or Bank Transfer.',
                 });
             }
-            return res.json({ success: true, message: 'Payment reference created.', reference: ref });
         }
 
         // 4. Tips to creators
@@ -215,17 +305,34 @@ async function handlePaymentsAjax(req, res) {
 
             if (doAct === 'wallet_marketplace') {
                 const prods = await MarketProduct.find({ 'cartItems.userId': viewer._id });
-                const total = prods.reduce((s, p) => {
+                if (!prods.length) {
+                    return res.json({ error: true, message: 'Your shopping cart is empty.' });
+                }
+                const checkoutMeta = isOid(body.id)
+                    ? await UserSocialMeta.findOne({ _id: body.id, userId: viewer._id, metaType: 'market_checkout' }).lean()
+                    : null;
+                const computedTotal = prods.reduce((s, p) => {
                     const it = p.cartItems.find((c) => String(c.userId) === String(viewer._id));
-                    return s + (p.price || 0) * (it ? it.quantity : 1);
+                    return s + Number(p.price || 0) * Math.max(1, Number(it ? it.quantity : 1));
                 }, 0);
-                if (total > 0 && (freshMe.walletBalance || 0) < total) {
-                    return res.json({ error: true, message: 'Insufficient wallet balance.' });
+                const total = Number(checkoutMeta?.data?.total ?? computedTotal);
+                if (total > 0 && Number(freshMe.walletBalance || 0) < total) {
+                    return res.json({ error: true, message: 'Insufficient wallet balance. Recharge your wallet via Paystack or Bank Transfer first.' });
                 }
                 if (total > 0) {
                     await User.updateOne({ _id: viewer._id }, { $inc: { walletBalance: -total } });
-                    await WalletTransaction.create({ userId: viewer._id, nodeType: 'marketplace', type: 'out', amount: total, status: 'completed' });
+                    await WalletTransaction.create({
+                        userId: viewer._id,
+                        nodeType: 'marketplace',
+                        nodeId: isOid(body.id) ? body.id : null,
+                        type: 'out',
+                        amount: total,
+                        gateway: 'wallet',
+                        status: 'completed',
+                    });
                 }
+                const commissionPct = Number(req.platformConfig?.sngineOptions?.market_commission || 5);
+                await fulfillMarketplaceCheckout(viewer._id, isOid(body.id) ? body.id : null, 'wallet', commissionPct);
                 return res.json({ callback: 'window.location.href = "/market/orders";' });
             }
 
@@ -305,4 +412,4 @@ async function handlePaymentsAjax(req, res) {
     }
 }
 
-module.exports = { handlePaymentsAjax };
+module.exports = { handlePaymentsAjax, fulfillMarketplaceCheckout };

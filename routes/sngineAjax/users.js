@@ -61,7 +61,7 @@ async function handleUsersAjax(req, res) {
             case 'connect': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
                 const doAct = String(body.do || '');
-                const id = String(body.id || '');
+                const id = String(body.id || body.uid || '');
                 if (!isOid(id)) return res.json({ error: true, message: 'Invalid target ID.' });
 
                 if (doAct === 'follow') {
@@ -459,17 +459,71 @@ async function handleUsersAjax(req, res) {
 
             case 'addresses': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
-                if (body.do === 'add') {
+                const doAct = String(body.do || 'add');
+                if (doAct === 'add') {
+                    return res.json({ modal: res.renderNovaHtml('ajax.addresses.add.tpl', {}) });
+                }
+                if (doAct === 'edit') {
+                    const addrId = String(body.id || body.address_id || '');
+                    const doc = isOid(addrId)
+                        ? await UserSocialMeta.findOne({ _id: addrId, userId: viewer._id, metaType: 'user_address' }).lean()
+                        : null;
+                    if (!doc) return res.json({ error: true, message: 'Address not found.' });
+                    const d = doc.data || {};
+                    const address = {
+                        address_id: String(doc._id),
+                        address_title: doc.title || 'Address',
+                        address_details: d.address || d.details || '',
+                        address_country: d.country || '',
+                        address_city: d.city || '',
+                        address_zip_code: d.zip_code || d.zip || '',
+                        address_phone: d.phone || '',
+                    };
+                    return res.json({ modal: res.renderNovaHtml('ajax.addresses.edit.tpl', { address }) });
+                }
+                if (doAct === 'insert') {
+                    const title = String(body.title || '').trim();
+                    const addressText = String(body.address || '').trim();
+                    const country = String(body.country || '').trim();
+                    const city = String(body.city || '').trim();
+                    const zipCode = String(body.zip_code || body.zip || '').trim();
+                    const phone = String(body.phone || '').trim();
+                    if (!title || !addressText || !country || !city || !phone) {
+                        return res.json({ error: true, message: 'Please fill in title, address, country, city, and phone.' });
+                    }
                     await UserSocialMeta.create({
                         metaType: 'user_address',
                         userId: viewer._id,
-                        title: String(body.title || 'Home'),
-                        data: { country: body.country || 'Nigeria', city: body.city || 'Lagos', zip: body.zip || '', phone: body.phone || '', address: body.address || '' },
+                        title,
+                        data: { country, city, zip: zipCode, zip_code: zipCode, phone, address: addressText },
                     });
                     return res.json({ callback: 'window.location.reload();' });
                 }
-                if (body.do === 'delete' && isOid(body.id)) {
-                    await UserSocialMeta.deleteOne({ _id: body.id, userId: viewer._id });
+                if (doAct === 'update') {
+                    const addrId = String(body.address_id || body.id || '');
+                    if (!isOid(addrId)) return res.json({ error: true, message: 'Invalid address ID.' });
+                    const title = String(body.title || '').trim();
+                    const addressText = String(body.address || '').trim();
+                    const country = String(body.country || '').trim();
+                    const city = String(body.city || '').trim();
+                    const zipCode = String(body.zip_code || body.zip || '').trim();
+                    const phone = String(body.phone || '').trim();
+                    if (!title || !addressText || !country || !city || !phone) {
+                        return res.json({ error: true, message: 'Please fill in title, address, country, city, and phone.' });
+                    }
+                    await UserSocialMeta.updateOne(
+                        { _id: addrId, userId: viewer._id, metaType: 'user_address' },
+                        {
+                            $set: {
+                                title,
+                                data: { country, city, zip: zipCode, zip_code: zipCode, phone, address: addressText },
+                            },
+                        }
+                    );
+                    return res.json({ callback: 'window.location.reload();' });
+                }
+                if (doAct === 'delete' && isOid(body.id)) {
+                    await UserSocialMeta.deleteOne({ _id: body.id, userId: viewer._id, metaType: 'user_address' });
                     return res.json({ callback: 'window.location.reload();' });
                 }
                 return res.json({ modal: res.renderNovaHtml('ajax.addresses.add.tpl', {}) });
@@ -479,8 +533,28 @@ async function handleUsersAjax(req, res) {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
                 const pid = String(body.product_id || body.id || '');
                 if (body.do === 'add' && isOid(pid)) {
-                    await MarketProduct.updateOne({ _id: pid }, { $push: { cartItems: { userId: viewer._id, quantity: 1 } } });
+                    const prod = await MarketProduct.findById(pid);
+                    if (!prod) return res.json({ error: true, message: 'Product not found.' });
+                    const existing = prod.cartItems.find((c) => String(c.userId) === String(viewer._id));
+                    if (existing) {
+                        existing.quantity = Math.min(Math.max(1, prod.quantity || 10), (existing.quantity || 1) + 1);
+                    } else {
+                        prod.cartItems.push({ userId: viewer._id, quantity: 1 });
+                    }
+                    await prod.save();
                     return res.json({ ok: true, message: 'Added to cart!' });
+                }
+                if (body.do === 'update' && isOid(pid)) {
+                    const qty = Math.max(1, Math.min(99, parseInt(body.quantity, 10) || 1));
+                    const prod = await MarketProduct.findById(pid);
+                    if (prod) {
+                        const existing = prod.cartItems.find((c) => String(c.userId) === String(viewer._id));
+                        if (existing) {
+                            existing.quantity = Math.min(Math.max(1, prod.quantity || 99), qty);
+                            await prod.save();
+                        }
+                    }
+                    return res.json({ callback: 'window.location.reload();' });
                 }
                 if (body.do === 'remove' && isOid(pid)) {
                     await MarketProduct.updateOne({ _id: pid }, { $pull: { cartItems: { userId: viewer._id } } });
@@ -488,21 +562,66 @@ async function handleUsersAjax(req, res) {
                 }
                 if (body.do === 'checkout') {
                     const prods = await MarketProduct.find({ 'cartItems.userId': viewer._id });
+                    if (!prods.length) {
+                        return res.json({ error: true, message: 'Your shopping cart is empty.' });
+                    }
+                    const shippingId = String(body.shipping_address || '').trim();
+                    let addressObj = { title: 'Default', address: shippingId || 'Lagos, Nigeria', city: 'Lagos', country: 'Nigeria', zip_code: '', phone: viewer.phone || '' };
+                    if (isOid(shippingId)) {
+                        const addrDoc = await UserSocialMeta.findOne({ _id: shippingId, userId: viewer._id, metaType: 'user_address' }).lean();
+                        if (addrDoc) {
+                            const d = addrDoc.data || {};
+                            addressObj = {
+                                title: addrDoc.title || 'Shipping Address',
+                                address: d.address || d.details || '',
+                                city: d.city || '',
+                                country: d.country || '',
+                                zip_code: d.zip_code || d.zip || '',
+                                phone: d.phone || '',
+                            };
+                        }
+                    }
+                    const items = [];
+                    let subTotal = 0;
                     for (const p of prods) {
                         const myItem = p.cartItems.find((c) => String(c.userId) === String(viewer._id));
-                        const qty = myItem ? myItem.quantity : 1;
-                        p.orders.push({
-                            orderHash: `GRV-${Date.now().toString(36).toUpperCase()}`,
-                            buyerId: viewer._id,
-                            quantity: qty,
-                            total: p.price * qty,
-                            shippingAddress: String(body.shipping_address || 'Lagos, Nigeria'),
-                            status: 'placed',
-                        });
-                        p.cartItems = p.cartItems.filter((c) => String(c.userId) !== String(viewer._id));
-                        await p.save();
+                        const qty = Math.max(1, Number(myItem ? myItem.quantity : 1));
+                        const lineTotal = Number((Number(p.price || 0) * qty).toFixed(2));
+                        subTotal += lineTotal;
+                        items.push({ productId: String(p._id), name: p.name, quantity: qty, unitPrice: Number(p.price || 0), lineTotal });
                     }
-                    return res.json({ callback: 'window.location.href = "/market/orders";' });
+                    const sngOpts = req.platformConfig?.sngineOptions || {};
+                    const vatPct = sngOpts.payment_vat_enabled ? Number(sngOpts.payment_vat_percentage || 0) : 0;
+                    const feePct = sngOpts.payment_fees_enabled ? Number(sngOpts.payment_fees_percentage || 0) : 0;
+                    const vat = Number(((subTotal * vatPct) / 100).toFixed(2));
+                    const fees = Number(((subTotal * feePct) / 100).toFixed(2));
+                    const total = Number((subTotal + vat + fees).toFixed(2));
+                    const sym = (req.viewerCurrency === 'USD' || sngOpts.system_currency === 'USD') ? '$' : '₦';
+                    const checkoutMeta = await UserSocialMeta.create({
+                        metaType: 'market_checkout',
+                        userId: viewer._id,
+                        title: `Marketplace Checkout (${items.length} item${items.length === 1 ? '' : 's'})`,
+                        status: 'pending',
+                        data: { items, subTotal, vat, fees, total, address: addressObj },
+                    });
+                    if (total <= 0) {
+                        const { fulfillMarketplaceCheckout } = require('./payments');
+                        await fulfillMarketplaceCheckout(viewer._id, checkoutMeta._id, 'free');
+                        return res.json({ callback: 'window.location.href = "/market/orders";' });
+                    }
+                    const modalOpts = {
+                        handle: 'marketplace',
+                        id: String(checkoutMeta._id),
+                        name: `Marketplace Order (${items.length} item${items.length === 1 ? '' : 's'})`,
+                        price: subTotal,
+                        vat,
+                        fees,
+                        total,
+                        total_printed: `${sym}${total.toLocaleString()}`,
+                    };
+                    return res.json({
+                        callback: `modal('#payment', ${JSON.stringify(modalOpts)});`,
+                    });
                 }
                 return res.json({ ok: true });
             }
@@ -646,9 +765,32 @@ async function handleUsersAjax(req, res) {
 
             case 'invitations': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
-                const code = `GRV-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-                await UserSocialMeta.create({ metaType: 'invitation_code', userId: viewer._id, code, status: 'unused' });
-                return res.json({ code, success: true });
+                const doAct = String(body.do || 'generate');
+                if (doAct === 'send') {
+                    const method = String(body.send_method || 'email');
+                    const email = String(body.email || '').trim();
+                    const phone = String(body.phone || '').trim();
+                    const code = String(body.code || '').trim();
+                    if (!code) return res.json({ error: true, message: 'Invitation code is missing.' });
+                    if (method === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                        return res.json({ error: true, message: 'Please enter a valid recipient email address.' });
+                    }
+                    if (method === 'sms' && phone.length < 7) {
+                        return res.json({ error: true, message: 'Please enter a valid recipient phone number.' });
+                    }
+                    await UserSocialMeta.updateOne(
+                        { metaType: 'invitation_code', userId: viewer._id, code },
+                        { $set: { 'data.sharedTo': method === 'sms' ? phone : email, 'data.sharedVia': method, 'data.sharedAt': new Date() } }
+                    ).catch(() => {});
+                    return res.json({ success: true, message: `Invitation code ${code} has been queued for ${method === 'sms' ? phone : email}!` });
+                }
+                let code = String(body.code || '').trim();
+                if (doAct === 'generate' || !code) {
+                    code = `GRV-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+                    await UserSocialMeta.create({ metaType: 'invitation_code', userId: viewer._id, code, status: 'unused' });
+                }
+                const modal = res.renderNovaHtml('ajax.invitations.tpl', { code });
+                return res.json({ modal, template: modal, code, success: true });
             }
 
             case 'location': {
@@ -668,7 +810,29 @@ async function handleUsersAjax(req, res) {
 
             case 'spam_appeal': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
-                await SpamControl.create({ recordType: 'appeal', userId: viewer._id, message: String(body.message || ''), status: 'pending' });
+                if (req.method === 'GET' && !body.message) {
+                    const modal = `<div class="modal__header mb-4 flex-row items-center gap-3">
+  <span class="modal__icon size-9 rounded-lg bg-base-200 text-base-content" aria-hidden="true"><span class="icon-[tabler--shield-check] size-5"></span></span>
+  <div class="min-w-0 flex-1"><h6 class="modal__heading">Submit Account Appeal</h6></div>
+  <button type="button" class="btn btn-text btn-circle btn-sm" data-overlay="#modal" aria-label="Close"><span class="icon-[tabler--x] size-5"></span></button>
+</div>
+<form class="js_ajax-forms" data-url="users/spam_appeal.php">
+  <div class="modal__body flex flex-col gap-4">
+    <p class="text-sm text-base-content/70">Explain why you believe this restriction was applied in error. Our moderation team will review your appeal.</p>
+    <textarea class="textarea w-full [--border:1px]" name="message" rows="4" required placeholder="Write your appeal details..."></textarea>
+    <div class="alert alert-soft alert-error alert-danger hidden"></div>
+    <div class="alert alert-soft alert-success hidden"></div>
+  </div>
+  <div class="modal__footer justify-end gap-2">
+    <button type="button" class="button button--tertiary" data-overlay="#modal">Cancel</button>
+    <button type="submit" class="button button--primary">Submit Appeal</button>
+  </div>
+</form>`;
+                    return res.json({ modal });
+                }
+                const msg = String(body.message || '').trim();
+                if (!msg) return res.json({ error: true, message: 'Please describe your appeal.' });
+                await SpamControl.create({ recordType: 'appeal', userId: viewer._id, message: msg, status: 'pending' });
                 return res.json({ success: true, message: 'Appeal submitted for review.' });
             }
 
@@ -682,7 +846,10 @@ async function handleUsersAjax(req, res) {
 
             case 'mutual_friends': {
                 const targetUid = String(body.uid || body.id || '');
-                if (!viewer || !isOid(targetUid)) return res.json({ ok: true, users: [] });
+                if (!viewer || !isOid(targetUid)) {
+                    const modal = res.renderNovaHtml('ajax.mutual_friends.tpl', { mutual_friends: null, total_mutual_friends: 0, uid: targetUid });
+                    return res.json({ modal, ok: true, users: [] });
+                }
                 const [myFollows, theirFollows] = await Promise.all([
                     Follow.find({ followerId: viewer._id, targetType: 'user' }).select('targetId').lean(),
                     Follow.find({ followerId: targetUid, targetType: 'user' }).select('targetId').lean(),
@@ -692,21 +859,122 @@ async function handleUsersAjax(req, res) {
                 const users = mutualIds.length ? await User.find({ _id: { $in: mutualIds } }).limit(50).lean() : [];
                 const rels = await getViewerRelations(String(viewer._id));
                 const mapped = users.map((u) => toSngineUser(u, rels));
-                return res.json({ ok: true, users: mapped });
+                const modal = res.renderNovaHtml('ajax.mutual_friends.tpl', {
+                    mutual_friends: mapped.length ? mapped : null,
+                    total_mutual_friends: mutualIds.length,
+                    uid: targetUid,
+                });
+                return res.json({ modal, ok: true, users: mapped });
             }
 
             case 'shortcuts': {
-                if (viewer) {
+                if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
+                const doAct = String(body.do || '');
+                if (doAct === 'save' || req.method === 'POST') {
                     await UserSocialMeta.findOneAndUpdate(
                         { metaType: 'user_shortcuts', userId: viewer._id },
-                        { $set: { data: { main: body.main || '', more: body.more || '', bottom: body.bottom || '' } } },
+                        { $set: { data: { ...body } } },
                         { upsert: true }
                     ).catch(() => {});
+                    return res.json({ ok: true, success: true, callback: 'window.location.reload();' });
                 }
-                return res.json({ ok: true, success: true, callback: 'window.location.reload();' });
+                const q = String(body.query || '').trim().toLowerCase();
+                const [savedMeta, myPages, myGroups, myEvents] = await Promise.all([
+                    UserSocialMeta.findOne({ metaType: 'user_shortcuts', userId: viewer._id }).lean(),
+                    Page.find({ creatorId: viewer._id }).limit(15).lean(),
+                    GroupMember.find({ userId: viewer._id }).populate('groupId').limit(15).lean(),
+                    Event.find({ organizerId: viewer._id }).limit(10).lean(),
+                ]);
+                const states = (savedMeta && savedMeta.data) || {};
+                const list = [];
+                for (const p of myPages) {
+                    const key = `shortcut_page_${p._id}`;
+                    list.push({ node_type: 'page', node_id: String(p._id), title: p.displayName || p.slug, picture: p.avatarUrl || '/images/avatar/placeholder.jpg', state: states[key] || 'auto' });
+                }
+                for (const gm of myGroups) {
+                    const g = gm.groupId;
+                    if (!g || !g._id) continue;
+                    const key = `shortcut_group_${g._id}`;
+                    list.push({ node_type: 'group', node_id: String(g._id), title: g.name || g.slug, picture: g.avatarUrl || '/images/avatar/placeholder.jpg', state: states[key] || 'auto' });
+                }
+                for (const ev of myEvents) {
+                    const key = `shortcut_event_${ev._id}`;
+                    list.push({ node_type: 'event', node_id: String(ev._id), title: ev.title || 'Event', picture: ev.coverUrl || '/images/avatar/placeholder.jpg', state: states[key] || 'auto' });
+                }
+                const filtered = q ? list.filter((s) => String(s.title || '').toLowerCase().includes(q)) : list;
+                if (doAct === 'search') {
+                    const html = res.renderNovaHtml('ajax.shortcuts.list.tpl', { shortcuts: filtered.length ? filtered : null, query: q });
+                    return res.json({ html });
+                }
+                const modal = res.renderNovaHtml('ajax.shortcuts.tpl', { shortcuts: filtered.length ? filtered : null, query: '' });
+                return res.json({ modal });
             }
 
-            case 'orders':
+            case 'orders': {
+                if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
+                const doAct = String(body.do || '');
+                const oid = String(body.order_id || body.id || '');
+                if (!isOid(oid)) return res.json({ error: true, message: 'Order not found.' });
+                const prod = await MarketProduct.findOne({ 'orders._id': oid })
+                    .populate('sellerId', 'firstName lastName username avatarUrl')
+                    .populate('orders.buyerId', 'firstName lastName username avatarUrl');
+                if (!prod) return res.json({ error: true, message: 'Order not found.' });
+                const ord = prod.orders.id(oid);
+                if (!ord) return res.json({ error: true, message: 'Order not found.' });
+                const sellerId = String(prod.sellerId?._id || prod.sellerId);
+                const buyerId = String(ord.buyerId?._id || ord.buyerId);
+                const isSeller = sellerId === String(viewer._id);
+                const isBuyer = buyerId === String(viewer._id);
+                if (!isSeller && !isBuyer && !hasMinRole(viewer, 'admin')) {
+                    return res.status(403).json({ error: true, message: 'Not authorized to manage this order.' });
+                }
+                if (doAct === 'edit') {
+                    const orderObj = {
+                        order_id: String(ord._id),
+                        order_hash: ord.orderHash || String(ord._id).slice(-8).toUpperCase(),
+                        seller_id: sellerId,
+                        buyer_id: buyerId,
+                        status: ord.status || 'placed',
+                        tracking_link: ord.trackingLink || '',
+                        tracking_number: ord.trackingNumber || '',
+                    };
+                    return res.json({ modal: res.renderNovaHtml('ajax.orders.edit.tpl', { order: orderObj }) });
+                }
+                if (doAct === 'update') {
+                    const nextStatus = String(body.status || ord.status || 'placed');
+                    const allowed = ['placed', 'canceled', 'cancelled', 'accepted', 'packed', 'shipped', 'delivered'];
+                    if (allowed.includes(nextStatus)) ord.status = nextStatus;
+                    if (isSeller || hasMinRole(viewer, 'admin')) {
+                        if (body.tracking_link !== undefined) ord.trackingLink = String(body.tracking_link).trim();
+                        if (body.tracking_number !== undefined) ord.trackingNumber = String(body.tracking_number).trim();
+                    }
+                    await prod.save();
+                    return res.json({ callback: 'window.location.reload();' });
+                }
+                if (doAct === 'invoice') {
+                    const hash = ord.orderHash || String(ord._id).slice(-8).toUpperCase();
+                    const buyerName = ord.buyerId ? ([ord.buyerId.firstName, ord.buyerId.lastName].filter(Boolean).join(' ') || ord.buyerId.username) : 'Customer';
+                    const sellerName = prod.sellerId ? ([prod.sellerId.firstName, prod.sellerId.lastName].filter(Boolean).join(' ') || prod.sellerId.username) : 'Seller';
+                    const sym = prod.currency === 'USD' ? '$' : '₦';
+                    const invoice = `<div id="invoice-wrapper-${oid}" style="position:fixed;left:-9999px;top:0;width:720px;background:#ffffff;color:#111827;padding:32px;font-family:Arial,sans-serif;">
+  <div id="invoice-${hash}">
+    <h2 style="margin:0 0 8px 0;font-size:22px;">Grovia Marketplace Invoice</h2>
+    <p style="margin:0 0 16px 0;color:#6b7280;font-size:13px;">Order #${hash} · Date: ${new Date(ord.createdAt || Date.now()).toLocaleDateString()} · Status: ${ord.status}</p>
+    <hr style="border:none;border-top:1px solid #e5e7eb;margin:16px 0;">
+    <p style="margin:4px 0;font-size:14px;"><strong>Seller:</strong> ${sellerName}</p>
+    <p style="margin:4px 0;font-size:14px;"><strong>Buyer:</strong> ${buyerName}</p>
+    <p style="margin:4px 0 16px 0;font-size:14px;"><strong>Shipping Address:</strong> ${ord.shippingAddress || 'Digital / Standard Delivery'}</p>
+    <table style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr style="border-bottom:2px solid #e5e7eb;text-align:left;"><th style="padding:8px 0;">Item</th><th style="padding:8px 0;">Qty</th><th style="padding:8px 0;text-align:right;">Total</th></tr></thead>
+      <tbody><tr style="border-bottom:1px solid #f3f4f6;"><td style="padding:10px 0;">${prod.name}</td><td style="padding:10px 0;">${ord.quantity || 1}</td><td style="padding:10px 0;text-align:right;">${sym}${Number(ord.total || 0).toLocaleString()}</td></tr></tbody>
+    </table>
+    <p style="margin-top:20px;text-align:right;font-size:16px;"><strong>Total Paid: ${sym}${Number(ord.total || 0).toLocaleString()}</strong></p>
+  </div>
+</div>`;
+                    return res.json({ invoice });
+                }
+                return res.json({ ok: true });
+            }
             case 'information':
             case 'photos':
             case 'push_notifications':

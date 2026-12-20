@@ -212,6 +212,13 @@ function initialize_modal() {
     });
   }
   tagify_ajax('.js_tagify-ajax');
+  // run FlyonUI searchable selects (data-select), dropdowns, collapses inside modals
+  if (typeof flyonui_init === 'function') {
+    try { flyonui_init(); } catch (e) {}
+  }
+  if (window.HSStaticMethods && typeof window.HSStaticMethods.autoInit === 'function') {
+    try { window.HSStaticMethods.autoInit(['select', 'dropdown', 'collapse', 'tabs']); } catch (e) {}
+  }
   // run uploader 
   initialize_uploader();
 }
@@ -460,6 +467,54 @@ function attachment_upload_validate(item) {
   });
 }
 
+// compress large photo attachments client-side before upload (preserves crisp quality, cuts data usage)
+function compress_upload_image(file) {
+  return new Promise(function (resolve) {
+    if (!file || !/^image\/(jpeg|jpg|png|webp)$/i.test(file.type) || file.size < 1200 * 1024) {
+      return resolve(file);
+    }
+    try {
+      var img = new Image();
+      var objUrl = URL.createObjectURL(file);
+      img.onload = function () {
+        URL.revokeObjectURL(objUrl);
+        var maxDim = 2048;
+        var w = img.naturalWidth || img.width;
+        var h = img.naturalHeight || img.height;
+        if (!w || !h) return resolve(file);
+        var scale = Math.min(1, maxDim / Math.max(w, h));
+        var tw = Math.max(1, Math.round(w * scale));
+        var th = Math.max(1, Math.round(h * scale));
+        var canvas = document.createElement('canvas');
+        canvas.width = tw;
+        canvas.height = th;
+        var ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(file);
+        ctx.drawImage(img, 0, 0, tw, th);
+        var outMime = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
+        var outExt = outMime === 'image/webp' ? '.webp' : '.jpg';
+        canvas.toBlob(function (blob) {
+          if (!blob || blob.size >= file.size) return resolve(file);
+          var baseName = (file.name || 'photo').replace(/\.[^.]+$/, '');
+          try {
+            resolve(new File([blob], baseName + outExt, { type: outMime }));
+          } catch (e) {
+            blob.name = baseName + outExt;
+            resolve(blob);
+          }
+        }, outMime, 0.82);
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(objUrl);
+        resolve(file);
+      };
+      img.src = objUrl;
+    } catch (e) {
+      resolve(file);
+    }
+  });
+}
+
 function attachment_upload_next(queue) {
   if (queue.active || queue.disposed) return;
   var item = queue.items.find(function (entry) { return entry.state === 'queued'; });
@@ -485,17 +540,19 @@ function attachment_upload_next(queue) {
     if (callback) eval(callback);
     attachment_upload_next(queue);
   }
-  var chunkSize = Math.max(1, Number(chunk_upload_size) * 1024 * 1024);
+  var configuredChunkMb = Number(typeof chunk_upload_size !== 'undefined' ? chunk_upload_size : 2);
+  if (!Number.isFinite(configuredChunkMb) || configuredChunkMb <= 0) configuredChunkMb = 2;
+  var chunkSize = Math.max(512 * 1024, Math.min(3.5, configuredChunkMb) * 1024 * 1024);
   var chunkIndex = 0;
   function uploadChunk() {
     if (!current()) return;
     var start = chunkIndex * chunkSize;
     var chunk = item.file.slice(start, Math.min(start + chunkSize, item.file.size));
-    var totalChunks = Math.ceil(item.file.size / chunkSize);
+    var totalChunks = Math.max(1, Math.ceil(item.file.size / chunkSize));
     var data = new FormData();
     var fields = { secret: item.secret, type: item.type, handle: queue.handle, multiple: item.multiple ? 'true' : 'false', item_upload: 'true', name: item.file.name, guid: item.guid, chunkIndex: chunkIndex, totalChunks: totalChunks, fileIndex: 0, totalFiles: 1 };
     Object.keys(fields).forEach(function (key) { data.append(key, fields[key]); });
-    data.append('file', chunk);
+    data.append('file', chunk, item.file.name);
     if (item.target !== undefined) data.append('id', item.target);
     if (item.blur !== undefined) data.append('blur', item.blur);
     item.state = 'uploading';
@@ -547,7 +604,13 @@ function attachment_upload_next(queue) {
       error: function () { failed(); }
     });
   }
-  attachment_upload_validate(item).then(function () { if (current()) uploadChunk(); }, function (error) { failed(error.message); });
+  attachment_upload_validate(item)
+    .then(function () { return item.type === 'photos' ? compress_upload_image(item.file) : item.file; })
+    .then(function (preparedFile) {
+      if (!current()) return;
+      if (preparedFile) item.file = preparedFile;
+      uploadChunk();
+    }, function (error) { failed(error && error.message); });
 }
 
 function attachment_upload_add(form, options) {
@@ -1090,9 +1153,33 @@ function tagify_ajax(selector) {
         id: guid(),
         duplicates: false,
         addTagOnBlur: false,
+        templates: {
+          tag: function (tagData) {
+            var avatar = tagData.avatar || tagData.picture || '';
+            var safeVal = String(tagData.value || '').replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; });
+            return '<tag title="' + safeVal + '" contenteditable="false" spellcheck="false" tabIndex="-1" class="tagify__tag ' + (tagData.class || '') + '" ' + this.getAttributes(tagData) + '>' +
+              '<x title="" class="tagify__tag__removeBtn" role="button" aria-label="remove tag"></x>' +
+              '<div class="flex items-center gap-1.5">' +
+              (avatar ? '<img src="' + avatar + '" alt="" class="size-5 rounded-full object-cover shrink-0">' : '') +
+              '<span class="tagify__tag-text">' + safeVal + '</span>' +
+              '</div></tag>';
+          },
+          dropdownItem: function (tagData) {
+            var avatar = tagData.avatar || tagData.picture || '/images/avatar/placeholder.jpg';
+            var safeVal = String(tagData.value || '').replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; });
+            var sub = tagData.username ? '@' + String(tagData.username).replace(/[&<>"']/g, '') : '';
+            return '<div ' + this.getAttributes(tagData) + ' class="tagify__dropdown__item flex items-center gap-2.5 px-3 py-2 ' + (tagData.class || '') + '" tabindex="0" role="option">' +
+              '<img src="' + avatar + '" alt="" class="size-8 rounded-full object-cover shrink-0 bg-base-200">' +
+              '<div class="min-w-0 flex-1">' +
+              '<div class="truncate text-sm font-medium">' + safeVal + '</div>' +
+              (sub ? '<div class="truncate text-xs opacity-60">' + sub + '</div>' : '') +
+              '</div></div>';
+          }
+        },
         dropdown: {
           enabled: 0,
           maxItems: 12,
+          searchKeys: ['value', 'username'],
           classname: 'z-[100001]! [--tagify-dd-color-primary:var(--color-primary)] [--tagify-dd-bg-color:var(--color-base-100)] [--tagify-dd-text-color:var(--color-base-content)]'
         }
       }).on("focus", function () {

@@ -196,21 +196,25 @@ function toSngineUser(u, opts = {}) {
     };
 }
 
-function buildAuthorBase(author, docId, createdAt, extra = {}) {
+function buildAuthorBase(author, docId, createdAt, extra = {}, viewerId = null, isAdmin = false) {
     const auth = author && typeof author === 'object' ? author : null;
+    const authIdStr = auth ? String(auth._id) : (author ? String(author) : '');
     const authName = auth ? ([auth.firstName, auth.lastName].filter(Boolean).join(' ') || auth.username) : 'Grovia Member';
+    const canManage = Boolean(viewerId && (String(viewerId) === authIdStr || isAdmin));
     return {
         post_id: String(docId),
         share_link: `/posts/${String(docId)}`,
         can_get_details: true,
+        manage_post: canManage,
+        can_edit_post: canManage,
         needs_payment: false,
         needs_subscription: false,
         needs_pro_package: false,
         needs_age_verification: false,
         user_type: 'user',
-        user_id: auth ? String(auth._id) : '',
-        author_id: auth ? String(auth._id) : '',
-        post_author_id: auth ? String(auth._id) : '',
+        user_id: authIdStr,
+        author_id: authIdStr,
+        post_author_id: authIdStr,
         post_author_name: authName,
         post_author_url: auth ? `/${auth.username}` : '/',
         post_author_picture: auth?.avatarUrl || '/images/avatar/placeholder.jpg',
@@ -238,7 +242,7 @@ function buildAuthorBase(author, docId, createdAt, extra = {}) {
     };
 }
 
-function formatBlogAsSnginePost(b) {
+function formatBlogAsSnginePost(b, viewerId = null, isAdmin = false) {
     const cat = String(b.category || 'General');
     const catSlug = encodeURIComponent(cat.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
     const bodyHtml = b.bodyHtml || b.body || b.excerpt || '';
@@ -265,10 +269,14 @@ function formatBlogAsSnginePost(b) {
             tags: Array.isArray(b.tags) ? b.tags : [],
             views: Number(b.viewsCount || 12),
         },
-    });
+    }, viewerId, isAdmin);
 }
 
-function formatJobAsSnginePost(j) {
+function formatJobAsSnginePost(j, viewerId = null, isAdmin = false) {
+    const apps = Array.isArray(j.applications) ? j.applications : [];
+    const qs = Array.isArray(j.questions) ? j.questions : [];
+    const curCode = j.currency || 'NGN';
+    const curSym = curCode === 'USD' ? '$' : '₦';
     return buildAuthorBase(j.authorId, j._id, j.createdAt, {
         post_type: 'job',
         text: j.description || '',
@@ -278,20 +286,36 @@ function formatJobAsSnginePost(j) {
             title: j.title || 'Job Opening',
             location: j.location || 'Lagos, Nigeria',
             salary_minimum: Number(j.salaryMinimum || 0),
-            salary_minimum_currency: { symbol: j.currency === 'USD' ? '$' : '₦', code: j.currency || 'NGN' },
+            salary_minimum_currency: { currency_id: curCode, symbol: curSym, code: curCode },
             salary_maximum: Number(j.salaryMaximum || 0),
-            salary_maximum_currency: { symbol: j.currency === 'USD' ? '$' : '₦', code: j.currency || 'NGN' },
+            salary_maximum_currency: { currency_id: curCode, symbol: curSym, code: curCode },
+            pay_salary_per: j.paySalaryPer || 'per_month',
             pay_salary_per_meta: String(j.paySalaryPer || 'per_month').replace(/_/g, ' '),
+            type: j.jobType || 'full_time',
             type_meta: String(j.jobType || 'full_time').replace(/_/g, ' '),
             cover_image: j.coverImage || '/images/post/3by2/01.jpg',
+            category_id: '',
             category_name: j.category || 'Technology',
             available: j.available !== false,
-            candidates_count: (j.applications || []).length,
+            candidates_count: apps.length,
+            i_applied: Boolean(viewerId && apps.some((a) => String(a.userId) === String(viewerId))),
+            question_1_type: qs[0]?.type || 'free_text',
+            question_1_title: qs[0]?.title || '',
+            question_1_choices: Array.isArray(qs[0]?.choices) ? qs[0].choices.join('\n') : '',
+            question_2_type: qs[1]?.type || 'free_text',
+            question_2_title: qs[1]?.title || '',
+            question_2_choices: Array.isArray(qs[1]?.choices) ? qs[1].choices.join('\n') : '',
+            question_3_type: qs[2]?.type || 'free_text',
+            question_3_title: qs[2]?.title || '',
+            question_3_choices: Array.isArray(qs[2]?.choices) ? qs[2].choices.join('\n') : '',
         },
-    });
+    }, viewerId, isAdmin);
 }
 
-function formatCourseAsSnginePost(c) {
+function formatCourseAsSnginePost(c, viewerId = null, isAdmin = false) {
+    const apps = Array.isArray(c.applications) ? c.applications : [];
+    const curCode = c.currency || 'NGN';
+    const curSym = curCode === 'USD' ? '$' : '₦';
     return buildAuthorBase(c.authorId, c._id, c.createdAt, {
         post_type: 'course',
         text: c.description || '',
@@ -301,16 +325,20 @@ function formatCourseAsSnginePost(c) {
             title: c.title || 'Course',
             location: c.location || 'Online',
             fees: Number(c.fees || 0),
-            fees_currency: { symbol: c.currency === 'USD' ? '$' : '₦', code: c.currency || 'NGN' },
+            fees_currency: { currency_id: curCode, symbol: curSym, code: curCode },
+            start_date: c.startDate ? new Date(c.startDate).toISOString().slice(0, 16) : '',
+            end_date: c.endDate ? new Date(c.endDate).toISOString().slice(0, 16) : '',
             cover_image: c.coverImage || '/images/events/01.jpg',
+            category_id: '',
             category_name: c.category || 'Education',
             available: c.available !== false,
-            candidates_count: (c.applications || []).length,
+            candidates_count: apps.length,
+            i_applied: Boolean(viewerId && apps.some((a) => String(a.userId) === String(viewerId))),
         },
-    });
+    }, viewerId, isAdmin);
 }
 
-function formatFundingAsSnginePost(f) {
+function formatFundingAsSnginePost(f, viewerId = null, isAdmin = false) {
     const goal = Math.max(1, Number(f.amount || 1));
     const raised = Number(f.raisedAmount || 0);
     const cat = String(f.category || 'Community Projects');
@@ -331,10 +359,10 @@ function formatFundingAsSnginePost(f) {
             category_url: catSlug,
             category_name: cat,
         },
-    });
+    }, viewerId, isAdmin);
 }
 
-function formatOfferAsSnginePost(o) {
+function formatOfferAsSnginePost(o, viewerId = null, isAdmin = false) {
     const discountPct = Number(o.discountPercent || 0);
     const metaTitle = discountPct > 0 ? `${discountPct}% Off — ${o.title}` : (o.title || 'Special Offer');
     return buildAuthorBase(o.authorId, o._id, o.createdAt, {
@@ -348,14 +376,20 @@ function formatOfferAsSnginePost(o) {
             thumbnail: o.thumbnail || '/images/events/04.jpg',
             discount_type: o.discountType || 'discount_percent',
             discount_percent: discountPct,
+            discount_amount: Number(o.discountAmount || 0),
+            buy_x: Number(o.buyX || 0),
+            get_y: Number(o.getY || 0),
+            spend_x: Number(o.spendX || 0),
+            amount_y: Number(o.amountY || 0),
             price: Number(o.price || 0),
             end_date: o.endDate ? new Date(o.endDate).toISOString().slice(0, 10) : '',
+            category_id: '',
             category_name: o.category || 'Student Discounts',
         },
-    });
+    }, viewerId, isAdmin);
 }
 
-function formatProductAsSnginePost(p) {
+function formatProductAsSnginePost(p, viewerId = null, isAdmin = false) {
     const photos = (Array.isArray(p.photos) && p.photos.length ? p.photos : ['/images/post/4by3/01.jpg']).map((s, idx) => ({
         photo_id: `${p._id}_${idx}`,
         source: s,
@@ -376,12 +410,16 @@ function formatProductAsSnginePost(p) {
             quantity: Number(p.quantity || 1),
             location: p.location || 'Lagos, Nigeria',
             status: p.condition === 'used' ? 'old' : 'new',
+            sold: p.status === 'sold',
             is_digital: Boolean(p.isDigital),
-            available: Number(p.quantity || 0) > 0,
+            product_download_url: p.digitalUrl || '',
+            product_file_source: p.digitalFile || '',
+            available: p.status !== 'sold' && Number(p.quantity || 0) > 0,
+            category_id: '',
             category_name: p.category || 'General',
             photos,
         },
-    });
+    }, viewerId, isAdmin);
 }
 
 function toSngineComment(c, viewerId, stickers = null, reactionCtx = null) {
@@ -471,6 +509,7 @@ function toSnginePost(p, ctx = {}) {
 
     let postType = p.type || '';
     if (postType === 'text') postType = '';
+    else if (postType === 'live') postType = 'live';
     else if (postType === 'photo' || (photos.length > 0 && !postType)) postType = 'photos';
     else if (postType === 'video' || firstVideo) postType = p.type === 'reel' ? 'reel' : 'video';
 
@@ -611,6 +650,26 @@ function toSnginePost(p, ctx = {}) {
     if (p.repostOfId && typeof p.repostOfId === 'object' && p.repostOfId._id) {
         out.post_type = 'shared';
         out.origin = toSnginePost(p.repostOfId, { ...ctx, commentsMap: null });
+    }
+
+    if (postType === 'live') {
+        const ls = ctx.liveStreamMap ? ctx.liveStreamMap.get(pid) : null;
+        const rawThumb = (ls && ls.videoThumbnail && ls.videoThumbnail !== 'data:,')
+            ? ls.videoThumbnail
+            : ((photos[0] && photos[0].source && photos[0].source !== 'data:,')
+                ? photos[0].source
+                : '/images/events/01.jpg');
+        out.live = {
+            live_id: ls ? String(ls._id) : pid,
+            live_title: (ls && ls.title) || p.title || (p.content || '').split('\n')[0] || 'Live on Grovia',
+            video_thumbnail: rawThumb,
+            live_ended: ls ? !ls.isLive : !p.isLiveVideo,
+            live_viewers: ls ? Math.max(1, (ls.viewers || []).length) : 1,
+            agora_channel_name: (ls && ls.channelName) || `grovia-live-${pid}`,
+            agora_file: (firstVideo && firstVideo.url) || '',
+            video_url: (firstVideo && firstVideo.url) || '',
+            category_name: (ls && ls.categoryId) || 'Live',
+        };
     }
 
     return out;
@@ -776,6 +835,30 @@ async function getNewsfeedPosts(req, opts = {}) {
         else if (ft === 'reel' || ft === 'reels') filter.type = 'reel';
         else filter.type = ft;
     }
+    if (opts.country && String(opts.country).toLowerCase() !== 'all') {
+        let countryName = String(opts.country).trim();
+        if (isOid(countryName)) {
+            const cDoc = await SystemCatalog.findById(countryName).select('name').lean().catch(() => null);
+            if (cDoc && cDoc.name) countryName = cDoc.name;
+        }
+        if (countryName && countryName.toLowerCase() !== 'all') {
+            const cRe = new RegExp(countryName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            const matchingUsers = await User.find({
+                $or: [{ country: cRe }, { 'geo.country': cRe }, { location: cRe }],
+            }).select('_id').limit(300).lean().catch(() => []);
+            const authorIds = matchingUsers.map((u) => u._id);
+            filter.$and = [
+                ...(filter.$and || []),
+                {
+                    $or: [
+                        { 'geo.country': cRe },
+                        { locationCheckIn: cRe },
+                        ...(authorIds.length ? [{ authorId: { $in: authorIds } }] : []),
+                    ],
+                },
+            ];
+        }
+    }
     if (opts.hashtag) filter.hashtags = String(opts.hashtag).toLowerCase().replace(/^#/, '');
 
     if (view === 'saved' && viewerId) {
@@ -840,7 +923,25 @@ async function getNewsfeedPosts(req, opts = {}) {
     const finalDocs = interleaved;
     const postIds = finalDocs.map((p) => p._id);
 
-    const [myReactions, recentComments] = await Promise.all([
+    const livePostIds = finalDocs.filter((p) => p.type === 'live').map((p) => p._id);
+    const listingRefGroups = { product: [], job: [], course: [], funding: [], offer: [], article: [] };
+    for (const p of finalDocs) {
+        if (p.listingRef && p.listingRef.kind && p.listingRef.refId && listingRefGroups[p.listingRef.kind]) {
+            listingRefGroups[p.listingRef.kind].push(p.listingRef.refId);
+        }
+    }
+
+    const [
+        myReactions,
+        recentComments,
+        liveStreamDocs,
+        refProducts,
+        refJobs,
+        refCourses,
+        refFundings,
+        refOffers,
+        refBlogs,
+    ] = await Promise.all([
         viewerId
             ? Reaction.find({ userId: viewerId, targetType: 'post', targetId: { $in: postIds } }).lean()
             : Promise.resolve([]),
@@ -849,7 +950,26 @@ async function getNewsfeedPosts(req, opts = {}) {
             .sort({ createdAt: -1 })
             .limit(postIds.length * 3)
             .lean(),
+        livePostIds.length
+            ? LiveStream.find({ postId: { $in: livePostIds } }).lean().catch(() => [])
+            : Promise.resolve([]),
+        listingRefGroups.product.length ? MarketProduct.find({ _id: { $in: listingRefGroups.product } }).populate('sellerId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
+        listingRefGroups.job.length ? JobListing.find({ _id: { $in: listingRefGroups.job } }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
+        listingRefGroups.course.length ? CourseListing.find({ _id: { $in: listingRefGroups.course } }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
+        listingRefGroups.funding.length ? FundingCampaign.find({ _id: { $in: listingRefGroups.funding } }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
+        listingRefGroups.offer.length ? OfferListing.find({ _id: { $in: listingRefGroups.offer } }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
+        listingRefGroups.article.length ? BlogPost.find({ _id: { $in: listingRefGroups.article } }).populate('authorId', 'firstName lastName username avatarUrl isVerifiedBadge planTier').lean().catch(() => []) : Promise.resolve([]),
     ]);
+
+    const liveStreamMap = new Map(liveStreamDocs.map((ls) => [String(ls.postId), ls]));
+    const listingMaps = {
+        product: new Map(refProducts.map((d) => [String(d._id), d])),
+        job: new Map(refJobs.map((d) => [String(d._id), d])),
+        course: new Map(refCourses.map((d) => [String(d._id), d])),
+        funding: new Map(refFundings.map((d) => [String(d._id), d])),
+        offer: new Map(refOffers.map((d) => [String(d._id), d])),
+        article: new Map(refBlogs.map((d) => [String(d._id), d])),
+    };
 
     const reactionMap = new Map(myReactions.map((r) => [String(r.targetId), r.type || 'like']));
     const commentsMap = new Map();
@@ -859,19 +979,37 @@ async function getNewsfeedPosts(req, opts = {}) {
         if (commentsMap.get(k).length < 3) commentsMap.get(k).push(toSngineComment(c, viewerId));
     }
 
-    const isAdmin = req.user && ['admin', 'super_admin', 'moderator'].includes(req.user.role);
-    return finalDocs.map((p) => toSnginePost(p, {
-        viewerId,
-        viewerLang: req.viewerLang || 'en',
-        reactionMap,
-        savedSet: rels.savedSet,
-        followingSet: rels.followingSet,
-        storyUserSet: activeStoriesMeta.storyUserSet,
-        unviewedStorySet: activeStoriesMeta.unviewedStorySet,
-        commentsMap,
-        isAdmin,
-        source: view,
-    }));
+    const isAdmin = Boolean(req.user && ['admin', 'super_admin', 'moderator'].includes(req.user.role));
+    return finalDocs.map((p) => {
+        if (p.listingRef && p.listingRef.kind && p.listingRef.refId) {
+            const k = p.listingRef.kind;
+            const refDoc = listingMaps[k] ? listingMaps[k].get(String(p.listingRef.refId)) : null;
+            if (refDoc) {
+                const fmtFn = {
+                    product: formatProductAsSnginePost,
+                    job: formatJobAsSnginePost,
+                    course: formatCourseAsSnginePost,
+                    funding: formatFundingAsSnginePost,
+                    offer: formatOfferAsSnginePost,
+                    article: formatBlogAsSnginePost,
+                }[k];
+                if (fmtFn) return fmtFn(refDoc, viewerId, isAdmin);
+            }
+        }
+        return toSnginePost(p, {
+            viewerId,
+            viewerLang: req.viewerLang || 'en',
+            reactionMap,
+            savedSet: rels.savedSet,
+            followingSet: rels.followingSet,
+            storyUserSet: activeStoriesMeta.storyUserSet,
+            unviewedStorySet: activeStoriesMeta.unviewedStorySet,
+            commentsMap,
+            liveStreamMap,
+            isAdmin,
+            source: view,
+        });
+    });
 }
 
 async function getNewsfeedSidebarContext(req) {
@@ -945,7 +1083,7 @@ async function getNewsfeedSidebarContext(req) {
             page_name: p.slug,
             page_title: title,
             page_picture: p.avatarUrl || '/nova/images/blank/blank_page.png',
-            page_cover: p.coverUrl || '/images/bg/02.jpg',
+            page_cover: p.coverUrl || '',
             page_description: p.about || p.description || '',
             page_likes: p.followersCount || 0,
             page_verified: Boolean(p.isVerified),
@@ -958,7 +1096,7 @@ async function getNewsfeedSidebarContext(req) {
         group_name: g.slug,
         group_title: g.name || 'Group',
         group_picture: g.avatarUrl || '/nova/images/blank/blank_group.png',
-        group_cover: g.coverUrl || '/images/bg/01.jpg',
+        group_cover: g.coverUrl || '',
         group_description: g.description || g.about || '',
         group_members: g.membersCount || 0,
         group_privacy: g.privacy || 'public',

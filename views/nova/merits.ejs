@@ -131,7 +131,7 @@
     <!-- ranking -->
 
     <!-- aside -->
-    <aside class="flex flex-col gap-6 lg:sticky lg:top-24">
+    <aside class="flex flex-col gap-6 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto [scrollbar-width:thin]">
       <% if (L.system?.["merits_enabled"]) { %>
         <%- _inc("__merits_balance.tpl", {}) %>
       <% } %>

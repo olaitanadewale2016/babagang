@@ -51,7 +51,7 @@
 
             <% if (L.recent_threads || L.system?.["forums_online_enabled"] || L.system?.["forums_statistics_enabled"]) { %>
               <!-- forums meta -->
-              <aside class="flex flex-col gap-4 lg:sticky lg:top-24 lg:w-80 lg:shrink-0">
+              <aside class="flex flex-col gap-4 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto [scrollbar-width:thin] lg:w-80 lg:shrink-0">
                 <% if (L.recent_threads) { %>
                   <div class="card overflow-hidden rounded-3xl corner-squircle supports-[corner-shape:squircle]:rounded-[2.5rem] bg-[#F9F9F9] dark:bg-base-300 shadow-none text-sm">
                     <%- _inc("__card_header.tpl", { "_card_title": (__("Recent")), "_card_url": (((L.system?.["system_url"]) + "/forums/recent")), "_card_label": (__("See All")) }) %>
@@ -462,7 +462,7 @@
       </div>
 
       <!-- thread sidebar -->
-      <aside class="flex flex-col gap-4 lg:sticky lg:top-24 lg:w-60 lg:shrink-0">
+      <aside class="flex flex-col gap-4 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto [scrollbar-width:thin] lg:w-60 lg:shrink-0">
         <% if (L._can_reply) { %>
           <a class="heroui button button--primary rounded-[0.625rem] corner-squircle supports-[corner-shape:squircle]:rounded-[1rem] w-full max-lg:hidden" href="#forum-reply">
             <span class="icon-[tabler--arrow-back-up] size-4" aria-hidden="true"></span>

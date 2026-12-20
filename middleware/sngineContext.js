@@ -5,8 +5,9 @@ const path = require('path');
 const ejs = require('ejs');
 const { hasMinRole } = require('../config/permissions');
 const { SNGINE_LANGUAGES, resolveLanguageMeta, getDictionary } = require('../config/i18n');
-const { SystemCatalog, User, Gift, Merit, StaticPage } = require('../models');
+const { SystemCatalog, User, Gift, Merit, StaticPage, AdCampaign, Connection, Notification } = require('../models');
 const { getStickers, getStickersSync } = require('../services/stickerService');
+const { getPaystackSettings } = require('../services/paystackService');
 
 const VALID_LANDINGS = ['nova', 'aurora', 'caelus', 'liquid', 'minimal', 'orbit', 'retro', 'studio', 'summit', 'terminal', 'vega'];
 let cachedStaticPages = null;
@@ -239,6 +240,7 @@ function buildNavigationHelpers(system, user, __) {
             add: { label: __('Add'), icon: 'icon-[tabler--plus]', url: '', page: '', views: [], enabled: true },
             menu: { label: __('Menu'), icon: 'icon-[tabler--user-circle]', url: '', page: '', views: [], enabled: true },
             saved: { label: __('Saved'), icon: 'icon-[tabler--bookmark]', url: `${url}/saved`, page: 'index', views: ['saved'], enabled: true },
+            messages: { label: __('Messages'), icon: 'icon-[tabler--message-circle]', url: `${url}/messages`, page: 'messages', views: [], enabled: Boolean(loggedIn && system.chat_enabled) },
             scheduled: { label: __('Scheduled'), icon: 'icon-[tabler--calendar-time]', url: `${url}/scheduled`, page: 'index', views: ['scheduled'], enabled: Boolean(data.can_schedule_posts) },
             memories: { label: __('Memories'), icon: 'icon-[tabler--history]', url: `${url}/memories`, page: 'index', views: ['memories'], enabled: Boolean(system.memories_enabled) },
             birthdays: { label: __('Birthdays'), icon: 'icon-[tabler--cake]', url: `${url}/birthdays`, page: 'birthdays', views: [], enabled: Boolean(system.birthdays_enabled) },
@@ -310,7 +312,7 @@ function buildNavigationHelpers(system, user, __) {
             enabled: Boolean(loggedIn && system.stories_enabled && system.stories_archive_enabled),
             module: 'stories',
         };
-        for (const k of ['saved', 'memories', 'birthdays', 'people', 'watch', 'wallet', 'ads']) {
+        for (const k of ['saved', 'messages', 'memories', 'birthdays', 'people', 'watch', 'wallet', 'ads']) {
             if (reg[k]) reg[k].enabled = Boolean(loggedIn && reg[k].enabled);
         }
         return reg;
@@ -322,7 +324,7 @@ function buildNavigationHelpers(system, user, __) {
         let mainKeys = parse(mainVal);
         let moreKeys = parse(moreVal);
         if (!mainKeys.length && !moreKeys.length) {
-            mainKeys = ['saved', 'scheduled', 'memories', 'stories_archive', 'people', 'pages', 'groups', 'events', 'jobs', 'courses', 'reels', 'watch', 'live', 'games', 'movies'];
+            mainKeys = ['messages', 'saved', 'scheduled', 'memories', 'stories_archive', 'people', 'pages', 'groups', 'events', 'jobs', 'courses', 'reels', 'watch', 'live', 'games', 'movies'];
             moreKeys = ['wallet', 'ads', 'boosted', 'blogs', 'market', 'funding', 'offers', 'forums', 'merits', 'birthdays', 'dating', 'developers', 'directory'];
         }
         const items = { main: {}, more: {} };
@@ -461,6 +463,7 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
     const defaultViewCost = currencyCode === 'USD' ? 0.01 : 1;
     const resolvedClickCost = Number(sng.ads_cost_click) > 0 ? Number(sng.ads_cost_click) : defaultClickCost;
     const resolvedViewCost = Number(sng.ads_cost_view) > 0 ? Number(sng.ads_cost_view) : defaultViewCost;
+    const paystackCfg = getPaystackSettings(cfg);
 
     return {
         // Core Brand (Grovia Lock)
@@ -484,7 +487,7 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         system_public: true,
         newsfeed_public: true,
         newsfeed_source: 'default',
-        newsfeed_location_filter_enabled: false,
+        newsfeed_location_filter_enabled: true,
         stories_design: 'cards',
         friends_enabled: true,
         posts_views_enabled: true,
@@ -551,8 +554,27 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         system_currency_symbol: currencySymbol,
         system_currency_dir: 'left',
         system_datetime_format: 'd/m/Y H:i',
-        paystack_enabled: Boolean(cfg.paystack?.enabled),
-        paystack_key: cfg.paystack?.publicKey || '',
+        paystack_enabled: Boolean(paystackCfg.enabled && (paystackCfg.publicKey || paystackCfg.hasSecretKey)),
+        paystack_key: paystackCfg.publicKey || '',
+        invitation_enabled: true,
+        invitation_send_method: 'both',
+        invitation_user_limit: 0,
+        invitation_expire_period: 'month',
+        posts_schedule_enabled: true,
+        anonymous_mode: true,
+        collaborative_posts_enabled: true,
+        rich_text_posts_enabled: true,
+        activity_posts_enabled: true,
+        geolocation_enabled: true,
+        gif_enabled: true,
+        ai_posts_enabled: true,
+        ai_blogs_enabled: true,
+        ai_images_enabled: true,
+        videos_enabled: true,
+        audio_enabled: true,
+        file_enabled: true,
+        market_digital_products_enabled: true,
+        pages_messages_enabled: true,
 
         // Feature toggles (all Sngine modules available & admin-toggleable; Dating/Movies/Games off by default unless enabled in AdminCP)
         registration_enabled: cfg.registrationEnabled !== false,
@@ -607,7 +629,7 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         ads_cost_view: resolvedViewCost,
         ads_approval_enabled: Boolean(sng.ads_approval_enabled),
         packages_enabled: true,
-        packages_ads_free_enabled: true,
+        packages_ads_free_enabled: false,
         tips_enabled: true,
         paid_posts_enabled: true,
         pro_users_widget_enabled: true,
@@ -712,7 +734,7 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         video_maximum_duration: 300,
         reels_minimum_duration: 1,
         reels_maximum_duration: 90,
-        chunk_upload_size: 5,
+        chunk_upload_size: 2,
         tinymce_photos_enabled: true,
         cover_crop_enabled: true,
         system_profile_background_enabled: true,
@@ -738,6 +760,7 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         landing_template: `index.landing.${rawLanding}.tpl`,
         ads_cost_click: resolvedClickCost,
         ads_cost_view: resolvedViewCost,
+        packages_ads_free_enabled: false,
     };
 }
 
@@ -750,7 +773,7 @@ function resLocalsPusherEnabled(req) {
     }
 }
 
-function mapUserToSngine(u, stickers = null, conversations = null, meritsBalance = null) {
+function mapUserToSngine(u, stickers = null, conversations = null, meritsBalance = null, friendRequests = null, friendRequestsSent = null, notifications = null) {
     const stickerList = Array.isArray(stickers) && stickers.length > 0 ? stickers : getStickersSync();
     if (!u) {
         return {
@@ -767,6 +790,10 @@ function mapUserToSngine(u, stickers = null, conversations = null, meritsBalance
     const fullName = [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member';
     const isAdmin = hasMinRole(u, 'admin');
     const isModerator = hasMinRole(u, 'moderator');
+    const reqList = Array.isArray(friendRequests) ? friendRequests : [];
+    const sentList = Array.isArray(friendRequestsSent) ? friendRequestsSent : [];
+    const notifList = Array.isArray(notifications) ? notifications : [];
+    const unreadNotifs = notifList.filter((n) => !n.seen).length;
     return {
         _logged_in: true,
         _is_admin: isAdmin,
@@ -796,9 +823,13 @@ function mapUserToSngine(u, stickers = null, conversations = null, meritsBalance
             user_privacy_chat: u.privacy?.whoCanMessage || 'public',
             chat_sound: true,
             notifications_sound: true,
-            user_live_requests_counter: 0,
+            user_live_requests_counter: reqList.length,
+            friend_requests: reqList.length ? reqList : null,
+            friend_requests_sent: sentList.length ? sentList : null,
+            friend_requests_sent_total: sentList.length,
             user_live_messages_counter: 0,
-            user_live_notifications_counter: 0,
+            user_live_notifications_counter: unreadNotifs,
+            notifications: notifList.length ? notifList : null,
             user_wallet_balance: Number(u.walletBalance || 0),
             user_points: Number(u.pointsBalance || 0),
             user_affiliate_balance: Number(u.affiliateBalance || 0),
@@ -911,7 +942,15 @@ function buildSngineContext(req, res, extra = {}) {
     const cfg = req.platformConfig || {};
     const system = buildSystemObject(req, cfg, req.sngineEnabledLanguages);
     const convs = Array.isArray(extra?.conversations) ? extra.conversations : (req.sngineConversations || null);
-    const user = mapUserToSngine(req.user, req.sngineStickers, convs, req.sngineMeritsBalance || null);
+    const user = mapUserToSngine(
+        req.user,
+        req.sngineStickers,
+        convs,
+        req.sngineMeritsBalance || null,
+        req.sngineFriendRequests || null,
+        req.sngineFriendRequestsSent || null,
+        Array.isArray(extra?.notifications) ? extra.notifications : (req.sngineNotifications || null)
+    );
     const langCode = system.language?.code || 'en_us';
     const dict = typeof getDictionary === 'function' ? getDictionary(langCode) : {};
 
@@ -1092,6 +1131,7 @@ function buildSngineContext(req, res, extra = {}) {
             { page_url: 'cookies', url: '/static/cookies', page_title: 'Cookies', page_in_footer: true },
         ],
         sidebar_friends: req.sngineSidebarFriends || [],
+        ads_campaigns: req.sngineAdsCampaigns || null,
         gifts: req.sngineGifts || [],
         page: 'index',
         view: '',
@@ -1350,8 +1390,23 @@ async function sngineContextMiddleware(req, res, next) {
                 remining: Math.max(0, maxMerits - sentMerits),
             };
         }
+        if (!req.path.startsWith('/includes/ajax/')) {
+            const adDocs = await AdCampaign.find({ status: { $in: ['approved', 'active'] } }).sort({ createdAt: -1 }).limit(4).lean().catch(() => []);
+            req.sngineAdsCampaigns = adDocs.length ? adDocs.map((a) => ({
+                campaign_id: String(a._id),
+                campaign_user_id: a.advertiserId ? String(a.advertiserId) : '',
+                campaign_bidding: a.biddingType || 'click',
+                ads_type: 'sidebar',
+                ads_title: a.title || a.sponsorName || 'Sponsored',
+                ads_description: a.content || a.footerNote || '',
+                ads_url: a.ctaUrl || '/ads',
+                ads_image: a.imageUrl || '/images/post/3by2/02.jpg',
+                ads_bidding: a.biddingType || 'click',
+                ads_placement: a.placement || 'sidebar',
+            })) : null;
+        }
         if (req.user && req.user._id && !req.path.startsWith('/includes/ajax/')) {
-            const [contacts, giftDocs] = await Promise.all([
+            const [contacts, giftDocs, incomingConns, sentConns, notifDocs] = await Promise.all([
                 User.find({ _id: { $ne: req.user._id }, status: 'active' })
                     .select('firstName lastName username avatarUrl lastActiveAt isVerifiedBadge planTier')
                     .sort({ lastActiveAt: -1 })
@@ -1359,7 +1414,74 @@ async function sngineContextMiddleware(req, res, next) {
                     .lean()
                     .catch(() => []),
                 Gift.find().limit(24).lean().catch(() => []),
+                Connection.find({ recipientId: req.user._id, status: 'pending' })
+                    .populate('requesterId', 'firstName lastName username avatarUrl isVerifiedBadge planTier headline designation location country')
+                    .sort({ createdAt: -1 })
+                    .limit(30)
+                    .lean()
+                    .catch(() => []),
+                Connection.find({ requesterId: req.user._id, status: 'pending' })
+                    .populate('recipientId', 'firstName lastName username avatarUrl isVerifiedBadge planTier headline designation location country')
+                    .sort({ createdAt: -1 })
+                    .limit(30)
+                    .lean()
+                    .catch(() => []),
+                Notification.find({ recipientId: req.user._id })
+                    .populate('latestActorId', 'firstName lastName username avatarUrl')
+                    .sort({ createdAt: -1 })
+                    .limit(30)
+                    .lean()
+                    .catch(() => []),
             ]);
+            req.sngineNotifications = notifDocs.map((n) => ({
+                notification_id: String(n._id),
+                seen: Boolean(n.isRead),
+                url: n.actionUrl || '/',
+                full_url: n.actionUrl || '/',
+                message: n.message || 'Activity',
+                icon: n.type === 'live' ? 'icon-[tabler--broadcast]' : 'icon-[tabler--bell]',
+                time: n.createdAt ? new Date(n.createdAt).toISOString() : '',
+                user_fullname: n.latestActorId ? ([n.latestActorId.firstName, n.latestActorId.lastName].filter(Boolean).join(' ') || n.latestActorId.username) : 'Grovia',
+                user_picture: n.latestActorId?.avatarUrl || '/images/avatar/placeholder.jpg',
+            }));
+            req.sngineFriendRequests = incomingConns
+                .filter((c) => c.requesterId && c.requesterId._id)
+                .map((c) => {
+                    const u = c.requesterId;
+                    return {
+                        user_id: String(u._id),
+                        user_name: u.username || '',
+                        user_firstname: u.firstName || '',
+                        user_lastname: u.lastName || '',
+                        user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member',
+                        user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
+                        user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
+                        user_work_title: u.designation || u.headline || '',
+                        user_current_city: u.location || '',
+                        user_country: u.country || '',
+                        connection: 'request',
+                        mutual_friends_count: 0,
+                    };
+                });
+            req.sngineFriendRequestsSent = sentConns
+                .filter((c) => c.recipientId && c.recipientId._id)
+                .map((c) => {
+                    const u = c.recipientId;
+                    return {
+                        user_id: String(u._id),
+                        user_name: u.username || '',
+                        user_firstname: u.firstName || '',
+                        user_lastname: u.lastName || '',
+                        user_fullname: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username || 'Member',
+                        user_picture: u.avatarUrl || '/images/avatar/placeholder.jpg',
+                        user_verified: Boolean(u.isVerifiedBadge || u.planTier === 'pro'),
+                        user_work_title: u.designation || u.headline || '',
+                        user_current_city: u.location || '',
+                        user_country: u.country || '',
+                        connection: 'cancel',
+                        mutual_friends_count: 0,
+                    };
+                });
             req.sngineSidebarFriends = contacts.map((u) => ({
                 user_id: String(u._id),
                 user_name: u.username,

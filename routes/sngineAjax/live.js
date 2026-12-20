@@ -1,9 +1,28 @@
 'use strict';
 
 const crypto = require('crypto');
-const { LiveStream, Post, Comment, UserSocialMeta } = require('../../models');
+const { LiveStream, Post, Comment, UserSocialMeta, Follow, Notification } = require('../../models');
 const { CHANNELS, triggerEvent } = require('../../config/pusher');
 const { isOid, toSngineComment, toSnginePost } = require('../../services/sngineCoreService');
+const { uploadBufferToR2 } = require('../../config/r2');
+
+async function resolveLiveThumbnail(rawThumb) {
+    const raw = String(rawThumb || '').trim();
+    if (!raw || raw === 'data:,' || raw.length < 24) return '/images/events/01.jpg';
+    if (/^(https?:\/\/|\/)/i.test(raw)) return raw;
+    const m = raw.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+    if (!m) return '/images/events/01.jpg';
+    const mime = m[1].toLowerCase();
+    const ext = mime.includes('png') ? 'png' : (mime.includes('webp') ? 'webp' : 'jpg');
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length < 32) return '/images/events/01.jpg';
+    try {
+        const key = `live/thumb-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const uploaded = await uploadBufferToR2(key, buf, mime);
+        if (uploaded && uploaded.url) return uploaded.url;
+    } catch {}
+    return raw.length <= 220000 ? raw : '/images/events/01.jpg';
+}
 
 /**
  * Handles all 2 Sngine includes/ajax/live/*.php actions: reaction.php, moderate.php.
@@ -19,21 +38,21 @@ async function handleLiveAjax(req, res) {
             const doAct = String(body.do || '');
 
             if (doAct === 'start') {
-                const title = String(body.title || `${viewer.firstName} is Live on Grovia`).trim();
+                const title = String(body.title || `${viewer.firstName || viewer.username} is Live on Grovia`).trim();
                 const channelName = String(body.channel_name || `grovia-live-${Date.now().toString(36)}`);
+                const thumbUrl = await resolveLiveThumbnail(body.video_thumbnail);
                 const post = await Post.create({
                     authorId: viewer._id,
                     pageId: body.node === 'page' && isOid(body.node_id) ? body.node_id : null,
                     groupId: body.node === 'group' && isOid(body.node_id) ? body.node_id : null,
                     eventId: body.node === 'event' && isOid(body.node_id) ? body.node_id : null,
                     type: 'live',
+                    isLiveVideo: true,
                     content: `${title}${body.description ? '\n' + String(body.description).trim() : ''}`,
                     audience: body.privacy === 'friends' ? 'friends' : 'public',
                     isPaid: body.is_paid === 'true' || body.is_paid === true,
                     paidPrice: Number(body.post_price || 0),
-                    media: body.video_thumbnail
-                        ? [{ url: body.video_thumbnail, thumbUrl: body.video_thumbnail, mimeType: 'image/jpeg' }]
-                        : [],
+                    media: [{ url: thumbUrl, thumbUrl, mimeType: 'image/jpeg' }],
                 });
                 const stream = await LiveStream.create({
                     postId: post._id,
@@ -42,14 +61,46 @@ async function handleLiveAjax(req, res) {
                     title,
                     description: String(body.description || '').trim(),
                     categoryId: String(body.category_id || ''),
-                    videoThumbnail: String(body.video_thumbnail || ''),
+                    videoThumbnail: thumbUrl,
                     isLive: true,
                     startedAt: new Date(),
                 });
+                // Notify followers that the creator went live (exact PHP parity!)
+                const followers = await Follow.find({ targetType: 'user', targetId: viewer._id }).select('followerId').limit(200).lean().catch(() => []);
+                const hostName = [viewer.firstName, viewer.lastName].filter(Boolean).join(' ') || viewer.username || 'Someone';
+                if (followers.length) {
+                    const notifDocs = followers
+                        .filter((f) => String(f.followerId) !== String(viewer._id))
+                        .map((f) => ({
+                            recipientId: f.followerId,
+                            latestActorId: viewer._id,
+                            actorIds: [viewer._id],
+                            type: 'live',
+                            targetType: 'post',
+                            targetId: post._id,
+                            message: `${hostName} is live now: ${title}`,
+                            actionUrl: `/posts/${post._id}`,
+                        }));
+                    if (notifDocs.length) {
+                        await Notification.insertMany(notifDocs, { ordered: false }).catch(() => {});
+                    }
+                    if (typeof triggerEvent === 'function') {
+                        for (const f of followers.slice(0, 25)) {
+                            await triggerEvent(CHANNELS.user(String(f.followerId)), 'live:started', {
+                                postId: String(post._id),
+                                liveId: String(stream._id),
+                                hostName,
+                                title,
+                                thumbnail: thumbUrl,
+                            }).catch(() => {});
+                        }
+                    }
+                }
                 return res.json({
                     post_id: String(post._id),
                     live_id: String(stream._id),
                     channel: channelName,
+                    thumbnail: thumbUrl,
                     ok: true,
                 });
             }
@@ -61,6 +112,10 @@ async function handleLiveAjax(req, res) {
                         { $or: [{ _id: pid }, { postId: pid }], hostId: viewer._id },
                         { $set: { isLive: false, endedAt: new Date() } }
                     );
+                    await Post.updateOne(
+                        { _id: pid, authorId: viewer._id },
+                        { $set: { isLiveVideo: false } }
+                    ).catch(() => {});
                 }
                 return res.json({ ok: true });
             }

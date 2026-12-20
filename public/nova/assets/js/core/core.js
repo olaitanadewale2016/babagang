@@ -1178,6 +1178,8 @@ $(function () {
           }
         } else if (response.error) {
           show_error_modal(response.message);
+        } else {
+          show_error_modal(response.message || 'Unable to load modal content.');
         }
       })
         .fail(function () {

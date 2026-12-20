@@ -66,7 +66,7 @@
 
     <% if (L._people_discovery) { %>
       <!-- filters -->
-      <aside class="flex flex-col gap-6 lg:sticky lg:top-24" aria-label='<%- (__("Search People")) ?? '' %>'>
+      <aside class="flex flex-col gap-6 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto [scrollbar-width:thin]" aria-label='<%- (__("Search People")) ?? '' %>'>
         <section class="card border border-base-300 bg-base-100 shadow-none">
           <form action="<%- (L.system?.["system_url"]) ?? '' %>/people/find" method="get">
             <%- _inc("__settings_card_header.tpl", { "_icon": ("icon-[tabler--adjustments-horizontal]"), "_title": (__("Find People")), "_text": (__("Narrow your search")), "_text_class": ("text-xs") }) %>
@@ -205,7 +205,7 @@
               <% } else if (L.view == "sent_requests") { %>
                 <%- _inc("__people_card.tpl", { "_connection": ("cancel") }) %>
               <% } else { %>
-                <%- _inc("__people_card.tpl", { "_connection": ("add") }) %>
+                <%- _inc("__people_card.tpl", { "_connection": (L._user?.["connection"] || "add") }) %>
               <% } %>
             <% } } } %>
           </ul>
@@ -234,7 +234,7 @@
 
     <% if (!L._people_discovery) { %>
       <!-- aside -->
-      <aside class="flex flex-col gap-6 lg:sticky lg:top-24">
+      <aside class="flex flex-col gap-6 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto [scrollbar-width:thin]">
         <%- _inc("_ads_campaigns.tpl", {}) %>
         <%- _inc("_ads.tpl", {}) %>
         <%- _inc("_widget.tpl", {}) %>

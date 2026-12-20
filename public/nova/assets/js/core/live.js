@@ -653,20 +653,26 @@ function hide_live_status() {
 }
 
 
-// capture video thumbnail
+// capture video thumbnail (downscaled compact JPEG for fast upload & low data usage)
 function capture_video_thumbnail() {
   /* get video */
   var video = $("#js_live-video").find("video")[0];
   if (!video || !video.videoWidth) {
-    return 'data:,';
+    return '';
   }
   /* set canvas */
+  var maxW = 640;
+  var scale = video.videoWidth > maxW ? (maxW / video.videoWidth) : 1;
   var canvas = document.createElement("canvas");
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
-  canvas.getContext('2d').drawImage(video, 0, 0);
+  canvas.width = Math.max(160, Math.round(video.videoWidth * scale));
+  canvas.height = Math.max(90, Math.round(video.videoHeight * scale));
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
   /* return */
-  return canvas.toDataURL('image/png');
+  try {
+    return canvas.toDataURL('image/jpeg', 0.75);
+  } catch (e) {
+    return '';
+  }
 }
 
 

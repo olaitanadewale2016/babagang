@@ -837,6 +837,146 @@ async function main() {
         const otherProfile = await request(baseUrl, `/${otherUser.username}`, { cookie });
         assert(otherProfile.status === 200 && !otherProfile.text.includes('sent you a gift</h6>') || !otherProfile.text.includes('modal(\'#gift\')'), 'Profile wrongly auto-opens gift modal');
 
+        // (12) Checkout, Addresses, Orders, Invitations, Page Chat, Group Isolation, Live Feed, Course/Job Management, Pro Plans Spec
+        // 12a. Addresses modal + insert + edit + update + Market cart checkout -> payment modal -> wallet payment -> order edit/invoice
+        const addrAddModal = JSON.parse((await request(baseUrl, '/includes/ajax/users/addresses.php?do=add', { cookie })).text || '{}');
+        assert(typeof addrAddModal.modal === 'string' && addrAddModal.modal.includes('users/addresses.php?do=insert'), `addresses?do=add modal failed: ${JSON.stringify(addrAddModal).slice(0, 160)}`);
+        const addrInsert = JSON.parse((await request(baseUrl, '/includes/ajax/users/addresses.php?do=insert', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { title: 'Campus Dorm', address: '12 University Rd, Akoka', country: 'Nigeria', city: 'Lagos', zip_code: '100001', phone: '+2348012345678' },
+        })).text || '{}');
+        assert(Boolean(addrInsert.callback), `addresses?do=insert failed: ${JSON.stringify(addrInsert)}`);
+
+        const { MarketProduct: MPModel, UserSocialMeta: USMModel, Page: PageModel, Group: GroupModel, ProPackage: PPModel } = require('../models');
+        const savedAddr = await USMModel.findOne({ metaType: 'user_address', title: 'Campus Dorm' }).lean();
+        assert(Boolean(savedAddr), 'Address was not persisted in UserSocialMeta');
+        const addrEditModal = JSON.parse((await request(baseUrl, `/includes/ajax/users/addresses.php?do=edit&id=${savedAddr._id}`, { cookie })).text || '{}');
+        assert(typeof addrEditModal.modal === 'string' && addrEditModal.modal.includes('Campus Dorm'), 'addresses?do=edit modal failed');
+
+        const sampleProd = await MPModel.findOne().lean();
+        assert(Boolean(sampleProd), 'Expected seeded MarketProduct');
+        await User.updateOne({ email: 'admin@mygrovia.com' }, { $set: { walletBalance: 500000 } });
+        const addCartRes = JSON.parse((await request(baseUrl, '/includes/ajax/users/shopping.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { do: 'add', id: String(sampleProd._id) },
+        })).text || '{}');
+        assert(addCartRes.ok === true, `shopping add failed: ${JSON.stringify(addCartRes)}`);
+        const cartPage = await request(baseUrl, '/market/cart', { cookie });
+        assert(cartPage.status === 200 && cartPage.text.includes(sampleProd.name) && cartPage.text.includes('Campus Dorm') && cartPage.text.includes('<option value="1"'), '/market/cart missing cart item, Qty options, or formatted address');
+        const checkoutRes = JSON.parse((await request(baseUrl, '/includes/ajax/users/shopping.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { do: 'checkout', shipping_address: String(savedAddr._id) },
+        })).text || '{}');
+        assert(String(checkoutRes.callback || '').includes("modal('#payment'"), `shopping checkout did not open #payment modal: ${JSON.stringify(checkoutRes)}`);
+        const checkoutIdMatch = String(checkoutRes.callback || '').match(/"id":"([a-f0-9]{24})"/i);
+        const walletPayRes = JSON.parse((await request(baseUrl, '/includes/ajax/payments/wallet.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'wallet_marketplace', id: checkoutIdMatch ? checkoutIdMatch[1] : '' },
+        })).text || '{}');
+        assert(String(walletPayRes.callback || '').includes('/market/orders'), `wallet_marketplace failed: ${JSON.stringify(walletPayRes)}`);
+        const ordersPage = await request(baseUrl, '/market/orders', { cookie });
+        assert(ordersPage.status === 200 && ordersPage.text.includes('GRV-'), '/market/orders did not show newly placed order');
+        const prodAfterOrder = await MPModel.findById(sampleProd._id).lean();
+        const placedOrder = prodAfterOrder.orders[prodAfterOrder.orders.length - 1];
+        const ordInvRes = JSON.parse((await request(baseUrl, `/includes/ajax/users/orders.php?do=invoice&id=${placedOrder._id}`, { cookie })).text || '{}');
+        assert(typeof ordInvRes.invoice === 'string' && ordInvRes.invoice.includes(`invoice-wrapper-${placedOrder._id}`), 'orders?do=invoice failed');
+
+        // 12b. Non-spinning modals (invitations, modules/share, mutual_friends, shortcuts, spam_appeal)
+        const invGen = JSON.parse((await request(baseUrl, '/includes/ajax/users/invitations.php?do=generate', { cookie })).text || '{}');
+        assert(typeof invGen.modal === 'string' && invGen.modal.includes('GRV-'), `invitations?do=generate missing modal HTML: ${JSON.stringify(invGen).slice(0, 160)}`);
+        const modShare = JSON.parse((await request(baseUrl, `/includes/ajax/modules/share.php?node_type=user&node_username=${otherUser.username}`, { cookie })).text || '{}');
+        assert(typeof modShare.share === 'string' && modShare.share.includes(otherUser.username), `modules/share.php failed: ${JSON.stringify(modShare).slice(0, 160)}`);
+        const mutModal = JSON.parse((await request(baseUrl, `/includes/ajax/users/mutual_friends.php?uid=${otherUser._id}`, { cookie })).text || '{}');
+        assert(typeof mutModal.modal === 'string', 'users/mutual_friends.php missing modal');
+        const shortModal = JSON.parse((await request(baseUrl, '/includes/ajax/users/shortcuts.php', { cookie })).text || '{}');
+        assert(typeof shortModal.modal === 'string' && shortModal.modal.includes('js_shortcuts'), 'users/shortcuts.php missing modal');
+        const appealModal = JSON.parse((await request(baseUrl, '/includes/ajax/users/spam_appeal.php', { cookie })).text || '{}');
+        assert(typeof appealModal.modal === 'string' && appealModal.modal.includes('spam_appeal'), 'users/spam_appeal.php GET missing modal');
+
+        // 12c. Page Chat & Full Messages link in sidebar
+        assert(authedHome.text.includes('/messages"') && authedHome.text.includes('Messages'), 'Left sidebar missing direct /messages link');
+        const anyPage = await PageModel.findOne().lean();
+        if (anyPage) {
+            const pageMsgScreen = await request(baseUrl, `/messages/new?page_id=${anyPage._id}`, { cookie });
+            assert(pageMsgScreen.status === 200 && pageMsgScreen.text.includes(`data-page-id="${anyPage._id}"`), '/messages/new?page_id=... failed to render page composer');
+            const pageChatSend = JSON.parse((await request(baseUrl, '/includes/ajax/chat/post.php', {
+                method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+                body: { page_id: String(anyPage._id), message: 'Hello Page Team!' },
+            })).text || '{}');
+            assert(Boolean(pageChatSend.conversation_id) && pageChatSend.page_id === String(anyPage._id), `Page chat send failed: ${JSON.stringify(pageChatSend).slice(0, 180)}`);
+            const pageConvCheck = JSON.parse((await request(baseUrl, `/includes/ajax/chat/conversation.php?do=check&page_id=${anyPage._id}`, { cookie })).text || '{}');
+            assert(pageConvCheck.conversation_id === pageChatSend.conversation_id, 'Page chat check did not find existing thread');
+        }
+
+        // 12d. Group isolation, blank default cover, settings/delete route & deletion
+        const newGrpRes = JSON.parse((await request(baseUrl, '/includes/ajax/modules/create.php?type=group', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { title: 'Fresh Isolated Test Group', category: 'Technology', privacy: 'public', description: 'Zero random posts test' },
+        })).text || '{}');
+        assert(Boolean(newGrpRes.group_id), `Create group failed: ${JSON.stringify(newGrpRes)}`);
+        const createdGrp = await GroupModel.findById(newGrpRes.group_id).lean();
+        assert(createdGrp && !createdGrp.coverUrl && !createdGrp.avatarUrl, `New group must not auto-assign fake avatar/cover: ${JSON.stringify(createdGrp)}`);
+        const newGrpPage = await request(baseUrl, `/groups/${createdGrp.slug}`, { cookie });
+        assert(newGrpPage.status === 200 && !newGrpPage.text.includes('Hello Grovia Nova E2E!'), 'Newly created group leaked unrelated posts from other users!');
+        const grpDelSettings = await request(baseUrl, `/groups/${createdGrp.slug}/settings/delete`, { cookie });
+        assert(grpDelSettings.status === 200 && grpDelSettings.text.includes('Delete Group'), '/groups/:slug/settings/delete failed');
+        const grpDelAction = JSON.parse((await request(baseUrl, '/includes/ajax/modules/delete.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { handle: 'group', id: String(createdGrp._id) },
+        })).text || '{}');
+        assert(grpDelAction.deleted === true && !(await GroupModel.findById(createdGrp._id)), 'Creator failed to delete group');
+
+        // 12e. Newsfeed country filter, Live stream feed card & /live page, Course creation/edit/candidates/close
+        const countryFeed = await request(baseUrl, '/?country=Nigeria', { cookie });
+        assert(countryFeed.status === 200 && countryFeed.text.includes('Nigeria'), 'Newsfeed country filter failed');
+        const liveStartParityRes = JSON.parse((await request(baseUrl, '/includes/ajax/live/reaction.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { do: 'start', title: 'Grovia Live Parity Check', video_thumbnail: 'data:,' },
+        })).text || '{}');
+        assert(Boolean(liveStartParityRes.post_id && liveStartParityRes.live_id), `Live start failed: ${JSON.stringify(liveStartParityRes)}`);
+        const liveIndexPage = await request(baseUrl, '/live', { cookie });
+        assert(liveIndexPage.status === 200 && liveIndexPage.text.includes('Grovia Live Parity Check'), '/live did not list newly started live stream');
+        const feedWithLive = await request(baseUrl, '/', { cookie });
+        assert(feedWithLive.text.includes('Grovia Live Parity Check'), 'Live stream did not appear on Newsfeed');
+        await request(baseUrl, '/includes/ajax/live/reaction.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { do: 'end', post_id: liveStartParityRes.post_id },
+        });
+
+        const newCourseRes = JSON.parse((await request(baseUrl, '/includes/ajax/posts/course.php?do=publish', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { title: 'Rust & Systems for Africa', location: 'Online', fees: 12000, description: 'Learn Rust from scratch' },
+        })).text || '{}');
+        assert(Boolean(newCourseRes.course_id), `Course publish failed: ${JSON.stringify(newCourseRes)}`);
+        const courseEditModal = JSON.parse((await request(baseUrl, `/includes/ajax/posts/course.php?do=edit&post_id=${newCourseRes.course_id}`, { cookie })).text || '{}');
+        assert(typeof courseEditModal.modal === 'string' && courseEditModal.modal.includes('Rust') && courseEditModal.modal.includes('Systems for Africa'), `course?do=edit modal failed: ${JSON.stringify(courseEditModal).slice(0, 200)}`);
+        const courseEditSave = JSON.parse((await request(baseUrl, '/includes/ajax/posts/edit.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { handle: 'course', id: newCourseRes.course_id, title: 'Rust & Systems Updated', location: 'Lagos', fees: 15000, description: 'Updated syllabus' },
+        })).text || '{}');
+        assert(Boolean(courseEditSave.callback), 'course edit save failed');
+        const courseCands = JSON.parse((await request(baseUrl, `/includes/ajax/posts/course.php?do=candidates&post_id=${newCourseRes.course_id}`, { cookie })).text || '{}');
+        assert(typeof courseCands.modal === 'string' && courseCands.modal.includes('Course Candidates'), 'course?do=candidates modal failed');
+        const courseClose = JSON.parse((await request(baseUrl, '/includes/ajax/posts/reaction.php', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { do: 'closed_post', id: newCourseRes.course_id },
+        })).text || '{}');
+        assert(courseClose.ok === true && courseClose.available === false, 'course closed_post failed');
+
+        // 12f. People sent_requests & sticky sidebars & Exact Pro Plans spec
+        const sentReqsPage = await request(baseUrl, '/people/sent_requests', { cookie });
+        assert(sentReqsPage.status === 200 && sentReqsPage.text.includes(otherUser.firstName), '/people/sent_requests did not show pending sent friend request');
+        const peopleDiscovery = await request(baseUrl, '/people', { cookie });
+        assert(peopleDiscovery.status === 200 && peopleDiscovery.text.includes('aside.lg\\:sticky:not(#site-sidebar)'), 'Sticky sidebar CSS rule missing');
+
+        const packagesPage = await request(baseUrl, '/packages', { cookie });
+        assert(packagesPage.status === 200, '/packages failed');
+        assert(!packagesPage.text.includes('>No Ads<'), '/packages must NOT show No Ads row');
+        assert(!packagesPage.text.includes('>Free Points<'), '/packages must NOT show Free Points row');
+        assert(packagesPage.text.includes('5 Posts') && packagesPage.text.includes('5 Pages') && packagesPage.text.includes('5 Groups') && packagesPage.text.includes('5 Events'), 'Student Plus missing 5/5/5/5 boosts');
+        assert(packagesPage.text.includes('10 Posts') && packagesPage.text.includes('10 Pages') && packagesPage.text.includes('10 Groups') && packagesPage.text.includes('10 Events'), 'Pro Creator missing 10/10/10/10 boosts');
+        assert(packagesPage.text.includes('25 Posts') && packagesPage.text.includes('25 Pages') && packagesPage.text.includes('25 Groups') && packagesPage.text.includes('25 Events'), 'Enterprise missing 25/25/25/25 boosts');
+        const seededPkgs = await PPModel.find({ slug: { $in: ['student-plus', 'pro-creator', 'enterprise'] } }).lean();
+        const pkgBySlug = Object.fromEntries(seededPkgs.map((p) => [p.slug, p]));
+        assert(pkgBySlug['student-plus']?.verificationBadgeEnabled === false && pkgBySlug['student-plus']?.boostPostsLimit === 5 && pkgBySlug['student-plus']?.pointsBonus === 0, 'Student Plus spec mismatch');
+        assert(pkgBySlug['pro-creator']?.verificationBadgeEnabled === true && pkgBySlug['pro-creator']?.boostPostsLimit === 10 && pkgBySlug['pro-creator']?.pointsBonus === 0, 'Pro Creator spec mismatch');
+        assert(pkgBySlug['enterprise']?.verificationBadgeEnabled === true && pkgBySlug['enterprise']?.boostPostsLimit === 25 && pkgBySlug['enterprise']?.pointsBonus === 0, 'Enterprise spec mismatch');
+
         console.log('[E2E] All 15 user-reported fixes & regressions verified (100% PASS).');
 
         console.log('[E2E] All AJAX CRUD, Translation, Payments, Monetization, AdminCP CRUD, RBAC, Deep Parity & Mobile API checks completed.');

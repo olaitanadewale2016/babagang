@@ -127,7 +127,7 @@
     <!-- browse -->
     <div class="mt-6 grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)] lg:items-start">
       <!-- filters -->
-      <aside class="flex flex-col gap-6 lg:sticky lg:top-24" aria-label='<%- (__("Find Your Match")) ?? '' %>'>
+      <aside class="flex flex-col gap-6 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto [scrollbar-width:thin]" aria-label='<%- (__("Find Your Match")) ?? '' %>'>
         <section class="card border border-base-300 bg-base-100 shadow-none">
           <form action="<%- (L.system?.["system_url"]) ?? '' %>/dating/browse" method="get">
             <%- _inc("__settings_card_header.tpl", { "_icon": ("icon-[tabler--heart-search]"), "_title": (__("Find Your Match")), "_text": (__("Search by what matters to you")), "_text_class": ("text-xs") }) %>

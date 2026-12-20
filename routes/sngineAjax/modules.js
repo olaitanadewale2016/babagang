@@ -182,8 +182,8 @@ async function handleModulesAjax(req, res) {
                         locale: language,
                         about: String(body.description || '').trim(),
                         location: String(body.location || viewer.location || `${country}`).trim(),
-                        avatarUrl: '/nova/images/blank/blank_page.png',
-                        coverUrl: '/images/bg/02.jpg',
+                        avatarUrl: '',
+                        coverUrl: '',
                         followersCount: 1,
                     });
                     await UserSocialMeta.updateOne(
@@ -216,8 +216,8 @@ async function handleModulesAjax(req, res) {
                         description: String(body.description || '').trim(),
                         privacy,
                         chatboxEnabled: true,
-                        avatarUrl: '/nova/images/blank/blank_group.png',
-                        coverUrl: '/images/bg/01.jpg',
+                        avatarUrl: '',
+                        coverUrl: '',
                         membersCount: 1,
                     });
                     await GroupMember.create({ groupId: g._id, userId: viewer._id, role: 'admin', status: 'active' }).catch(() => {});
@@ -280,11 +280,33 @@ async function handleModulesAjax(req, res) {
             case 'delete': {
                 if (!viewer) return res.status(401).json({ error: true, message: 'Sign in required.' });
                 const id = String(body.id || '');
+                const handle = String(body.handle || body.type || '');
                 const isStaff = ['admin', 'super_admin', 'moderator'].includes(viewer.role);
                 if (isOid(id)) {
-                    if (body.handle === 'page') await Page.deleteOne(isStaff ? { _id: id } : { _id: id, ownerId: viewer._id });
-                    else if (body.handle === 'group') await Group.deleteOne(isStaff ? { _id: id } : { _id: id, creatorId: viewer._id });
-                    else if (body.handle === 'event') await Event.deleteOne(isStaff ? { _id: id } : { _id: id, creatorId: viewer._id });
+                    if (handle === 'page') {
+                        const del = await Page.deleteOne(isStaff ? { _id: id } : { _id: id, ownerId: viewer._id });
+                        if (del.deletedCount) {
+                            await Post.deleteMany({ pageId: id }).catch(() => {});
+                            await UserSocialMeta.deleteMany({ metaType: 'page_like', nodeId: id }).catch(() => {});
+                        }
+                        return res.json({ callback: 'window.location.href = "/pages/manage";', deleted: true });
+                    }
+                    if (handle === 'group') {
+                        const del = await Group.deleteOne(isStaff ? { _id: id } : { _id: id, creatorId: viewer._id });
+                        if (del.deletedCount) {
+                            await GroupMember.deleteMany({ groupId: id }).catch(() => {});
+                            await Post.deleteMany({ groupId: id }).catch(() => {});
+                        }
+                        return res.json({ callback: 'window.location.href = "/groups/manage";', deleted: true });
+                    }
+                    if (handle === 'event') {
+                        const del = await Event.deleteOne(isStaff ? { _id: id } : { _id: id, creatorId: viewer._id });
+                        if (del.deletedCount) {
+                            await EventRsvp.deleteMany({ eventId: id }).catch(() => {});
+                            await Post.deleteMany({ eventId: id }).catch(() => {});
+                        }
+                        return res.json({ callback: 'window.location.href = "/events/manage";', deleted: true });
+                    }
                 }
                 return res.json({ callback: 'window.location.href = "/";' });
             }
@@ -333,8 +355,23 @@ async function handleModulesAjax(req, res) {
                 return res.json({ ok: true, users });
             }
 
-            case 'share':
-                return res.json({ ok: true, users: [] });
+            case 'share': {
+                const nodeType = String(body.node_type || 'user').toLowerCase();
+                const nodeUsername = String(body.node_username || body.id || '').trim();
+                const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+                const host = req.headers['x-forwarded-host'] || req.get('host');
+                const baseOrigin = `${proto}://${host}`;
+                let shareLink = `${baseOrigin}/${encodeURIComponent(nodeUsername)}`;
+                if (nodeType === 'page') shareLink = `${baseOrigin}/pages/${encodeURIComponent(nodeUsername)}`;
+                else if (nodeType === 'group') shareLink = `${baseOrigin}/groups/${encodeURIComponent(nodeUsername)}`;
+                else if (nodeType === 'event') shareLink = `${baseOrigin}/events/${encodeURIComponent(nodeUsername)}`;
+                const shareHtml = res.renderNovaHtml('ajax.share.tpl', { share_link: shareLink });
+                return res.json({
+                    share: shareHtml,
+                    modal: shareHtml,
+                    callback: 'modal_content(response.share, true);',
+                });
+            }
 
             default:
                 return res.json({ ok: true });
