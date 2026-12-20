@@ -3,23 +3,49 @@
 const { DatingProfile, User } = require('../../models');
 const { isOid, toSngineUser } = require('../../services/sngineCoreService');
 
-function buildDatingCard(u, dp) {
+function buildDatingCard(u, dp, opts = {}) {
     const su = toSngineUser(u);
     const photos = dp && Array.isArray(dp.photos) && dp.photos.length
         ? dp.photos.map((p) => (typeof p === 'string' ? p : p.url)).filter(Boolean)
         : [su.user_picture];
     const birthYear = u.birthday ? new Date(u.birthday).getFullYear() : 1998;
     const age = Math.max(18, Math.min(80, new Date().getFullYear() - birthYear));
+    const interestMap = opts.interestMap || new Map();
+    const myInterestSet = opts.myInterestSet || new Set();
+    const rawInterests = (dp && Array.isArray(dp.interests)) ? dp.interests : [];
+    const interests = rawInterests.map((item) => {
+        const key = String(item);
+        const meta = interestMap.get(key) || interestMap.get(key.toLowerCase());
+        return {
+            interest_id: meta ? meta.interest_id : key,
+            icon: meta ? meta.icon : '✨',
+            title: meta ? meta.title : key,
+            shared: myInterestSet.has(key) || (meta ? myInterestSet.has(meta.interest_id) : false),
+        };
+    });
+    const sharedCount = interests.filter((i) => i.shared).length;
+    const matchScore = Math.min(99, Math.max(62, 68 + sharedCount * 8));
     return {
         ...su,
         id: su.user_id,
         user_id: su.user_id,
+        user_name: su.user_name,
+        name: su.user_firstname || su.name,
+        fullname: su.name,
+        picture: photos[0] || su.user_picture,
+        photo: photos[0] || su.user_picture,
+        verified: Boolean(su.user_verified),
+        online: Boolean(su.user_is_online),
         age,
+        gender_name: u.gender || '',
         bio: (dp && dp.bio) || u.bio || 'Student & builder on Grovia',
         city: (dp && dp.city) || u.location || 'Lagos, Nigeria',
         distance: 5,
+        match: matchScore,
+        shared: sharedCount,
         photos,
-        interests: (dp && Array.isArray(dp.interests) ? dp.interests : []),
+        interests,
+        time: opts.matchTime || new Date().toISOString(),
     };
 }
 
@@ -39,14 +65,30 @@ async function handleDatingAjax(req, res) {
                 const dp = await DatingProfile.findOneAndUpdate(
                     { userId: viewer._id },
                     { $push: { photos: { url: String(body.source), order: 0 } } },
-                    { upsert: true, new: true }
+                    { upsert: true, returnDocument: 'after' }
                 );
-                const last = dp.photos[dp.photos.length - 1];
-                return res.json({ ok: true, id: last ? String(last._id) : '', source: body.source });
+                const mappedPhotos = (dp.photos || []).map((p) => ({
+                    photo_id: String(p._id),
+                    url: p.url,
+                    status: 'approved',
+                }));
+                const last = mappedPhotos[mappedPhotos.length - 1];
+                const photosHtml = res.renderNovaHtml('__dating_photos.tpl', { dating_photos: mappedPhotos });
+                return res.json({ ok: true, id: last ? last.photo_id : '', source: body.source, photos: photosHtml });
             }
             if (doAct === 'photo_delete' && isOid(body.id)) {
-                await DatingProfile.updateOne({ userId: viewer._id }, { $pull: { photos: { _id: body.id } } });
-                return res.json({ ok: true });
+                const dp = await DatingProfile.findOneAndUpdate(
+                    { userId: viewer._id },
+                    { $pull: { photos: { _id: body.id } } },
+                    { returnDocument: 'after' }
+                );
+                const mappedPhotos = ((dp && dp.photos) || []).map((p) => ({
+                    photo_id: String(p._id),
+                    url: p.url,
+                    status: 'approved',
+                }));
+                const photosHtml = res.renderNovaHtml('__dating_photos.tpl', { dating_photos: mappedPhotos });
+                return res.json({ ok: true, photos: photosHtml });
             }
             if (doAct === 'photos_sort') {
                 return res.json({ ok: true });
@@ -109,31 +151,58 @@ async function handleDatingAjax(req, res) {
                 return res.json({ ok: true, callback: 'window.location.reload();' });
             }
 
+            if (doAct === 'unmatch') {
+                const targetId = String(body.id || body.target_id || '');
+                if (isOid(targetId)) {
+                    await Promise.all([
+                        DatingProfile.updateOne({ userId: viewer._id }, { $pull: { matches: { userId: targetId } } }),
+                        DatingProfile.updateOne({ userId: targetId }, { $pull: { matches: { userId: viewer._id } } }),
+                    ]);
+                    if (body.block === true || body.block === 'true') {
+                        await User.updateOne({ _id: viewer._id }, { $addToSet: { blockedUserIds: targetId } });
+                    }
+                }
+                return res.json({ ok: true });
+            }
+
             const targetId = String(body.target_id || body.user_id || body.id || '');
             const rawAction = String(body.action || 'like');
             const swipeType = rawAction === 'super' ? 'superlike' : (['like', 'pass', 'superlike'].includes(rawAction) ? rawAction : 'like');
             let matched = false;
+            let matchTemplate = '';
             let me = null;
             if (isOid(targetId)) {
                 me = await DatingProfile.findOneAndUpdate(
                     { userId: viewer._id },
                     { $push: { swipes: { targetUserId: targetId, action: swipeType } } },
-                    { upsert: true, new: true }
+                    { upsert: true, returnDocument: 'after' }
                 );
                 if (swipeType === 'like' || swipeType === 'superlike') {
                     const other = await DatingProfile.findOne({ userId: targetId, 'swipes.targetUserId': viewer._id, 'swipes.action': { $in: ['like', 'superlike'] } });
                     if (other) {
                         matched = true;
-                        me.matches.push({ userId: targetId });
-                        await me.save();
-                        other.matches.push({ userId: viewer._id });
-                        await other.save();
+                        if (!me.matches.some((m) => String(m.userId) === targetId)) {
+                            me.matches.push({ userId: targetId });
+                            await me.save();
+                        }
+                        if (!other.matches.some((m) => String(m.userId) === String(viewer._id))) {
+                            other.matches.push({ userId: viewer._id });
+                            await other.save();
+                        }
+                        const otherUser = await User.findById(targetId).lean();
+                        if (otherUser) {
+                            const matchCard = buildDatingCard(otherUser, other);
+                            try {
+                                matchTemplate = res.renderNovaHtml('ajax.dating.match.tpl', { match: matchCard, card: matchCard });
+                            } catch {}
+                        }
                     }
                 }
             }
             return res.json({
                 ok: true,
                 matched,
+                template: matchTemplate,
                 balance: {
                     super_likes: me ? (me.superLikesCount ?? 5) : 5,
                     swipes_left: 50,

@@ -97,6 +97,20 @@ app.get('/manifest.webmanifest', (req, res) => {
     return res.sendFile(path.join(staticRoot, 'manifest.webmanifest'));
 });
 
+app.get('/images/flags/:code.svg', (req, res) => {
+    const fs = require('fs');
+    const clean = String(req.params.code || 'globe').toLowerCase().replace(/[^a-z]/g, '').slice(0, 8) || 'globe';
+    const file = path.join(staticRoot, 'images', 'flags', `${clean}.svg`);
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+    if (fs.existsSync(file)) return res.sendFile(file);
+    if (/^[a-z]{2}$/.test(clean)) {
+        const up = clean.toUpperCase();
+        return res.send(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><defs><linearGradient id="fg" x1="0" y1="0" x2="30" y2="20" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0f6fec"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient></defs><rect width="30" height="20" fill="url(#fg)"/><text x="15" y="13.8" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700" fill="#ffffff">${up}</text></svg>`);
+    }
+    return res.sendFile(path.join(staticRoot, 'images', 'flags', 'globe.svg'));
+});
+
 // Mount Nova & Sngine-compatible static asset aliases (active in both local and Vercel runtimes)
 app.use('/nova', express.static(path.join(staticRoot, 'nova'), { maxAge: '7d' }));
 app.use('/content/themes/nova', express.static(path.join(staticRoot, 'nova'), { maxAge: '7d' }));

@@ -257,6 +257,18 @@
 
     <%- _inc("../images/svg/social/discord.svg", {}) %>
 
+  <% } else if (L.icon == "tiktok") { %>
+
+    <%- _inc("../images/svg/social/tiktok.svg", {}) %>
+
+  <% } else if (L.icon == "threads") { %>
+
+    <%- _inc("../images/svg/social/threads.svg", {}) %>
+
+  <% } else if (L.icon == "github") { %>
+
+    <%- _inc("../images/svg/social/github.svg", {}) %>
+
   <% } %>
   <!-- social -->
 
@@ -806,15 +818,38 @@
 
   <% } else if (L.icon == "verified_badge") { %>
 
-    <% L.__counters = L.__counters || {}; L.__counters["svg_uid"] = (L.__counters["svg_uid"] === undefined ? 1 : L.__counters["svg_uid"] + 1); L.svg_uid = L.__counters["svg_uid"]; %>
-    <% const __capPrev_1 = __append; let __capBuf_1 = ''; __append = (s) => { __capBuf_1 += (s ?? ''); }; %><%- _inc("../images/svg/system/verified_badge.svg", {}) %><% __append = __capPrev_1; L.svg_icon = __capBuf_1; if (L.smarty) { L.smarty.capture = L.smarty.capture || {}; L.smarty.capture["svg_icon"] = __capBuf_1; } %>
-    <%- (_mod(_mod(L.smarty?.capture?.svg_icon, "replace", "id=\"", ("id=\"vb" + (L.smarty?.now) + (L.svg_uid) + "-")), "replace", "url(#", ("url(#vb" + (L.smarty?.now) + (L.svg_uid) + "-"))) ?? '' %>
+    <% const __vbUid = "vb" + uniqid() + "-"; const __vbRaw = _inc("../images/svg/system/verified_badge.svg", {}); %>
+    <%- (_mod(_mod(__vbRaw, "replace", "id=\"", ("id=\"" + __vbUid)), "replace", "url(#", ("url(#" + __vbUid))) ?? '' %>
 
   <% } else if (L.icon == "pro_badge") { %>
 
-    <% L.__counters = L.__counters || {}; L.__counters["svg_uid"] = (L.__counters["svg_uid"] === undefined ? 1 : L.__counters["svg_uid"] + 1); L.svg_uid = L.__counters["svg_uid"]; %>
-    <% const __capPrev_2 = __append; let __capBuf_2 = ''; __append = (s) => { __capBuf_2 += (s ?? ''); }; %><%- _inc("../images/svg/system/pro_badge.svg", {}) %><% __append = __capPrev_2; L.svg_icon = __capBuf_2; if (L.smarty) { L.smarty.capture = L.smarty.capture || {}; L.smarty.capture["svg_icon"] = __capBuf_2; } %>
-    <%- (_mod(_mod(L.smarty?.capture?.svg_icon, "replace", "id=\"", ("id=\"pb" + (L.smarty?.now) + (L.svg_uid) + "-")), "replace", "url(#", ("url(#pb" + (L.smarty?.now) + (L.svg_uid) + "-"))) ?? '' %>
+    <% const __pbUid = "pb" + uniqid() + "-"; const __pbRaw = _inc("../images/svg/system/pro_badge.svg", {}); %>
+    <%- (_mod(_mod(__pbRaw, "replace", "id=\"", ("id=\"" + __pbUid)), "replace", "url(#", ("url(#" + __pbUid))) ?? '' %>
+
+  <% } else if (L.icon == "admin_badge") { %>
+
+    <% const __abUid = "ab" + uniqid() + "-"; const __abRaw = _inc("../images/svg/system/admin_badge.svg", {}); %>
+    <%- (_mod(_mod(__abRaw, "replace", "id=\"", ("id=\"" + __abUid)), "replace", "url(#", ("url(#" + __abUid))) ?? '' %>
+
+  <% } else if (L.icon == "moderator_badge") { %>
+
+    <% const __mbUid = "mb" + uniqid() + "-"; const __mbRaw = _inc("../images/svg/system/moderator_badge.svg", {}); %>
+    <%- (_mod(_mod(__mbRaw, "replace", "id=\"", ("id=\"" + __mbUid)), "replace", "url(#", ("url(#" + __mbUid))) ?? '' %>
+
+  <% } else if (L.icon == "founder_badge") { %>
+
+    <% const __fbUid = "fb" + uniqid() + "-"; const __fbRaw = _inc("../images/svg/system/founder_badge.svg", {}); %>
+    <%- (_mod(_mod(__fbRaw, "replace", "id=\"", ("id=\"" + __fbUid)), "replace", "url(#", ("url(#" + __fbUid))) ?? '' %>
+
+  <% } else if (L.icon == "trusted_badge") { %>
+
+    <% const __tbUid = "tb" + uniqid() + "-"; const __tbRaw = _inc("../images/svg/system/trusted_badge.svg", {}); %>
+    <%- (_mod(_mod(__tbRaw, "replace", "id=\"", ("id=\"" + __tbUid)), "replace", "url(#", ("url(#" + __tbUid))) ?? '' %>
+
+  <% } else if (L.icon == "email_verified_badge") { %>
+
+    <% const __ebUid = "eb" + uniqid() + "-"; const __ebRaw = _inc("../images/svg/system/email_verified_badge.svg", {}); %>
+    <%- (_mod(_mod(__ebRaw, "replace", "id=\"", ("id=\"" + __ebUid)), "replace", "url(#", ("url(#" + __ebUid))) ?? '' %>
 
   <% } else if (L.icon == "genders") { %>
 

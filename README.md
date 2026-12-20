@@ -83,7 +83,7 @@ vercel.json          # Vercel build, rewrites, and cron config
 | :--- | :--- |
 | `NODE_ENV` | `development` locally, `production` on Vercel |
 | `PORT` | Local HTTP port (`3000`, unused on Vercel) |
-| `APP_URL` | Full public URL without trailing slash (e.g. `https://babagang.vercel.app`) |
+| `APP_URL` | Full public URL without trailing slash (e.g. `https://mygrovia.com`) |
 | `SESSION_SECRET` | 64-char random hex secret for session cookies |
 | `TWO_FACTOR_ENCRYPTION_KEY` | 64-char hex (32-byte) key for 2FA secret encryption |
 | `CRON_SECRET` | Bearer secret protecting `/api/cron/cleanup` |

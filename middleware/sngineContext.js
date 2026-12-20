@@ -10,7 +10,82 @@ const { getStickers, getStickersSync } = require('../services/stickerService');
 const { getPaystackSettings } = require('../services/paystackService');
 const { resolveUserBadges, getCachedCoreData, computeProfileCompletion } = require('../services/sngineCoreService');
 
-const VALID_LANDINGS = ['nova', 'aurora', 'caelus', 'liquid', 'minimal', 'orbit', 'retro', 'studio', 'summit', 'terminal', 'vega'];
+const VALID_LANDINGS = ['nova', 'default', 'aurora', 'caelus', 'liquid', 'minimal', 'orbit', 'retro', 'studio', 'summit', 'terminal', 'vega'];
+
+const DEFAULT_SOCIAL_LINKS = [
+    { link_id: 'facebook', title: 'Facebook', icon: 'facebook', image: '', image_url: '', is_default: '1', enabled: true, link_order: 1 },
+    { link_id: 'x', title: 'X', icon: 'x', image: '', image_url: '', is_default: '1', enabled: true, link_order: 2 },
+    { link_id: 'youtube', title: 'YouTube', icon: 'youtube', image: '', image_url: '', is_default: '1', enabled: true, link_order: 3 },
+    { link_id: 'instagram', title: 'Instagram', icon: 'instagram', image: '', image_url: '', is_default: '1', enabled: true, link_order: 4 },
+    { link_id: 'linkedin', title: 'LinkedIn', icon: 'linkedin', image: '', image_url: '', is_default: '1', enabled: true, link_order: 5 },
+    { link_id: 'tiktok', title: 'TikTok', icon: 'tiktok', image: '', image_url: '', is_default: '1', enabled: true, link_order: 6 },
+    { link_id: 'threads', title: 'Threads', icon: 'threads', image: '', image_url: '', is_default: '1', enabled: true, link_order: 7 },
+    { link_id: 'twitch', title: 'Twitch', icon: 'twitch', image: '', image_url: '', is_default: '1', enabled: true, link_order: 8 },
+    { link_id: 'discord', title: 'Discord', icon: 'discord', image: '', image_url: '', is_default: '1', enabled: true, link_order: 9 },
+    { link_id: 'github', title: 'GitHub', icon: 'github', image: '', image_url: '', is_default: '1', enabled: true, link_order: 10 },
+    { link_id: 'vk', title: 'VKontakte', icon: 'vk', image: '', image_url: '', is_default: '1', enabled: false, link_order: 11 },
+    { link_id: 'wordpress', title: 'WordPress', icon: 'wordpress', image: '', image_url: '', is_default: '1', enabled: false, link_order: 12 },
+];
+
+function resolveSocialLinksConfig(sng = {}) {
+    const customList = Array.isArray(sng?.social_links_config) && sng.social_links_config.length > 0
+        ? sng.social_links_config
+        : DEFAULT_SOCIAL_LINKS;
+    const allMap = {};
+    const enabledMap = {};
+    const sorted = [...customList].sort((a, b) => (Number(a.link_order) || 0) - (Number(b.link_order) || 0));
+    for (const item of sorted) {
+        if (!item || !item.link_id) continue;
+        const id = String(item.link_id).trim();
+        const normalized = {
+            link_id: id,
+            title: String(item.title || id),
+            icon: item.icon || '',
+            image: item.image || '',
+            image_url: item.image_url || item.image || '',
+            is_default: !(item.is_default === '0' || item.is_default === false || item.is_default === 0),
+            enabled: item.enabled !== false && item.enabled !== '0',
+            link_order: Number(item.link_order) || 1,
+        };
+        allMap[id] = normalized;
+        if (normalized.enabled) {
+            enabledMap[id] = normalized;
+        }
+    }
+    return { social_links: allMap, social_links_enabled: enabledMap };
+}
+
+function extractSocialLinksValues(rawLinks, sng = {}) {
+    const src = (rawLinks && typeof rawLinks === 'object') ? rawLinks : {};
+    const { social_links } = resolveSocialLinksConfig(sng);
+    const out = {};
+    for (const id of Object.keys(social_links)) {
+        let val = src[id];
+        if (!val && id === 'x' && src.twitter) val = src.twitter;
+        if (!val && id === 'twitter' && src.x) val = src.x;
+        if (!val && id === 'vk' && src.vkontakte) val = src.vkontakte;
+        out[id] = typeof val === 'string' ? val.trim() : '';
+    }
+    for (const [k, v] of Object.entries(src)) {
+        if (typeof v === 'string' && v.trim() && !(k in out)) {
+            out[k] = v.trim();
+        }
+    }
+    return out;
+}
+
+function formatEntitySocialLinks(rawLinks, sng = {}) {
+    const values = extractSocialLinksValues(rawLinks, sng);
+    const { social_links_enabled } = resolveSocialLinksConfig(sng);
+    const list = [];
+    for (const [id, meta] of Object.entries(social_links_enabled)) {
+        const url = values[id];
+        if (url) {
+            list.push({ ...meta, url });
+        }
+    }
+    return list.length > 0 ? list : null;
+}
 let cachedStaticPages = null;
 let cachedStaticPagesAt = 0;
 
@@ -457,10 +532,18 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         ? String(req.headers['x-forwarded-host'] || req.headers.host).split(',')[0].trim()
         : '';
     const baseUrl = rawHost ? `${rawProto}://${rawHost}` : 'http://localhost:3000';
-    const reqLanding = req.query && typeof req.query.landing === 'string' ? req.query.landing.trim().toLowerCase() : '';
-    const rawLanding = VALID_LANDINGS.includes(reqLanding)
-        ? reqLanding
-        : (VALID_LANDINGS.includes(String(sng.landing || '').toLowerCase()) ? String(sng.landing).toLowerCase() : 'nova');
+    const normalizeLandingSlug = (slug) => {
+        const s = String(slug || '').trim().toLowerCase();
+        if (s === 'default') return 'nova';
+        return VALID_LANDINGS.includes(s) ? s : '';
+    };
+    const reqLanding = normalizeLandingSlug(req.query && typeof req.query.landing === 'string' ? req.query.landing : '');
+    const savedLanding = normalizeLandingSlug(sng.landing);
+    const rawLanding = reqLanding || savedLanding || 'nova';
+    const socialCfg = resolveSocialLinksConfig(sng);
+    const isNewsfeedPublic = sng.newsfeed_public !== undefined
+        ? Boolean(sng.newsfeed_public)
+        : !Boolean(cfg.showLandingPage);
     const defaultClickCost = currencyCode === 'USD' ? 0.05 : 5;
     const defaultViewCost = currencyCode === 'USD' ? 0.01 : 1;
     const resolvedClickCost = Number(sng.ads_cost_click) > 0 ? Number(sng.ads_cost_click) : defaultClickCost;
@@ -487,7 +570,9 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         system_live: !Boolean(cfg.maintenanceMode),
         system_message: cfg.maintenanceMessage || '',
         system_public: true,
-        newsfeed_public: true,
+        newsfeed_public: isNewsfeedPublic,
+        social_links: socialCfg.social_links,
+        social_links_enabled: socialCfg.social_links_enabled,
         newsfeed_source: 'default',
         newsfeed_location_filter_enabled: true,
         stories_design: 'cards',
@@ -568,6 +653,8 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         rich_text_posts_enabled: true,
         activity_posts_enabled: true,
         geolocation_enabled: true,
+        geolocation_provider: 'openstreetmap',
+        geolocation_key: '',
         gif_enabled: true,
         ai_posts_enabled: true,
         ai_blogs_enabled: true,
@@ -713,6 +800,8 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         max_results_even: 12,
         dating_min_age: 18,
         dating_max_distance: 500,
+        dating_max_photos: 6,
+        dating_max_interests: 10,
         dating_worldwide: true,
         dating_priority_message_price: 500,
         system_distance: 'km',
@@ -781,6 +870,9 @@ function buildSystemObject(req, cfg = {}, enabledLanguages = null) {
         system_favicon: sng.system_favicon || 'images/favicon.svg',
         landing: rawLanding,
         landing_template: `index.landing.${rawLanding}.tpl`,
+        newsfeed_public: isNewsfeedPublic,
+        social_links: socialCfg.social_links,
+        social_links_enabled: socialCfg.social_links_enabled,
         ads_cost_click: resolvedClickCost,
         ads_cost_view: resolvedViewCost,
         packages_ads_free_enabled: false,
@@ -1255,6 +1347,10 @@ function buildSngineContext(req, res, extra = {}) {
     const helpers = {
         L,
         __,
+        ENT_QUOTES: 3,
+        ENT_COMPAT: 2,
+        ENT_NOQUOTES: 0,
+        ENT_HTML5: 48,
         _mediaUrl,
         _get,
         _setPath,
@@ -1630,6 +1726,10 @@ async function sngineContextMiddleware(req, res, next) {
 }
 
 module.exports = {
+    DEFAULT_SOCIAL_LINKS,
+    resolveSocialLinksConfig,
+    extractSocialLinksValues,
+    formatEntitySocialLinks,
     buildSngineContext,
     buildSystemObject,
     mapUserToSngine,

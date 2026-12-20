@@ -514,11 +514,16 @@ async function getAdminViewData(req, view, subView, id, system) {
                 const matchedGender = base.genders.find((g) => g.gender_name.toLowerCase() === String(u.gender || '').toLowerCase() || g.gender_id === String(u.gender || ''));
                 const userCountryStr = String(u.country || u.geo?.country || 'Nigeria').toLowerCase();
                 const matchedCountry = base.countries.find((c) => c.country_name.toLowerCase() === userCountryStr || c.country_code.toLowerCase() === userCountryStr || c.country_id === userCountryStr);
-                base.data = formatUserRow(u, {
-                    postsCount,
-                    genderId: matchedGender ? matchedGender.gender_id : '',
-                    countryId: matchedCountry ? matchedCountry.country_id : '',
-                });
+                const { extractSocialLinksValues } = require('../middleware/sngineContext');
+                base.data = {
+                    ...formatUserRow(u, {
+                        postsCount,
+                        genderId: matchedGender ? matchedGender.gender_id : '',
+                        countryId: matchedCountry ? matchedCountry.country_id : '',
+                    }),
+                    social_links: extractSocialLinksValues(u.socialLinks, req.platformConfig?.sngineOptions),
+                };
+                base.social_links_values = base.data.social_links;
             }
             base.packages = packages.map((p) => ({ package_id: String(p._id), name: p.name, price: p.price }));
             base.user_groups = roles.map((r) => ({ user_group_id: String(r._id), user_group_title: r.description || r.name }));
@@ -1473,6 +1478,7 @@ async function getAdminViewData(req, view, subView, id, system) {
         const cfg = await PlatformConfig.findOne({ key: 'global' }).lean().catch(() => null);
         const sng = (cfg && cfg.sngineOptions) || {};
         const activeLanding = String(sng.landing || 'nova').toLowerCase();
+        const coreLandingSlug = (slug) => (['nova', 'aurora', 'caelus', 'liquid', 'minimal', 'orbit', 'retro', 'studio', 'summit', 'terminal', 'vega'].includes(slug) ? slug : 'nova');
         const novaLandings = [
             { landing_id: 'nova', slug: 'nova', title: 'Nova (Default)', is_default: '1', is_core: true, thumbnail_light: 'nova/images/landing/nova/thumbnail.webp', thumbnail_dark: 'nova/images/landing/nova/thumbnail-dark.webp' },
             { landing_id: 'aurora', slug: 'aurora', title: 'Aurora', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/aurora/thumbnail.webp', thumbnail_dark: 'nova/images/landing/aurora/thumbnail-dark.webp' },
@@ -1486,6 +1492,18 @@ async function getAdminViewData(req, view, subView, id, system) {
             { landing_id: 'terminal', slug: 'terminal', title: 'Terminal', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/terminal/thumbnail.webp', thumbnail_dark: 'nova/images/landing/terminal/thumbnail-dark.webp' },
             { landing_id: 'vega', slug: 'vega', title: 'Vega', is_default: '0', is_core: true, thumbnail_light: 'nova/images/landing/vega/thumbnail.webp', thumbnail_dark: 'nova/images/landing/vega/thumbnail-dark.webp' },
         ];
+        const customLandings = Array.isArray(sng.custom_landings)
+            ? sng.custom_landings.map((l) => ({
+                landing_id: l.slug,
+                slug: l.slug,
+                title: l.title,
+                is_default: '0',
+                is_core: false,
+                thumbnail_light: '',
+                thumbnail_dark: '',
+            }))
+            : [];
+        const allLandings = [...novaLandings, ...customLandings];
         const novaRow = {
             ...sng,
             theme_id: 'nova',
@@ -1495,10 +1513,11 @@ async function getAdminViewData(req, view, subView, id, system) {
             default: true,
             enabled: true,
             licensed: true,
-            thumbnail_light: `nova/images/landing/${activeLanding}/thumbnail.webp`,
-            thumbnail_dark: `nova/images/landing/${activeLanding}/thumbnail-dark.webp`,
+            show_landing_page: cfg && cfg.showLandingPage !== undefined ? Boolean(cfg.showLandingPage) : (sng.newsfeed_public === false),
+            thumbnail_light: `nova/images/landing/${coreLandingSlug(activeLanding)}/thumbnail.webp`,
+            thumbnail_dark: `nova/images/landing/${coreLandingSlug(activeLanding)}/thumbnail-dark.webp`,
             landing: activeLanding,
-            landings: novaLandings,
+            landings: allLandings,
             fluid_design: Boolean(sng.fluid_design),
             system_theme_night_on: Boolean(sng.system_theme_night_on || sng.theme_mode_night),
             system_theme_mode_select: sng.system_theme_mode_select !== false,

@@ -3,7 +3,7 @@
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { hasMinRole } = require('../../config/permissions');
-const { invalidateLanguageCache } = require('../../middleware/sngineContext');
+const { invalidateLanguageCache, DEFAULT_SOCIAL_LINKS, resolveSocialLinksConfig } = require('../../middleware/sngineContext');
 const { invalidateStickersCache } = require('../../services/stickerService');
 const {
     User,
@@ -127,7 +127,16 @@ async function saveAdminSettings(req) {
     if ('system_message' in body) cfg.maintenanceMessage = String(body.system_message || '');
     if ('registration_enabled' in body) cfg.registrationOpen = parseBool(body.registration_enabled);
     if ('allow_unfollow_admin' in body) cfg.allowUnfollowAdmin = parseBool(body.allow_unfollow_admin);
-    if ('show_landing_page' in body) cfg.showLandingPage = parseBool(body.show_landing_page);
+    if ('newsfeed_public' in body) {
+        const pub = parseBool(body.newsfeed_public);
+        merged.newsfeed_public = pub;
+        cfg.showLandingPage = !pub;
+    }
+    if ('show_landing_page' in body) {
+        const showLanding = parseBool(body.show_landing_page);
+        cfg.showLandingPage = showLanding;
+        merged.newsfeed_public = !showLanding;
+    }
     if ('show_app_download_page' in body) cfg.showAppDownloadPage = parseBool(body.show_app_download_page);
     if ('paystack_enabled' in body) cfg.payments.paystackEnabled = parseBool(body.paystack_enabled);
     if ('paystack_key' in body && body.paystack_key) cfg.payments.paystackPublicKey = String(body.paystack_key).trim();
@@ -218,6 +227,27 @@ async function handleDeleteNode(req) {
         user_group: () => Role.deleteOne({ _id: id }),
     };
 
+    if (handle === 'social_link') {
+        const cfg = await PlatformConfig.findOne({ key: 'global' });
+        if (cfg) {
+            const sng = { ...(cfg.sngineOptions || {}) };
+            const baseList = Array.isArray(sng.social_links_config) && sng.social_links_config.length
+                ? sng.social_links_config
+                : DEFAULT_SOCIAL_LINKS;
+            sng.social_links_config = baseList.filter((item) => !(String(item.link_id) === id && (item.is_default === false || item.is_default === '0')));
+            cfg.sngineOptions = sng;
+            cfg.markModified('sngineOptions');
+            await cfg.save();
+            const { invalidateConfigCache } = require('../../middleware/auth');
+            invalidateConfigCache();
+        }
+        return { callback: 'window.location.reload();' };
+    }
+    if (handle === 'dating_photo' && isOid(id)) {
+        await DatingProfile.updateMany({ 'photos._id': id }, { $pull: { photos: { _id: id } } });
+        return { callback: 'window.location.reload();' };
+    }
+
     if (isOid(id) && deleteMap[handle]) {
         await deleteMap[handle]();
         if (handle === 'language') invalidateLanguageCache();
@@ -273,7 +303,6 @@ async function handleAdminAjax(req, res) {
             case 'design':
             case 'license':
             case 'updates':
-            case 'social_links':
             case 'wallet':
             case 'monetization':
             case 'tips':
@@ -282,6 +311,70 @@ async function handleAdminAjax(req, res) {
             case 'affiliates':
             case 'points':
                 return res.json(await saveAdminSettings(req));
+
+            case 'social_links': {
+                const { invalidateConfigCache } = require('../../middleware/auth');
+                const cfg = await PlatformConfig.findOneAndUpdate(
+                    { key: 'global' },
+                    { $setOnInsert: { key: 'global' } },
+                    { upsert: true, returnDocument: 'after' }
+                );
+                const sng = { ...(cfg.sngineOptions || {}) };
+                const currentMap = resolveSocialLinksConfig(sng).social_links;
+                let list = Object.values(currentMap);
+
+                if (doAction === 'order') {
+                    const shownRaw = req.body.social_links || req.body['social_links[]'] || [];
+                    const shownIds = (Array.isArray(shownRaw) ? shownRaw : [shownRaw]).map((x) => String(x || '').trim()).filter(Boolean);
+                    const shownSet = new Set(shownIds);
+                    let orderIdx = 1;
+                    const reordered = [];
+                    for (const sid of shownIds) {
+                        if (currentMap[sid]) {
+                            reordered.push({ ...currentMap[sid], enabled: true, link_order: orderIdx++ });
+                        }
+                    }
+                    for (const item of list) {
+                        if (!shownSet.has(item.link_id)) {
+                            reordered.push({ ...item, enabled: false, link_order: orderIdx++ });
+                        }
+                    }
+                    sng.social_links_config = reordered;
+                    cfg.sngineOptions = sng;
+                    cfg.markModified('sngineOptions');
+                    await cfg.save();
+                    invalidateConfigCache();
+                    return res.json({ success: true, message: 'Social links order updated successfully.' });
+                }
+
+                const title = String(req.body.title || '').trim();
+                if (!title) return res.json({ error: true, message: 'Please enter a social link title.' });
+                const img = String(req.body.image || '').trim();
+                if (id && currentMap[id]) {
+                    list = list.map((it) => (it.link_id === String(id)
+                        ? { ...it, title, image: img || it.image, image_url: img || it.image_url }
+                        : it));
+                } else {
+                    const slugBase = title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `link_${Date.now()}`;
+                    const uniqueId = currentMap[slugBase] ? `${slugBase}_${Date.now().toString(36).slice(-3)}` : slugBase;
+                    list.push({
+                        link_id: uniqueId,
+                        title,
+                        icon: '',
+                        image: img,
+                        image_url: img,
+                        is_default: false,
+                        enabled: true,
+                        link_order: list.length + 1,
+                    });
+                }
+                sng.social_links_config = list;
+                cfg.sngineOptions = sng;
+                cfg.markModified('sngineOptions');
+                await cfg.save();
+                invalidateConfigCache();
+                return res.json({ callback: 'window.location.reload();' });
+            }
 
             case 'pro':
             case 'packages': {
@@ -452,8 +545,27 @@ async function handleAdminAjax(req, res) {
                             chatEnabled: parseBool(req.body.user_chat_enabled),
                             newsletterEnabled: parseBool(req.body.user_newsletter_enabled),
                         };
+                    } else if (doAction === 'edit_social') {
+                        const incoming = (req.body.social && typeof req.body.social === 'object') ? req.body.social : req.body;
+                        const nextLinks = { ...(target.socialLinks || {}) };
+                        for (const [k, v] of Object.entries(incoming)) {
+                            if (k === '_csrf' || k === 'do' || k === 'id') continue;
+                            const cleanKey = k.startsWith('social[') ? k.slice(7, -1) : k;
+                            const urlVal = String(v ?? '').trim();
+                            if (!urlVal) {
+                                nextLinks[cleanKey] = '';
+                                continue;
+                            }
+                            const normalizedUrl = /^https?:\/\//i.test(urlVal) ? urlVal : `https://${urlVal}`;
+                            nextLinks[cleanKey] = normalizedUrl;
+                            if (cleanKey === 'x') nextLinks.twitter = normalizedUrl;
+                        }
+                        target.socialLinks = nextLinks;
+                        target.markModified('socialLinks');
                     }
                     await target.save();
+                    const { invalidateAuthCache } = require('../../middleware/auth');
+                    invalidateAuthCache(target._id);
                     return res.json({ success: true, message: 'User account updated successfully.' });
                 }
                 return res.json({ success: true, message: 'Updated.' });
@@ -984,15 +1096,87 @@ async function handleAdminAjax(req, res) {
             }
 
             case 'themes': {
+                const fs = require('fs');
+                const path = require('path');
                 const { invalidateConfigCache } = require('../../middleware/auth');
+                const coreLandings = ['nova', 'aurora', 'caelus', 'liquid', 'minimal', 'orbit', 'retro', 'studio', 'summit', 'terminal', 'vega'];
+                const validateThemeName = (rawName) => {
+                    const name = String(rawName || '').trim();
+                    if (!name || name.includes('..') || name.includes('/') || name.includes('\\') || !/^[A-Za-z0-9_-]+$/.test(name)) {
+                        return { ok: false, message: "Invalid theme folder name. Use letters, numbers, dashes or underscores only." };
+                    }
+                    const novaDir = path.resolve(__dirname, '..', '..', 'views', name);
+                    if (name === 'nova' || fs.existsSync(novaDir)) {
+                        return { ok: true, name };
+                    }
+                    return { ok: false, message: `Theme folder '${name}' was not found. Use 'nova' or add a valid theme folder first.` };
+                };
+
+                if (doAction === 'check') {
+                    const chk = validateThemeName(req.body.name);
+                    if (!chk.ok) return res.json({ error: true, message: chk.message });
+                    return res.json({ success: true, message: 'Theme path is correct' });
+                }
+
+                const themeTitle = String(req.body.title !== undefined ? req.body.title : 'Grovia Nova').trim();
+                if (!themeTitle) {
+                    return res.json({ error: true, message: 'You must enter the theme title' });
+                }
+                if (req.body.name !== undefined) {
+                    const chk = validateThemeName(req.body.name);
+                    if (!chk.ok) return res.json({ error: true, message: chk.message });
+                }
+
+                // Validate optional custom landing rows (mirrors PHP $validate_landings)
+                const extraLandings = [];
+                if (req.body.landings && typeof req.body.landings === 'object') {
+                    const seenSlugs = new Set();
+                    const rows = Array.isArray(req.body.landings) ? req.body.landings : Object.values(req.body.landings);
+                    for (const row of rows) {
+                        if (!row || typeof row !== 'object') continue;
+                        if (String(row.is_default) === '1' || String(row.is_core) === '1') continue;
+                        const slug = String(row.slug || '').trim().toLowerCase();
+                        const title = String(row.title || '').trim();
+                        if (!slug && !title) continue;
+                        if (!slug || !/^[a-z0-9_-]+$/.test(slug) || slug === 'default') {
+                            return res.json({ error: true, message: 'Landing slug should not contain spaces or special characters' });
+                        }
+                        if (coreLandings.includes(slug)) {
+                            return res.json({ error: true, message: 'This landing slug is reserved for a built-in landing' });
+                        }
+                        if (seenSlugs.has(slug)) {
+                            return res.json({ error: true, message: 'Duplicate landing slug is not allowed' });
+                        }
+                        if (!title) {
+                            return res.json({ error: true, message: 'You must enter the landing title' });
+                        }
+                        seenSlugs.add(slug);
+                        extraLandings.push({ slug, title, is_default: '0', is_core: false });
+                    }
+                }
+
                 const cfg = await PlatformConfig.findOneAndUpdate(
                     { key: 'global' },
                     { $setOnInsert: { key: 'global' } },
-                    { upsert: true, new: true }
+                    { upsert: true, returnDocument: 'after' }
                 );
                 const sng = { ...(cfg.sngineOptions || {}) };
-                if (req.body.landing) sng.landing = String(req.body.landing).trim().toLowerCase();
-                if (req.body.title) sng.theme_title = String(req.body.title).trim();
+                const rawReqLanding = String(req.body.landing || '').trim().toLowerCase();
+                const reqLanding = rawReqLanding === 'default' ? 'nova' : rawReqLanding;
+                if (reqLanding && (coreLandings.includes(reqLanding) || extraLandings.some((l) => l.slug === reqLanding))) {
+                    sng.landing = reqLanding;
+                }
+                if (req.body.show_landing_page !== undefined) {
+                    const showLanding = parseBool(req.body.show_landing_page);
+                    cfg.showLandingPage = showLanding;
+                    sng.newsfeed_public = !showLanding;
+                }
+                if (req.body.landings !== undefined) {
+                    sng.custom_landings = extraLandings;
+                }
+                sng.theme_title = themeTitle;
+                if (req.body.name) sng.theme_name = String(req.body.name).trim();
+
                 const boolFields = [
                     'fluid_design', 'system_theme_night_on', 'system_theme_mode_select',
                     'system_wallpaper_default', 'css_customized', 'themes_demo_enabled',
@@ -1000,8 +1184,9 @@ async function handleAdminAjax(req, res) {
                 ];
                 for (const key of boolFields) {
                     if (req.body[key] !== undefined) sng[key] = parseBool(req.body[key]);
-                    else if (doAction === 'edit') sng[key] = false;
+                    else if (doAction === 'edit' || doAction === 'add') sng[key] = false;
                 }
+
                 const strFields = [
                     'system_theme_icons', 'system_theme_fonts', 'system_wallpaper', 'css_custome_css',
                     'css_background', 'css_btn_primary', 'css_link_color', 'css_header', 'css_header_text',
@@ -1010,13 +1195,19 @@ async function handleAdminAjax(req, res) {
                     'css_header_search_night', 'css_header_search_color_night', 'css_header_icons_night', 'css_main_icons_night', 'css_action_icons_night',
                 ];
                 for (const key of strFields) {
-                    if (req.body[key] !== undefined) sng[key] = String(req.body[key] || '');
+                    if (req.body[key] !== undefined) sng[key] = String(req.body[key] ?? '');
                 }
+                if (sng.system_theme_icons && sng.system_theme_icons !== 'svg') sng.system_theme_icons = 'tabler';
+                if (sng.system_theme_fonts && sng.system_theme_fonts !== 'local') sng.system_theme_fonts = 'google';
+
                 const listFields = ['bottom_bar', 'sidebar', 'sidebar_more', 'explore', 'explore_hidden'];
                 for (const key of listFields) {
                     const val = req.body[key] !== undefined ? req.body[key] : req.body[`${key}[]`];
                     if (val !== undefined) {
-                        sng[key] = Array.isArray(val) ? val.filter(Boolean).join(',') : String(val || '');
+                        sng[key] = (Array.isArray(val) ? val : String(val || '').split(','))
+                            .map((x) => String(x || '').trim())
+                            .filter(Boolean)
+                            .join(',');
                     }
                 }
                 if (sng.system_theme_night_on !== undefined) {
@@ -1026,7 +1217,19 @@ async function handleAdminAjax(req, res) {
                 cfg.markModified('sngineOptions');
                 await cfg.save();
                 invalidateConfigCache();
-                return res.json({ success: true, message: 'Theme & landing template settings saved successfully!' });
+
+                await AuditLog.create({
+                    actorId: req.user._id,
+                    action: 'admin.themes.update',
+                    targetType: 'PlatformConfig',
+                    targetId: cfg._id,
+                    details: { doAction, landing: sng.landing || 'nova', title: sng.theme_title },
+                }).catch(() => {});
+
+                if (doAction === 'add') {
+                    return res.json({ callback: 'window.location = "/admincp/themes";' });
+                }
+                return res.json({ success: true, message: 'Theme info have been updated' });
             }
 
             case 'newsletter':

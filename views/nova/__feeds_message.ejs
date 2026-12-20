@@ -14,7 +14,7 @@
         </a>
       </div>
     <% } %>
-    <div class="conversation-body flex min-w-0 max-w-[75%] in-[.chat-widget]:max-w-full flex-col gap-1 <% if (L.is_mine) { %>items-end<% } else { %>items-start<% } %> <% if (L.system?.["chat_translation_enabled"] && !is_empty(L.message?.["message"])) { %>js_chat-translator<% } %>">
+    <div class="conversation-body flex min-w-0 max-w-[75%] in-[.chat-widget]:max-w-full flex-col gap-1 <% if (L.is_mine) { %>items-end<% } else { %>items-start<% } %> <% if (L.system?.["chat_translation_enabled"] && !is_empty(L.message?.["message"]) && L.message?.["can_translate"] !== false) { %>js_chat-translator<% } %>">
       <% if (L.message?.["reply"]) { %>
         <button type="button" class="js_chat-reply-jump -mb-3 flex min-w-0 max-w-64 items-stretch gap-2.5 rounded-xl bg-base-200/70 pt-1.5 pb-4 ps-2 pe-3 text-start transition-colors hover:bg-base-200 <% if (L.is_mine) { %>ms-auto<% } %>" data-id="<%- (L.message?.["reply"]?.["message_id"]) ?? '' %>">
           <span class="w-0.5 shrink-0 rounded-full bg-primary" aria-hidden="true"></span>
@@ -233,7 +233,7 @@
       </div>
       <!-- message time + paid badge -->
 
-      <% if (L.system?.["chat_translation_enabled"] && !is_empty(L.message?.["message"])) { %>
+      <% if (L.system?.["chat_translation_enabled"] && !is_empty(L.message?.["message"]) && L.message?.["can_translate"] !== false) { %>
         <!-- message translation -->
         <div class="translate cursor-pointer px-1 text-[11px] font-medium text-primary hover:underline">
           <%- (__("Tap to translate")) ?? '' %>

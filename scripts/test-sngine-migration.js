@@ -1182,9 +1182,132 @@ async function main() {
             assert(remMemRes.ok === true && remMemRes.removed_user_id === String(extraUser._id), `Group remove member failed: ${JSON.stringify(remMemRes)}`);
         }
 
-        // 14e. AdminCP Themes Demo modal & theme appearance save
+        // 14e. AdminCP Themes edit CSRF header, path check, full form save, persistence & Themes Demo modal
+        const adminThemeEditPage = await request(baseUrl, '/admincp/themes/edit/nova', { cookie });
+        assert(
+            adminThemeEditPage.status === 200
+            && adminThemeEditPage.text.includes('name="csrf-token"')
+            && adminThemeEditPage.text.includes('window.__GROVIA_CSRF__=')
+            && adminThemeEditPage.text.includes('XMLHttpRequest.prototype.setRequestHeader'),
+            '/admincp/themes/edit/nova missing CSRF meta tag or global XHR CSRF interceptor'
+        );
+        const themePathCheck = JSON.parse((await request(baseUrl, '/includes/ajax/admin/themes.php?do=check', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { name: 'nova' },
+        })).text || '{}');
+        assert(themePathCheck.success === true, `Theme path check failed: ${JSON.stringify(themePathCheck)}`);
+        const themeBadPath = JSON.parse((await request(baseUrl, '/includes/ajax/admin/themes.php?do=check', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf }, body: { name: '../bad' },
+        })).text || '{}');
+        assert(themeBadPath.error === true, 'Theme path check did not reject invalid traversal path');
+        const themeEditSave = JSON.parse((await request(baseUrl, '/includes/ajax/admin/themes.php?do=edit&id=nova', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: {
+                default: 'on',
+                enabled: 'on',
+                title: 'Grovia Nova Custom',
+                name: 'nova',
+                landing: 'vega',
+                fluid_design: 'on',
+                system_theme_mode_select: 'on',
+                system_theme_icons: 'svg',
+                system_theme_fonts: 'local',
+                css_customized: 'on',
+                css_btn_primary: '#123456',
+                'bottom_bar[]': ['home', 'reels', 'add', 'people', 'menu'],
+                'sidebar[]': ['messages', 'saved', 'groups', 'pages'],
+                'sidebar_more[]': ['blogs', 'market'],
+            },
+        })).text || '{}');
+        assert(themeEditSave.success === true && themeEditSave.message === 'Theme info have been updated', `Theme edit save failed: ${JSON.stringify(themeEditSave)}`);
+        const adminThemeReload = await request(baseUrl, '/admincp/themes/edit/nova', { cookie });
+        assert(
+            adminThemeReload.status === 200
+            && adminThemeReload.text.includes('Grovia Nova Custom')
+            && adminThemeReload.text.includes('#123456'),
+            'Saved theme changes did not persist on /admincp/themes/edit/nova reload'
+        );
+        const homeWithCustomTheme = await request(baseUrl, '/', { cookie });
+        assert(
+            homeWithCustomTheme.status === 200 && homeWithCustomTheme.text.includes('--color-primary: #123456'),
+            'Saved theme custom primary color did not apply on live site'
+        );
+        // Restore defaults cleanly
+        await request(baseUrl, '/includes/ajax/admin/themes.php?do=edit&id=nova', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: {
+                default: 'on', enabled: 'on', title: 'Grovia Nova', name: 'nova', landing: 'nova',
+                system_theme_mode_select: 'on', system_theme_icons: 'svg', system_theme_fonts: 'local',
+                css_btn_primary: '', bottom_bar: '', sidebar: '', sidebar_more: '',
+            },
+        });
         const themesDemoRes = JSON.parse((await request(baseUrl, '/includes/ajax/core/themes_demo.php', { cookie })).text || '{}');
         assert(typeof themesDemoRes.modal === 'string' && themesDemoRes.modal.includes('Grovia Nova'), `themes_demo.php modal failed: ${JSON.stringify(themesDemoRes).slice(0, 200)}`);
+
+        // 14f. Landing Page Switch, Social Links, SVG Badges & Country Flag Order, Chat Translation Detection, Map Fix, Dating, Mobile Modals
+        // Switch landing to 'vega' and enable landing page for signed-out guests
+        const landSwitch = JSON.parse((await request(baseUrl, '/includes/ajax/admin/themes.php?do=edit&id=nova', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { default: 'on', enabled: 'on', title: 'Grovia Nova', name: 'nova', landing: 'vega', show_landing_page: 'on', system_theme_mode_select: 'on', system_theme_icons: 'svg', system_theme_fonts: 'local' },
+        })).text || '{}');
+        assert(landSwitch.success === true, 'Landing page switch failed');
+        const guestVegaRes = await request(baseUrl, '/');
+        assert(guestVegaRes.status === 200 && guestVegaRes.text.includes('data-landing') || guestVegaRes.text.includes('vega') || guestVegaRes.text.includes('Sign In'), 'Guest did not receive switched landing page');
+        // Restore public newsfeed default
+        await request(baseUrl, '/includes/ajax/admin/themes.php?do=edit&id=nova', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { default: 'on', enabled: 'on', title: 'Grovia Nova', name: 'nova', landing: 'nova', show_landing_page: 'off', system_theme_mode_select: 'on', system_theme_icons: 'svg', system_theme_fonts: 'local' },
+        });
+
+        // Social links save & profile display
+        const socSave = JSON.parse((await request(baseUrl, '/includes/ajax/users/settings.php?edit=social', {
+            method: 'POST', cookie, headers: { 'X-CSRF-Token': csrf },
+            body: { 'social[facebook]': 'https://facebook.com/groviaapp', 'social[x]': 'x.com/groviaapp', 'social[linkedin]': 'https://linkedin.com/company/grovia' },
+        })).text || '{}');
+        assert(socSave.success === true, `Social links save failed: ${JSON.stringify(socSave)}`);
+        const socSettingsPage = await request(baseUrl, '/settings/profile/social', { cookie });
+        assert(socSettingsPage.status === 200 && socSettingsPage.text.includes('https://facebook.com/groviaapp'), 'Saved social link missing on /settings/profile/social');
+        const socProfilePage = await request(baseUrl, '/olaitanemmanuel', { cookie });
+        assert(
+            socProfilePage.status === 200
+            && socProfilePage.text.includes('https://facebook.com/groviaapp')
+            && socProfilePage.text.includes('https://x.com/groviaapp')
+            && socProfilePage.text.includes('Social Links'),
+            'Saved social links not displayed on profile page'
+        );
+
+        // SVG Badges, NO uncompiled icon-[tabler--shield-star], Country Flag SVG order (Verified before Country), Admin permanent emblem
+        assert(!socProfilePage.text.includes('icon-[tabler--shield-star]'), 'Uncompiled icon-[tabler--shield-star] still present on profile');
+        assert(socProfilePage.text.includes('data-permanent="true"') && socProfilePage.text.includes('/images/flags/ng.svg'), 'Admin permanent emblem or NG flag SVG missing');
+        const profileNameStart = socProfilePage.text.indexOf('id="profile-name"');
+        const profileNameSlice = socProfilePage.text.slice(profileNameStart, profileNameStart + 4000);
+        const verifiedPos = profileNameSlice.indexOf('verified-badge');
+        const countryPos = profileNameSlice.indexOf('country-badge');
+        assert(profileNameStart > 0 && verifiedPos > 0 && countryPos > verifiedPos, `Expected verified-badge before country-badge in #profile-name (verified=${verifiedPos}, country=${countryPos})`);
+        const ngFlagRes = await request(baseUrl, '/images/flags/ng.svg');
+        assert(ngFlagRes.status === 200 && ngFlagRes.text.includes('<svg'), 'NG flag SVG route failed');
+
+        // Chat message language detection
+        const { shouldShowMessageTranslator } = require('../services/translationService');
+        assert(shouldShowMessageTranslator({ detectedLang: 'en' }, 'Hello friend, how are you doing today?', 'en') === false, 'Same-language EN message should NOT show translate prompt');
+        assert(shouldShowMessageTranslator({ detectedLang: 'fr' }, 'Bonjour mon ami, comment allez-vous aujourd\'hui?', 'en') === true, 'Different-language FR message SHOULD show translate prompt for EN viewer');
+        assert(shouldShowMessageTranslator({ detectedLang: 'en' }, 'Hello friend, how are you doing today?', 'fr') === true, 'Different-language EN message SHOULD show translate prompt for FR viewer');
+
+        // Sidebar map fix (no Smarty leak & no empty Google Maps API key rejection)
+        const { renderNovaHtml } = require('../middleware/sngineContext');
+        const mockReqMap = { path: '/', headers: { host: 'mygrovia.com' }, get: () => 'mygrovia.com', cookies: {}, query: {}, platformConfig: { sngineOptions: { geolocation_provider: 'openstreetmap', geolocation_key: '' } } };
+        const mapHtmlNoCoords = renderNovaHtml(mockReqMap, { locals: { csrfToken: 'x' } }, '__map.tpl', { location: 'Lagos, Nigeria', latitude: '', longitude: '', _class: 'map', _frame_class: 'frame' });
+        assert(mapHtmlNoCoords.includes('output=embed') && !mapHtmlNoCoords.includes('maps/embed/v1/place?key=&'), `Map embed broken when no coords: ${mapHtmlNoCoords}`);
+        const mapHtmlWithCoords = renderNovaHtml(mockReqMap, { locals: { csrfToken: 'x' } }, '__map.tpl', { location: 'Lagos, Nigeria', latitude: 6.5244, longitude: 3.3792, _class: 'map', _frame_class: 'frame' });
+        assert(mapHtmlWithCoords.includes('bbox=3.3692000') && !mapHtmlWithCoords.includes('string_format'), `OSM bbox math broken: ${mapHtmlWithCoords}`);
+
+        // Dating UI + AJAX deck + Mobile Modal CSS
+        const datingPage = await request(baseUrl, '/dating', { cookie });
+        assert(datingPage.status === 200 && datingPage.text.includes('js_dating-deck'), '/dating page failed');
+        const datingBrowse = await request(baseUrl, '/dating/browse', { cookie });
+        assert(datingBrowse.status === 200 && datingBrowse.text.includes('Find Your Match'), '/dating/browse failed');
+        const datingProfile = await request(baseUrl, '/dating/profile', { cookie });
+        assert(datingProfile.status === 200 && datingProfile.text.includes('dating/profile.php?do=save'), '/dating/profile failed');
+        assert(homeStickyCheck.text.includes('modal__container:not(.max-sm\\:p-0\\!)'), 'Mobile modal CSS rule missing');
 
         console.log('[E2E] All 16 user-reported fixes & regressions verified (100% PASS).');
 

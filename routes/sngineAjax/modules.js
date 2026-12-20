@@ -120,6 +120,15 @@ async function handleModulesAjax(req, res) {
                         if (body.location !== undefined) page.location = String(body.location).trim();
                         if (body.country || body['country[]']) page.country = await resolveCountryName(body.country || body['country[]']);
                         if (body.language) page.locale = await resolveLanguageName(body.language);
+                        if (body.social && typeof body.social === 'object') {
+                            const nextSocial = { ...(page.socialLinks || {}) };
+                            for (const [k, v] of Object.entries(body.social)) {
+                                const val = String(v ?? '').trim();
+                                nextSocial[k] = (!val || /^https?:\/\//i.test(val)) ? val : `https://${val}`;
+                            }
+                            page.socialLinks = nextSocial;
+                            page.markModified('socialLinks');
+                        }
                         await page.save();
                         return res.json({ success: true, message: 'Page settings updated successfully!' });
                     }

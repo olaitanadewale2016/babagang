@@ -116,27 +116,33 @@ function isoToFlagEmoji(isoCode) {
 }
 
 function resolveCountryBadge(countryRaw, locationRaw = '') {
+    const withUrl = (entry) => ({
+        ...entry,
+        flagUrl: `/images/flags/${/^[A-Z]{2}$/i.test(entry.code || '') ? String(entry.code).toLowerCase() : 'globe'}.svg`,
+        label: `${entry.flag} ${entry.name}`,
+    });
     const candidates = [String(countryRaw || '').trim(), String(locationRaw || '').trim()].filter(Boolean);
     for (const cand of candidates) {
         const direct = COUNTRY_BY_KEY.get(cand.toLowerCase());
-        if (direct) return { ...direct, label: `${direct.flag} ${direct.name}` };
+        if (direct) return withUrl(direct);
         const parts = cand.split(',').map((s) => s.trim()).filter(Boolean).reverse();
         for (const p of parts) {
             const hit = COUNTRY_BY_KEY.get(p.toLowerCase());
-            if (hit) return { ...hit, label: `${hit.flag} ${hit.name}` };
+            if (hit) return withUrl(hit);
         }
         for (const [name, code, flag] of COUNTRY_BADGE_CATALOG) {
             if (cand.toLowerCase().includes(name.toLowerCase())) {
-                return { name, code, flag, label: `${flag} ${name}` };
+                return withUrl({ name, code, flag });
             }
         }
     }
     if (countryRaw && typeof countryRaw === 'string' && countryRaw.trim() && !isOid(countryRaw.trim())) {
         const clean = countryRaw.trim();
-        const flag = /^[A-Z]{2}$/i.test(clean) ? isoToFlagEmoji(clean) : '🌍';
-        return { name: clean, code: clean.slice(0, 2).toUpperCase(), flag, label: `${flag} ${clean}` };
+        const isIso = /^[A-Z]{2}$/i.test(clean);
+        const flag = isIso ? isoToFlagEmoji(clean) : '🌍';
+        return withUrl({ name: clean, code: isIso ? clean.toUpperCase() : '', flag });
     }
-    return { name: 'Nigeria', code: 'NG', flag: '🇳🇬', label: '🇳🇬 Nigeria' };
+    return withUrl({ name: 'Nigeria', code: 'NG', flag: '🇳🇬' });
 }
 
 function resolveUserBadges(u) {
@@ -164,27 +170,97 @@ function resolveUserBadges(u) {
     const country = resolveCountryBadge(obj.country || obj.geo?.country || '', obj.location || '');
     const packageName = isPro ? (obj.packageName || (isAdmin ? 'Pro' : 'Grovia Pro')) : '';
 
+    // Ordered from Highest Authority (Admin: rank 100, permanent, never expires) -> Verified -> Country Flag -> Founder -> Pro -> Trusted -> Email Verified
     const badges = [];
     if (isAdmin) {
-        badges.push({ key: 'admin', label: 'Administrator', icon: 'icon-[tabler--shield-star]', tone: 'badge-error', description: 'Grovia Platform Administrator' });
+        badges.push({
+            key: 'admin',
+            label: 'Administrator',
+            svgIcon: 'admin_badge',
+            icon: 'icon-[tabler--shield-check]',
+            tone: 'badge-error',
+            rank: 100,
+            permanent: true,
+            expiresAt: null,
+            metaLabel: 'No Expiration',
+            description: 'Grovia Platform Administrator · Highest Authority Emblem (No Expiration)',
+        });
     } else if (isModerator) {
-        badges.push({ key: 'moderator', label: 'Moderator', icon: 'icon-[tabler--shield-check]', tone: 'badge-secondary', description: 'Grovia Community Moderator' });
-    }
-    if (isFounder) {
-        badges.push({ key: 'founder', label: 'Founding Member', icon: 'icon-[tabler--crown]', tone: 'badge-warning', description: 'Grovia Founding Member' });
-    }
-    if (isTrusted) {
-        badges.push({ key: 'trusted', label: 'Trusted Member', icon: 'icon-[tabler--rosette-discount-check]', tone: 'badge-success', description: 'Trusted Community Member' });
-    }
-    if (isPro) {
-        badges.push({ key: 'pro', label: 'Pro Member', icon: 'icon-[tabler--bolt]', tone: 'badge-primary', description: 'Grovia Pro Member' });
+        badges.push({
+            key: 'moderator',
+            label: 'Moderator',
+            svgIcon: 'moderator_badge',
+            icon: 'icon-[tabler--shield-check]',
+            tone: 'badge-secondary',
+            rank: 85,
+            permanent: false,
+            description: 'Grovia Community Moderator',
+        });
     }
     if (isVerified) {
-        badges.push({ key: 'verified', label: 'Verified', icon: 'icon-[tabler--discount-check-filled]', tone: 'badge-info', description: 'Verified Account' });
+        badges.push({
+            key: 'verified',
+            label: 'Verified User',
+            svgIcon: 'verified_badge',
+            icon: 'icon-[tabler--circle-check-filled]',
+            tone: 'badge-info',
+            rank: 80,
+            description: 'Verified Account',
+        });
     }
-    badges.push({ key: 'country', label: country.name, flag: country.flag, code: country.code, tone: 'badge-neutral', description: `Member from ${country.name}` });
+    badges.push({
+        key: 'country',
+        label: country.name,
+        flag: country.flag,
+        flagUrl: country.flagUrl,
+        code: country.code,
+        tone: 'badge-neutral',
+        rank: 75,
+        description: `Member from ${country.name}`,
+    });
+    if (isFounder) {
+        badges.push({
+            key: 'founder',
+            label: 'Founding Member',
+            svgIcon: 'founder_badge',
+            icon: 'icon-[tabler--crown]',
+            tone: 'badge-warning',
+            rank: 70,
+            description: 'Grovia Founding Member',
+        });
+    }
+    if (isPro) {
+        badges.push({
+            key: 'pro',
+            label: 'Pro Member',
+            svgIcon: 'pro_badge',
+            icon: 'icon-[tabler--bolt-filled]',
+            tone: 'badge-primary',
+            rank: 65,
+            description: 'Grovia Pro Member',
+        });
+    }
+    if (isTrusted) {
+        badges.push({
+            key: 'trusted',
+            label: 'Trusted Member',
+            svgIcon: 'trusted_badge',
+            icon: 'icon-[tabler--rosette-discount-check-filled]',
+            tone: 'badge-success',
+            rank: 60,
+            description: 'Trusted Community Member',
+        });
+    }
     if (isEmailVerified) {
-        badges.push({ key: 'email_verified', label: 'Email Verified', icon: 'icon-[tabler--mail-check]', tone: 'badge-info', description: 'Email Address Verified' });
+        badges.push({
+            key: 'email_verified',
+            label: 'Email Verified',
+            svgIcon: 'email_verified_badge',
+            icon: 'icon-[tabler--mail-check]',
+            tone: 'badge-info',
+            rank: 50,
+            description: 'Email Address Verified',
+        });
     }
 
     return {
@@ -317,6 +393,7 @@ function toSngineUser(u, opts = {}) {
         user_spam_status: b.spamStatus,
         user_country: b.country.name,
         user_country_flag: b.country.flag,
+        user_country_flag_url: b.country.flagUrl,
         user_country_code: b.country.code,
         user_country_badge: b.country,
         user_badges: b.badges,
@@ -337,7 +414,14 @@ function toSngineUser(u, opts = {}) {
         user_relationship: u.relationshipStatus || '',
         user_birthdate: u.privacyPrefs?.hideBirthday ? '' : (u.birthday ? new Date(u.birthday).toISOString().slice(0, 10) : ''),
         user_website: u.website || '',
-        social_links: u.socialLinks || null,
+        social_links: (() => {
+            try {
+                const { formatEntitySocialLinks } = require('../middleware/sngineContext');
+                return formatEntitySocialLinks(u.socialLinks, opts.sngineOptions);
+            } catch {
+                return null;
+            }
+        })(),
         user_privacy_work: 'public',
         user_privacy_location: 'public',
         user_privacy_education: 'public',
@@ -409,6 +493,7 @@ function buildAuthorBase(author, docId, createdAt, extra = {}, viewerId = null, 
         post_author_founder: b.isFounder,
         post_author_trusted: b.isTrusted,
         post_author_country_flag: b.country.flag,
+        post_author_country_code: b.country.code,
         post_author_country_name: b.country.name,
         time: createdAt ? new Date(createdAt).toISOString() : new Date().toISOString(),
         privacy: 'public',
@@ -651,6 +736,7 @@ function toSngineComment(c, viewerId, stickers = null, reactionCtx = null) {
         author_founder: cb.isFounder,
         author_trusted: cb.isTrusted,
         author_country_flag: cb.country.flag,
+        author_country_code: cb.country.code,
         author_country_name: cb.country.name,
         text: decodeStickersInHtml(c.content || '', { stickers }),
         text_plain: c.content || '',
@@ -777,6 +863,7 @@ function toSnginePost(p, ctx = {}) {
         post_author_founder: ab.isFounder,
         post_author_trusted: ab.isTrusted,
         post_author_country_flag: ab.country.flag,
+        post_author_country_code: ab.country.code,
         post_author_country_name: ab.country.name,
         i_follow_author: Boolean(!viewerId || viewerId === authorIdStr || (ctx.followingSet && ctx.followingSet.has(authorIdStr))),
         author_story: hasStory ? (hasUnviewedStory ? 'unseen' : 'seen') : '',

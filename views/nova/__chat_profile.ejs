@@ -124,20 +124,20 @@
           <% if (L._profile?.["user_verified"]) { %>
             <%- _inc("__badge.tpl", { "_badge": ("verified"), "_badge_type": ("user"), "_badge_size": (16) }) %>
           <% } %>
-          <% if (L._profile?.["user_subscribed"]) { %>
-            <%- _inc("__badge.tpl", { "_badge": ("pro"), "_badge_package": (L._profile?.["package_name"]), "_badge_size": (16) }) %>
+          <% if (L._profile?.["user_country"] || L._profile?.["user_country_flag"]) { %>
+            <%- _inc("__badge.tpl", { "_badge": ("country"), "_badge_flag": (L._profile?.["user_country_flag"]), "_badge_country_code": (L._profile?.["user_country_code"]), "_badge_country_name": (L._profile?.["user_country"]), "_badge_size": (16) }) %>
           <% } %>
           <% if (L._profile?.["user_is_admin"]) { %>
             <%- _inc("__badge.tpl", { "_badge": ("admin"), "_badge_size": (16) }) %>
+          <% } %>
+          <% if (L._profile?.["user_subscribed"]) { %>
+            <%- _inc("__badge.tpl", { "_badge": ("pro"), "_badge_package": (L._profile?.["package_name"]), "_badge_size": (16) }) %>
           <% } %>
           <% if (L._profile?.["user_is_founder"]) { %>
             <%- _inc("__badge.tpl", { "_badge": ("founder"), "_badge_size": (16) }) %>
           <% } %>
           <% if (L._profile?.["user_trusted"]) { %>
             <%- _inc("__badge.tpl", { "_badge": ("trusted"), "_badge_size": (16) }) %>
-          <% } %>
-          <% if (L._profile?.["user_country_flag"]) { %>
-            <%- _inc("__badge.tpl", { "_badge": ("country"), "_badge_flag": (L._profile?.["user_country_flag"]), "_badge_country_name": (L._profile?.["user_country"]) }) %>
           <% } %>
         </div>
         <span class="text-xs text-base-content/60">

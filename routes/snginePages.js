@@ -114,6 +114,14 @@ function mapPageDoc(p, likedSet, viewerId) {
         page_country: p.country || 'Nigeria',
         page_website: p.websiteUrl || '',
         page_phone: p.phone || '',
+        social_links: (() => {
+            try {
+                const { formatEntitySocialLinks } = require('../middleware/sngineContext');
+                return formatEntitySocialLinks(p.socialLinks);
+            } catch {
+                return null;
+            }
+        })(),
         page_admin: p.ownerId ? String(p.ownerId) : '',
         page_admins_count: 1,
         page_messages_enabled: true,
@@ -2277,9 +2285,23 @@ router.get(['/dating', '/dating/:view'], requireAuth, async (req, res, next) => 
 
         const datingInterests = interestDocs.map((it) => ({
             interest_id: String(it._id),
-            icon: it.icon || '✨',
+            icon: it.image || it.icon || '✨',
             title: it.name,
         }));
+        const interestMap = new Map();
+        for (const it of datingInterests) {
+            interestMap.set(it.interest_id, it);
+            interestMap.set(it.title.toLowerCase(), it);
+        }
+        const myInterestArr = Array.isArray(myProfileDoc?.interests) ? myProfileDoc.interests.map(String) : [];
+        const myInterestSet = new Set(myInterestArr);
+        const myPhotos = Array.isArray(myProfileDoc?.photos) && myProfileDoc.photos.length
+            ? myProfileDoc.photos.map((ph) => ({
+                photo_id: String(ph._id || ''),
+                url: ph.url || req.user.avatarUrl || '/images/avatar/placeholder.jpg',
+                status: 'approved',
+            }))
+            : null;
 
         const myProfile = {
             status: myProfileDoc?.active !== false ? 'active' : 'paused',
@@ -2290,12 +2312,13 @@ router.get(['/dating', '/dating/:view'], requireAuth, async (req, res, next) => 
             max_age: myProfileDoc?.maxAge || 45,
             max_distance: myProfileDoc?.maxDistanceKm || 100,
             birthdate: req.user.birthday ? new Date(req.user.birthday).toISOString().slice(0, 10) : '1999-05-15',
-            interests: myProfileDoc?.interests || [],
-            show_genders: myProfileDoc?.lookingFor || 'all',
+            interests: myInterestArr,
+            show_genders: Array.isArray(myProfileDoc?.lookingFor) ? myProfileDoc.lookingFor : (myProfileDoc?.lookingFor && myProfileDoc.lookingFor !== 'all' ? [myProfileDoc.lookingFor] : []),
             hide_from_friends: false,
             hide_age: false,
             hide_distance: false,
             incognito: false,
+            latitude: null,
         };
 
         const members = candidateDocs.filter((p) => p.userId).map((p) => {
@@ -2303,20 +2326,44 @@ router.get(['/dating', '/dating/:view'], requireAuth, async (req, res, next) => 
             const fullName = `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.username;
             const bYear = u.birthday ? new Date(u.birthday).getFullYear() : 1998;
             const age = Math.max(18, Math.min(60, new Date().getFullYear() - bYear));
-            const pic = (p.photos && p.photos[0] && p.photos[0].url) || u.avatarUrl || '/images/avatar/placeholder.jpg';
+            const photoUrls = Array.isArray(p.photos) && p.photos.length
+                ? p.photos.map((ph) => (typeof ph === 'string' ? ph : ph.url)).filter(Boolean)
+                : [u.avatarUrl || '/images/avatar/placeholder.jpg'];
+            const mappedInterests = (p.interests || []).slice(0, 6).map((item) => {
+                const key = String(item);
+                const meta = interestMap.get(key) || interestMap.get(key.toLowerCase());
+                return {
+                    interest_id: meta ? meta.interest_id : key,
+                    icon: meta ? meta.icon : '✨',
+                    title: meta ? meta.title : key,
+                    shared: myInterestSet.has(key) || (meta ? myInterestSet.has(meta.interest_id) : false),
+                };
+            });
+            const sharedCount = mappedInterests.filter((i) => i.shared).length;
+            const matchScore = Math.min(99, Math.max(62, 68 + sharedCount * 8));
             return {
                 user_id: String(u._id),
                 user_name: u.username,
+                name: u.firstName || fullName,
+                fullname: fullName,
                 user_fullname: fullName,
                 user_firstname: u.firstName || fullName,
-                user_picture: pic,
+                picture: photoUrls[0],
+                photo: photoUrls[0],
+                user_picture: photoUrls[0],
+                verified: Boolean(u.isVerifiedBadge),
                 user_verified: Boolean(u.isVerifiedBadge),
+                online: true,
                 age,
+                gender_name: u.gender || '',
                 city: p.city || u.location || 'Lagos',
                 bio: p.bio || u.bio || u.headline || '',
-                photos: (p.photos || []).map((ph) => ({ source: ph.url || pic })),
-                interests: (p.interests || []).slice(0, 5),
+                photos: photoUrls,
+                interests: mappedInterests,
+                shared: sharedCount,
+                match: matchScore,
                 distance: 12,
+                time: p.updatedAt ? new Date(p.updatedAt).toISOString() : new Date().toISOString(),
             };
         });
 
@@ -2328,21 +2375,32 @@ router.get(['/dating', '/dating/:view'], requireAuth, async (req, res, next) => 
             view,
             dating_ready: true,
             dating_profile: myProfile,
+            dating_photos: myPhotos,
             dating_interests: datingInterests,
+            profile_interests: myInterestArr,
+            dating_balance: {
+                super_likes: myProfileDoc?.superLikesCount ?? 5,
+                boosts: 1,
+                boosted: false,
+                swipes_left: 50,
+                unlimited: req.user.planTier === 'pro' || req.user.role === 'admin' || req.user.role === 'super_admin',
+            },
             genders,
             countries,
             filters: {
-                gender: String(req.query.gender || 'any'),
+                gender: String(req.query.gender || ''),
                 min_age: Number(req.query.min_age || myProfile.min_age),
                 max_age: Number(req.query.max_age || myProfile.max_age),
                 distance: Number(req.query.distance || myProfile.max_distance),
                 city: String(req.query.city || ''),
                 interest: String(req.query.interest || ''),
             },
+            cards: members.length ? members : null,
             members: members.length ? members : null,
             matches: matches.length ? matches : null,
             dating_likes_count: 0,
             can_see_likes: true,
+            can_use_incognito: true,
             dating_upgrade: false,
             dating_paid: false,
             page_title: 'Dating — Grovia',
@@ -2556,10 +2614,13 @@ router.get(['/settings', '/settings/:view', '/settings/:view/:sub_view'], requir
             ProPackage.find({ active: true }).sort({ order: 1 }).lean(),
         ]);
         const myPkg = packages.find((p) => req.user.packageId && String(p._id) === String(req.user.packageId)) || null;
+        const { extractSocialLinksValues } = require('../middleware/sngineContext');
+        const socialLinksValues = extractSocialLinksValues(req.user.socialLinks, req.platformConfig?.sngineOptions);
         return res.renderNova('settings.tpl', {
             page: 'settings',
             view,
             sub_view: subView,
+            social_links_values: socialLinksValues,
             countries,
             genders,
             sessions: sessions.map((s) => ({ session_id: String(s._id), user_browser: s.userAgent || 'Browser', user_os: s.device || 'Web', user_ip: s.ip || '', session_date: s.lastSeenAt ? new Date(s.lastSeenAt).toISOString() : '' })),

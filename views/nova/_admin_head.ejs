@@ -6,6 +6,9 @@
 
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="<%- L.csrfToken || '' %>">
+    <meta name="current-user-id" content="<%- L.user?._data?.user_id || '' %>">
+    <script>(function(){var t=<%- JSON.stringify(L.csrfToken || "") %>;window.__GROVIA_CSRF__=t;if(!t)return;var oOpen=XMLHttpRequest.prototype.open,oSet=XMLHttpRequest.prototype.setRequestHeader,oSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__gm=m;this.__gu=u;this.__ghCsrf=false;return oOpen.apply(this,arguments);};XMLHttpRequest.prototype.setRequestHeader=function(k,v){var kl=String(k||"").toLowerCase();if(kl==="x-csrf-token"){if(this.__ghCsrf)return;this.__ghCsrf=true;}return oSet.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){try{var s=this;if(!s.__ghCsrf&&s.__gm&&!/^(GET|HEAD|OPTIONS)$/i.test(s.__gm)&&(!s.__gu||s.__gu.indexOf("http")!==0||s.__gu.indexOf(location.origin)===0)){s.setRequestHeader("X-CSRF-Token",t);}}catch(e){}return oSend.apply(this,arguments);};})();</script>
     <meta name="generator" content="Grovia">
     <meta name="version" content="<%- (L.system?.["system_version"]) ?? '' %>">
 

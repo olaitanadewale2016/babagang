@@ -3,15 +3,85 @@ const { normalizeLanguage, resolveLanguageMeta } = require('../config/i18n');
 const memCache = new Map();
 const MAX_CACHE_ENTRIES = 1500;
 
-const FRENCH_MARKERS_RE = /\b(bonjour|salut|bonsoir|merci|beaucoup|comment|allez|vous|nous|avec|pour|dans|cette|sont|suis|etre|être|avoir|maison|ami|amis|demain|aujourd'hui|maintenant|toujours|très|bien|faire|fait|quel|quelle|qui|que|quoi|où|est-ce|parce|francais|français|événement|bienvenue|bonne|journée|publication|partager|nouvelle)\b|[àâäçéèêëîïôöùûüÿœæ]/i;
-const ENGLISH_MARKERS_RE = /\b(the|and|for|with|this|that|from|you|are|was|were|have|has|will|would|could|should|what|where|when|how|hello|thanks|thank|please|friends|today|tomorrow|great|good|looking|sharing|meeting|community|welcome)\b/i;
+const LANG_RULES = [
+    { code: 'ar', script: /[\u0600-\u06FF]/ },
+    { code: 'ru', script: /[\u0400-\u04FF]/ },
+    { code: 'zh', script: /[\u4E00-\u9FFF]/ },
+    { code: 'ja', script: /[\u3040-\u30FF]/ },
+    { code: 'ko', script: /[\uAC00-\uD7AF]/ },
+    { code: 'hi', script: /[\u0900-\u097F]/ },
+    { code: 'bn', script: /[\u0980-\u09FF]/ },
+    { code: 'el', script: /[\u0370-\u03FF]/ },
+    { code: 'fr', re: /\b(bonjour|salut|bonsoir|merci|beaucoup|comment|allez|vous|nous|avec|pour|dans|cette|sont|suis|etre|être|avoir|maison|ami|amis|demain|aujourd'hui|maintenant|toujours|très|bien|faire|fait|quel|quelle|qui|que|quoi|où|est-ce|parce|francais|français|événement|bienvenue|bonne|journée|publication|partager|nouvelle|ça|c'est|j'ai)\b|[àâçéèêëîïôùûüÿœæ]/i },
+    { code: 'es', re: /\b(hola|gracias|buenos|buenas|días|tardes|noches|cómo|como|estás|estas|amigo|amigos|para|pero|porque|cuando|donde|dónde|qué|quién|nosotros|ustedes|también|siempre|muy|hacer|tengo|tiene|vamos)\b|[¿¡ñáéíóú]/i },
+    { code: 'pt', re: /\b(olá|ola|obrigado|obrigada|bom|boa|tarde|noite|como|você|voce|vocês|nós|para|com|isso|está|estou|muito|também|sempre|fazer|tenho|nosso|amigos)\b|[ãõç]/i },
+    { code: 'de', re: /\b(hallo|guten|morgen|abend|danke|bitte|wie|geht|ihnen|dir|wir|ihr|mit|für|und|nicht|auch|sehr|heute|morgen|freund|freunde|machen|haben)\b|[äöüß]/i },
+    { code: 'it', re: /\b(ciao|grazie|buongiorno|buonasera|come|stai|state|molto|anche|sempre|questo|questa|sono|siamo|avere|fare|amici|oggi|domani|perché)\b/i },
+    { code: 'tr', re: /\b(merhaba|teşekkür|tesekkur|nasılsın|nasilsin|güzel|iyi|günler|evet|hayır|için|ama|çok|bugün|yarın|arkadaş)\b|[ğışçöü]/i },
+    { code: 'nl', re: /\b(hallo|bedankt|dank|goedemorgen|hoe|gaat|het|met|jou|wij|voor|niet|ook|zeer|vandaag|morgen|vrienden)\b/i },
+    { code: 'sw', re: /\b(habari|asante|karibu|rafiki|mzuri|sana|leo|kesho|ndiyo|hapana|tafadhali|shikamoo|mambo|poa|kweli)\b/i },
+    { code: 'yo', re: /\b(bawo|ẹnlẹ|ekaro|ekaasan|ekaale|ese|ore|dara|pupo|oni|ola|jowo|kilode)\b|[ẹọṣ]/i },
+    { code: 'en', re: /\b(the|and|for|with|this|that|from|you|your|are|was|were|have|has|had|will|would|could|should|what|where|when|how|hello|hey|hi|thanks|thank|please|friend|friends|today|tomorrow|great|good|nice|awesome|looking|sharing|meeting|community|welcome|let|lets|let's|can|need|want|about|just|here|there|our|team|work|group|live|post)\b/i },
+];
+
+function stripNonLinguisticText(text) {
+    return String(text || '')
+        .replace(/:sticker-\d+:/gi, ' ')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/https?:\/\/\S+/gi, ' ')
+        .replace(/[@#][\w.-]+/g, ' ')
+        .replace(/[\d\s.,!?'"()[\]{}<>/\\|+=_*^%$~`-]+/g, ' ')
+        .replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu, ' ')
+        .trim();
+}
 
 function heuristicDetectLang(text) {
-    const clean = String(text || '').trim();
-    if (!clean || clean.length < 3) return null;
-    if (FRENCH_MARKERS_RE.test(clean)) return 'fr';
-    if (ENGLISH_MARKERS_RE.test(clean)) return 'en';
-    return null;
+    const clean = stripNonLinguisticText(text);
+    if (!clean || clean.length < 2) return null;
+    for (const rule of LANG_RULES) {
+        if (rule.script && rule.script.test(clean)) return rule.code;
+    }
+    let bestCode = null;
+    let bestHits = 0;
+    for (const rule of LANG_RULES) {
+        if (!rule.re) continue;
+        const matches = clean.match(new RegExp(rule.re.source, 'gi'));
+        const count = matches ? matches.length : 0;
+        if (count > bestHits) {
+            bestHits = count;
+            bestCode = rule.code;
+        }
+    }
+    return bestCode;
+}
+
+function shouldShowMessageTranslator(messageDoc, rawText, viewerLang = 'en') {
+    const clean = stripNonLinguisticText(rawText);
+    if (!clean || clean.length < 3) return false;
+    const viewerMeta = resolveLanguageMeta(viewerLang);
+    const viewerShort = String(viewerMeta.short || viewerLang || 'en').toLowerCase().slice(0, 2);
+
+    const heuristicLang = heuristicDetectLang(clean);
+    const storedLang = String(messageDoc?.detectedLang || '').trim().toLowerCase().slice(0, 2);
+
+    // Prefer explicit non-default stored detection (e.g. Google 'sl=auto' detected 'es', 'fr', 'ar', 'sw') or strong heuristic detection
+    let msgLang = '';
+    if (heuristicLang && heuristicLang !== viewerShort) {
+        msgLang = heuristicLang;
+    } else if (storedLang && storedLang.length === 2 && storedLang !== viewerShort && (!heuristicLang || heuristicLang !== viewerShort)) {
+        msgLang = storedLang;
+    } else if (heuristicLang) {
+        msgLang = heuristicLang;
+    } else if (storedLang && storedLang.length === 2) {
+        msgLang = storedLang;
+    }
+
+    if (msgLang) {
+        return msgLang !== viewerShort;
+    }
+    // Unrecognized multi-word non-viewer text: allow one-tap translation check (Google returns `same: true` if identical)
+    const words = clean.split(/\s+/).filter((w) => w.length >= 2);
+    return words.length >= 2;
 }
 
 function getAttributionLabel(sourceLang, targetLang) {
@@ -134,9 +204,12 @@ async function translateBiDirectional(text, persistedDoc = null) {
         translateWithGoogle(clean, 'fr'),
     ]);
 
-    const detectedLang = normalizeLanguage(
-        resEn.translated ? resEn.sourceLang : (resFr.translated ? resFr.sourceLang : resEn.sourceLang || heuristicDetectLang(clean) || 'en')
-    );
+    const rawCandidate = (resEn.translated && resEn.sourceLang && resEn.sourceLang !== 'auto')
+        ? resEn.sourceLang
+        : ((resFr.translated && resFr.sourceLang && resFr.sourceLang !== 'auto')
+            ? resFr.sourceLang
+            : (heuristicDetectLang(clean) || resEn.sourceLang || 'en'));
+    const detectedLang = String(rawCandidate || 'en').toLowerCase().split(/[-_]/)[0].slice(0, 2) || 'en';
     const translations = {};
     if (detectedLang === 'en' || resEn.translated) translations.en = resEn.text || clean;
     if (detectedLang === 'fr' || resFr.translated) translations.fr = resFr.text || clean;
@@ -201,6 +274,7 @@ async function resolveTextForViewer(doc, fieldName, viewerLang = 'en', { persist
 
 module.exports = {
     heuristicDetectLang,
+    shouldShowMessageTranslator,
     getAttributionLabel,
     translateWithGoogle,
     translateBiDirectional,

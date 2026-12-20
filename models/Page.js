@@ -18,12 +18,7 @@ const pageSchema = new Schema({
     websiteUrl: { type: String, default: '' },
     phone: { type: String, default: '' },
     about: { type: String, default: '', maxlength: 2000 },
-    socialLinks: {
-        facebook: { type: String, default: '' },
-        twitter: { type: String, default: '' },
-        instagram: { type: String, default: '' },
-        pinterest: { type: String, default: '' },
-    },
+    socialLinks: { type: Schema.Types.Mixed, default: () => ({}) },
     avatarUrl: { type: String, default: '/nova/images/blank/blank_page.png' },
     coverUrl: { type: String, default: '/images/bg/02.jpg' },
     isVerified: { type: Boolean, default: false },

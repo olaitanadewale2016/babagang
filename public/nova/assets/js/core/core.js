@@ -1739,6 +1739,27 @@ $(function () {
     /* get ajax response */
     var multipart = (element.attr('enctype') == 'multipart/form-data');
     var data = (multipart) ? new FormData(element[0]) : ((element.hasClass('js_ajax-forms')) ? element.serialize() : element.find('select, textarea, input').serialize());
+    /* ensure unchecked switches inside AdminCP forms explicitly post 'off' so toggles can be turned off reliably */
+    if (!multipart && typeof url === 'string' && url.indexOf('admin/') === 0 && element[0]) {
+      var uncheckedAdminParams = [];
+      var allCheckboxes = element[0].querySelectorAll('input[type="checkbox"][name]:not(:disabled)');
+      var checkedNames = {};
+      for (var ci = 0; ci < allCheckboxes.length; ci++) {
+        if (allCheckboxes[ci].checked) checkedNames[allCheckboxes[ci].name] = true;
+      }
+      var addedOff = {};
+      for (var ui = 0; ui < allCheckboxes.length; ui++) {
+        var cb = allCheckboxes[ui];
+        var cbName = cb.name;
+        if (!cb.checked && cbName && cbName.indexOf('[') === -1 && !checkedNames[cbName] && !addedOff[cbName]) {
+          addedOff[cbName] = true;
+          uncheckedAdminParams.push(encodeURIComponent(cbName) + '=off');
+        }
+      }
+      if (uncheckedAdminParams.length > 0) {
+        data = data ? (data + '&' + uncheckedAdminParams.join('&')) : uncheckedAdminParams.join('&');
+      }
+    }
     $.ajax({ url: ajax_path + url, type: 'POST', data: data, dataType: 'json', processData: !multipart, contentType: (multipart) ? false : 'application/x-www-form-urlencoded; charset=UTF-8', success: function (response) {
       /* button reset */
       button_status(submit, "reset");
@@ -1776,12 +1797,18 @@ $(function () {
         grecaptcha.reset();
       }
     } })
-      .fail(function () {
+      .fail(function (xhr) {
         /* button reset */
         button_status(submit, "reset");
         /* handle error */
         if (success.is(":visible")) success.hide(); // hide previous alert
-        error.html(__['There is something that went wrong!']).slideDown();
+        var serverMsg = xhr && xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error);
+        var msg = (typeof serverMsg === 'string' && serverMsg.trim()) ? serverMsg : __['There is something that went wrong!'];
+        if (error.length) {
+          error.html(msg).slideDown();
+        } else {
+          show_error_modal(msg);
+        }
         /* check if grecaptcha object exists */
         if (typeof grecaptcha !== "undefined") {
           /* reset reCAPTCHA */

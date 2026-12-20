@@ -324,6 +324,21 @@
                   <div class="admin-setting-help text-sm leading-relaxed"><%- (__("The landing page visitors see when they are signed out. Add, rename or remove landings from the Landing tab, then save to pick a new one here.")) ?? '' %></div>
                 </div>
               </div>
+              <div class="admin-setting-switch js_admin-setting-switch border-t border-base-300 pt-4">
+                <div class="admin-setting-icon">
+                  <span class="icon-[tabler--world] size-6" aria-hidden="true"></span>
+                </div>
+                <div>
+                  <label class="admin-setting-label block text-sm font-medium leading-normal" for="show_landing_page"><%- (__("Show Landing Page to Signed-Out Visitors")) ?? '' %></label>
+                  <div id="show_landing_page-help" class="admin-setting-help text-sm leading-relaxed">
+                    <%- (__("Turn On to display your chosen landing page at the homepage URL for signed-out visitors (instead of the public newsfeed).")) ?? '' %>
+                    <a class="link text-primary font-medium ms-1" href="<%- (L.system?.["system_url"]) ?? '' %>/?landing=<%- (L.data?.["landing"] || "nova") ?? '' %>" target="_blank" rel="noopener"><%- (__("Preview Active Landing")) ?? '' %> &rarr;</a>
+                  </div>
+                </div>
+                <div class="text-end">
+                  <input type="checkbox" class="switch switch-primary" name="show_landing_page" id="show_landing_page" <% if (L.data?.["show_landing_page"] || !L.system?.["newsfeed_public"]) { %>checked<% } %> aria-describedby="show_landing_page-help">
+                </div>
+              </div>
             </div>
 
             <div class="admin-settings-actions flex flex-col items-stretch gap-3 px-6 pb-6 pt-4">

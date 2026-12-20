@@ -242,8 +242,10 @@ async function handleUsersAjax(req, res) {
                     }
                     u.passwordHash = await bcrypt.hash(nextPw, 10);
                 } else if (edit === 'basic') {
-                    if (body.first_name) u.firstName = String(body.first_name).trim();
-                    if (body.last_name !== undefined) u.lastName = String(body.last_name).trim();
+                    const fn = body.firstname !== undefined ? body.firstname : body.first_name;
+                    const ln = body.lastname !== undefined ? body.lastname : body.last_name;
+                    if (fn !== undefined && String(fn).trim()) u.firstName = String(fn).trim();
+                    if (ln !== undefined) u.lastName = String(ln).trim();
                     if (body.gender !== undefined) {
                         let gVal = String(body.gender || '').trim();
                         if (isOid(gVal)) {
@@ -265,32 +267,85 @@ async function handleUsersAjax(req, res) {
                     }
                     if (body.relationship !== undefined) u.relationshipStatus = String(body.relationship);
                     if (body.biography !== undefined) u.bio = String(body.biography);
-                    if (body.website !== undefined) u.website = String(body.website);
-                    if (body.birth_year && body.birth_month && body.birth_day) {
+                    if (body.website !== undefined) {
+                        const w = String(body.website).trim();
+                        if (w && !/^https?:\/\//i.test(w)) {
+                            return res.json({ error: true, message: 'Website link must start with http:// or https://' });
+                        }
+                        u.website = w;
+                    }
+                    if (body.birth_year && body.birth_year !== 'none' && body.birth_month && body.birth_month !== 'none' && body.birth_day && body.birth_day !== 'none') {
                         u.birthday = new Date(`${body.birth_year}-${String(body.birth_month).padStart(2, '0')}-${String(body.birth_day).padStart(2, '0')}`);
                     }
                 } else if (edit === 'work') {
                     u.designation = String(body.work_title || '');
-                    if (body.work_place) {
-                        u.workplaces = [{ company: String(body.work_place), title: String(body.work_title || ''), isCurrent: true }];
+                    const workUrl = String(body.work_url || '').trim();
+                    if (workUrl && !/^https?:\/\//i.test(workUrl)) {
+                        return res.json({ error: true, message: 'Website link must start with http:// or https://' });
+                    }
+                    if (body.work_place !== undefined || body.work_title !== undefined || body.work_url !== undefined) {
+                        u.workplaces = [{
+                            company: String(body.work_place || ''),
+                            title: String(body.work_title || ''),
+                            url: workUrl,
+                            isCurrent: true,
+                        }];
                     }
                 } else if (edit === 'location') {
                     u.location = String(body.city || '');
                     u.hometown = String(body.hometown || '');
                 } else if (edit === 'education') {
-                    if (body.edu_school) {
-                        u.educations = [{ school: String(body.edu_school), degree: String(body.edu_major || ''), endYear: String(body.edu_class || '') }];
+                    if (body.edu_school !== undefined) {
+                        u.educations = body.edu_school
+                            ? [{ school: String(body.edu_school), degree: String(body.edu_major || ''), endYear: String(body.edu_class || '') }]
+                            : [];
                     }
                 } else if (edit === 'social') {
-                    u.socialLinks = {
-                        facebook: String(body.facebook || ''),
-                        twitter: String(body.twitter || ''),
-                        youtube: String(body.youtube || ''),
-                        instagram: String(body.instagram || ''),
-                        linkedin: String(body.linkedin || ''),
-                        tiktok: String(body.tiktok || ''),
-                        github: String(body.github || ''),
-                    };
+                    const { resolveSocialLinksConfig } = require('../../middleware/sngineContext');
+                    const { invalidateAuthCache } = require('../../middleware/auth');
+                    const { social_links_enabled } = resolveSocialLinksConfig(req.platformConfig?.sngineOptions);
+                    const rawSocial = (body.social && typeof body.social === 'object') ? body.social : {};
+                    const mergedPayload = { ...rawSocial };
+                    for (const [k, v] of Object.entries(body)) {
+                        if (k === 'edit' || k === '_csrf' || k === 'social') continue;
+                        const m = k.match(/^social\[([^\]]+)\]$/);
+                        if (m) mergedPayload[m[1]] = v;
+                        else if (social_links_enabled[k] || k === 'twitter') mergedPayload[k === 'twitter' ? 'x' : k] = v;
+                    }
+                    const nextLinks = { ...(u.socialLinks || {}) };
+                    for (const [linkId, linkMeta] of Object.entries(social_links_enabled)) {
+                        if (!(linkId in mergedPayload)) continue;
+                        let urlVal = String(mergedPayload[linkId] ?? '').trim();
+                        if (!urlVal) {
+                            nextLinks[linkId] = '';
+                            if (linkId === 'x') nextLinks.twitter = '';
+                            continue;
+                        }
+                        if (!/^https?:\/\//i.test(urlVal) && /^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(urlVal)) {
+                            urlVal = `https://${urlVal}`;
+                        }
+                        let valid = false;
+                        try {
+                            const parsed = new URL(urlVal);
+                            valid = (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname.includes('.');
+                        } catch {
+                            valid = false;
+                        }
+                        if (!valid) {
+                            return res.json({ error: true, message: `Please enter a valid ${linkMeta.title} URL` });
+                        }
+                        nextLinks[linkId] = urlVal;
+                        if (linkId === 'x') nextLinks.twitter = urlVal;
+                    }
+                    u.socialLinks = nextLinks;
+                    u.markModified('socialLinks');
+                    await u.save();
+                    invalidateAuthCache(u._id);
+                    return res.json({ success: true, message: 'Your profile info have been updated' });
+                } else if (edit === 'design') {
+                    if (body.user_profile_background !== undefined) {
+                        u.profileBackground = String(body.user_profile_background || '').trim();
+                    }
                 } else if (edit === 'privacy') {
                     u.isProfileLocked = body.user_privacy_basic === 'me';
                     if (body.hide_birthday !== undefined) u.privacyPrefs.hideBirthday = body.hide_birthday === 'on';
@@ -306,6 +361,8 @@ async function handleUsersAjax(req, res) {
                     u.notificationPrefs.emailEnabled = body.email_post_likes === 'on' || body.email_enabled === 'on';
                 }
                 await u.save();
+                const { invalidateAuthCache } = require('../../middleware/auth');
+                invalidateAuthCache(u._id);
                 return res.json({ success: true, message: 'Your settings have been saved.' });
             }
 

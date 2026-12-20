@@ -2,7 +2,7 @@
 
 const { Conversation, Message, User, Page, UserSocialMeta, Reaction } = require('../../models');
 const { CHANNELS, triggerEvent } = require('../../config/pusher');
-const { translateBiDirectional } = require('../../services/translationService');
+const { translateBiDirectional, heuristicDetectLang, shouldShowMessageTranslator } = require('../../services/translationService');
 const { isOid, toSngineUser, getViewerRelations } = require('../../services/sngineCoreService');
 const {
     decodeStickersInHtml,
@@ -15,9 +15,7 @@ const {
 function formatMessage(m, viewerId, viewerLang = 'en', stickers = null) {
     const sender = m.senderId && typeof m.senderId === 'object' ? m.senderId : {};
     const senderId = String(sender._id || m.senderId || '');
-    let bodyText = m.body || m.text || '';
-    if (m.translations && viewerLang === 'fr' && m.translations.fr && m.detectedLang === 'en') bodyText = m.translations.fr;
-    else if (m.translations && viewerLang === 'en' && m.translations.en && m.detectedLang === 'fr') bodyText = m.translations.en;
+    const bodyText = m.body || m.text || '';
 
     const fullName = sender.firstName
         ? `${sender.firstName} ${sender.lastName || ''}`.trim()
@@ -29,6 +27,7 @@ function formatMessage(m, viewerId, viewerLang = 'en', stickers = null) {
     const renderedHtml = bodyText ? decodeStickersInHtml(bodyText, { stickers }) : '';
     const stickerOnly = Boolean(bodyText && isStickerOnlyText(bodyText));
     const emojiOnly = Boolean(!stickerOnly && bodyText && isEmojiOnlyText(bodyText));
+    const canTranslate = Boolean(!stickerOnly && !emojiOnly && bodyText && shouldShowMessageTranslator(m, bodyText, viewerLang));
 
     return {
         message_id: String(m._id),
@@ -42,6 +41,8 @@ function formatMessage(m, viewerId, viewerLang = 'en', stickers = null) {
         message_orginal_decoded: bodyText,
         message_sticker_only: stickerOnly,
         message_emoji_only: emojiOnly,
+        can_translate: canTranslate,
+        detected_lang: m.detectedLang || '',
         image: (!isVideo && !isAudio && mediaUrl) ? mediaUrl : '',
         video: isVideo ? mediaUrl : '',
         voice_note: isAudio ? mediaUrl : '',
@@ -271,7 +272,8 @@ async function handleChatAjax(req, res) {
                 }
                 if (!text && !mediaUrl) return res.json({ error: true, message: 'Message cannot be empty.' });
 
-                const tr = text ? await translateBiDirectional(text).catch(() => ({ detectedLang: 'en', translations: {} })) : { detectedLang: 'en', translations: {} };
+                const fallbackLang = text ? (heuristicDetectLang(text) || 'en') : 'en';
+                const tr = text ? await translateBiDirectional(text).catch(() => ({ detectedLang: fallbackLang, translations: {} })) : { detectedLang: 'en', translations: {} };
                 const msg = await Message.create({
                     conversationId: conv._id,
                     senderId: viewer._id,

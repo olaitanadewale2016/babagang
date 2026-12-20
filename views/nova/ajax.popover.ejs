@@ -17,22 +17,22 @@
               <% } %>
             </a>
             <% if (L.profile?.["user_verified"]) { %>
-              <%- _inc("__badge.tpl", { "_badge": ("verified"), "_badge_type": ("user") }) %>
+              <%- _inc("__badge.tpl", { "_badge": ("verified"), "_badge_type": ("user"), "_badge_size": (16) }) %>
             <% } %>
-            <% if (L.profile?.["user_subscribed"]) { %>
-              <%- _inc("__badge.tpl", { "_badge": ("pro"), "_badge_package": (L.profile?.["package_name"]) }) %>
+            <% if (L.profile?.["user_country"] || L.profile?.["user_country_flag"]) { %>
+              <%- _inc("__badge.tpl", { "_badge": ("country"), "_badge_flag": (L.profile?.["user_country_flag"]), "_badge_country_code": (L.profile?.["user_country_code"]), "_badge_country_name": (L.profile?.["user_country"]), "_badge_size": (16) }) %>
             <% } %>
             <% if (L.profile?.["user_is_admin"]) { %>
               <%- _inc("__badge.tpl", { "_badge": ("admin"), "_badge_size": (16) }) %>
+            <% } %>
+            <% if (L.profile?.["user_subscribed"]) { %>
+              <%- _inc("__badge.tpl", { "_badge": ("pro"), "_badge_package": (L.profile?.["package_name"]), "_badge_size": (16) }) %>
             <% } %>
             <% if (L.profile?.["user_is_founder"]) { %>
               <%- _inc("__badge.tpl", { "_badge": ("founder"), "_badge_size": (16) }) %>
             <% } %>
             <% if (L.profile?.["user_trusted"]) { %>
               <%- _inc("__badge.tpl", { "_badge": ("trusted"), "_badge_size": (16) }) %>
-            <% } %>
-            <% if (L.profile?.["user_country_flag"]) { %>
-              <%- _inc("__badge.tpl", { "_badge": ("country"), "_badge_flag": (L.profile?.["user_country_flag"]), "_badge_country_name": (L.profile?.["user_country"]) }) %>
             <% } %>
           </div>
           <a class="info mt-0.5 block text-xs text-base-content/55! hover:text-primary!" href="<%- (L.system?.["system_url"]) ?? '' %>/<%- (L.profile?.["user_name"]) ?? '' %>/followers"><%- (L.profile?.["followers_count"]) ?? '' %> <%- (__("followers")) ?? '' %></a>

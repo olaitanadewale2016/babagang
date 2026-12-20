@@ -163,36 +163,62 @@
     <div class="min-w-0 sm:pt-6 xl:grid xl:grid-cols-[minmax(0,1fr)_auto] xl:gap-x-6">
       <!-- profile-name -->
       <div class="min-w-0 xl:col-start-1">
-        <h1 class="inline-flex flex-wrap items-center gap-2 text-2xl sm:text-3xl font-bold tracking-tight" id="profile-name">
+        <h1 class="inline-flex flex-wrap items-center gap-1.5 text-2xl sm:text-3xl font-bold tracking-tight" id="profile-name">
           <a class="min-w-0 text-base-content! [overflow-wrap:anywhere]" href="<%- (L.system?.["system_url"]) ?? '' %>/<%- (L.profile?.["user_name"]) ?? '' %>"><%- (L.profile?.["name"]) ?? '' %></a>
-          <% if (L.profile?.["user_verified"]) { %>
-            <%- _inc("__badge.tpl", { "_badge": ("verified"), "_badge_type": ("user"), "_badge_size": (20) }) %>
-          <% } %>
-          <% if (L.profile?.["user_subscribed"]) { %>
-            <%- _inc("__badge.tpl", { "_badge": ("pro"), "_badge_package": (L.profile?.["package_name"]), "_badge_href": (((L.system?.["system_url"]) + "/packages")), "_badge_size": (20) }) %>
-          <% } %>
-          <% if (L.profile?.["user_country_flag"]) { %>
-            <%- _inc("__badge.tpl", { "_badge": ("country"), "_badge_flag": (L.profile?.["user_country_flag"]), "_badge_country_name": (L.profile?.["user_country"]) }) %>
-          <% } %>
+          <span class="inline-flex flex-wrap items-center gap-1.5 align-middle">
+            <% if (L.profile?.["user_verified"]) { %>
+              <%- _inc("__badge.tpl", { "_badge": ("verified"), "_badge_type": ("user"), "_badge_size": (22) }) %>
+            <% } %>
+            <% if (L.profile?.["user_country"] || L.profile?.["user_country_flag"]) { %>
+              <%- _inc("__badge.tpl", { "_badge": ("country"), "_badge_flag": (L.profile?.["user_country_flag"]), "_badge_country_code": (L.profile?.["user_country_code"]), "_badge_country_name": (L.profile?.["user_country"]), "_badge_size": (22) }) %>
+            <% } %>
+            <% if (L.profile?.["user_group"] == 1 || L.profile?.["user_is_admin"]) { %>
+              <%- _inc("__badge.tpl", { "_badge": ("admin"), "_badge_size": (22) }) %>
+            <% } else if (L.profile?.["user_group"] == 2 || L.profile?.["user_is_moderator"]) { %>
+              <%- _inc("__badge.tpl", { "_badge": ("moderator"), "_badge_size": (22) }) %>
+            <% } %>
+            <% if (L.profile?.["user_subscribed"]) { %>
+              <%- _inc("__badge.tpl", { "_badge": ("pro"), "_badge_package": (L.profile?.["package_name"]), "_badge_href": (((L.system?.["system_url"]) + "/packages")), "_badge_size": (22) }) %>
+            <% } %>
+          </span>
         </h1>
-        <div class="mt-1 flex flex-wrap items-center gap-1.5 text-sm text-base-content/60">
+        <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-sm text-base-content/60">
           <span class="break-all" dir="auto">@<%- (L.profile?.["user_name"]) ?? '' %></span>
           <% if (L.profile?.["user_group"] == 1 || L.profile?.["user_is_admin"]) { %>
-            <span class="badge badge-soft badge-error badge-sm gap-1 rounded-full font-medium" title="<%- (__("Administrator")) ?? '' %>"><span class="icon-[tabler--shield-star] size-3.5" aria-hidden="true"></span><%- (__("Administrator")) ?? '' %></span>
+            <span class="badge badge-soft badge-error badge-sm inline-flex items-center gap-1.5 rounded-full font-medium" title="<%- (__("Administrator")) ?? '' %> · <%- (__("No Expiration")) ?? '' %>" data-permanent="true">
+              <%- _inc("__svg_icons.tpl", { "icon": ("admin_badge"), "width": ("14px"), "height": ("14px") }) %>
+              <span><%- (__("Administrator")) ?? '' %></span>
+            </span>
           <% } else if (L.profile?.["user_group"] == 2 || L.profile?.["user_is_moderator"]) { %>
-            <span class="badge badge-soft badge-secondary badge-sm gap-1 rounded-full font-medium" title="<%- (__("Moderator")) ?? '' %>"><span class="icon-[tabler--shield-check] size-3.5" aria-hidden="true"></span><%- (__("Moderator")) ?? '' %></span>
+            <span class="badge badge-soft badge-secondary badge-sm inline-flex items-center gap-1.5 rounded-full font-medium" title="<%- (__("Moderator")) ?? '' %>">
+              <%- _inc("__svg_icons.tpl", { "icon": ("moderator_badge"), "width": ("14px"), "height": ("14px") }) %>
+              <span><%- (__("Moderator")) ?? '' %></span>
+            </span>
           <% } %>
           <% if (L.profile?.["user_is_founder"]) { %>
-            <span class="badge badge-soft badge-warning badge-sm gap-1 rounded-full font-medium" title="<%- (__("Founding Member")) ?? '' %>"><span class="icon-[tabler--crown] size-3.5" aria-hidden="true"></span><%- (__("Founding Member")) ?? '' %></span>
+            <span class="badge badge-soft badge-warning badge-sm inline-flex items-center gap-1.5 rounded-full font-medium" title="<%- (__("Founding Member")) ?? '' %>">
+              <%- _inc("__svg_icons.tpl", { "icon": ("founder_badge"), "width": ("14px"), "height": ("14px") }) %>
+              <span><%- (__("Founding Member")) ?? '' %></span>
+            </span>
           <% } %>
           <% if (L.profile?.["user_trusted"]) { %>
-            <span class="badge badge-soft badge-success badge-sm gap-1 rounded-full font-medium" title="<%- (__("Trusted Member")) ?? '' %>"><span class="icon-[tabler--rosette-discount-check] size-3.5" aria-hidden="true"></span><%- (__("Trusted Member")) ?? '' %></span>
+            <span class="badge badge-soft badge-success badge-sm inline-flex items-center gap-1.5 rounded-full font-medium" title="<%- (__("Trusted Member")) ?? '' %>">
+              <%- _inc("__svg_icons.tpl", { "icon": ("trusted_badge"), "width": ("14px"), "height": ("14px") }) %>
+              <span><%- (__("Trusted Member")) ?? '' %></span>
+            </span>
           <% } %>
           <% if (L.profile?.["user_subscribed"]) { %>
-            <a class="badge badge-soft badge-primary badge-sm gap-1 rounded-full font-medium hover:brightness-95" href="<%- (L.system?.["system_url"]) ?? '' %>/packages" title="<%- (__("Pro Member")) ?? '' %>"><span class="icon-[tabler--bolt] size-3.5" aria-hidden="true"></span><%- (__("Pro Member")) ?? '' %></a>
+            <a class="badge badge-soft badge-primary badge-sm inline-flex items-center gap-1.5 rounded-full font-medium hover:brightness-95" href="<%- (L.system?.["system_url"]) ?? '' %>/packages" title="<%- (__("Pro Member")) ?? '' %>">
+              <%- _inc("__svg_icons.tpl", { "icon": ("pro_badge"), "width": ("14px"), "height": ("14px") }) %>
+              <span><%- (__("Pro Member")) ?? '' %></span>
+            </a>
           <% } %>
           <% if (L.profile?.["user_country"]) { %>
-            <span class="badge badge-soft badge-sm gap-1 rounded-full font-medium text-base-content/80" title="<%- (L.profile?.["user_country"]) ?? '' %>"><span aria-hidden="true"><%- (L.profile?.["user_country_flag"] || '🇳🇬') %></span><%- (L.profile?.["user_country"]) ?? '' %></span>
+            <% const __pIso = String(L.profile?.["user_country_code"] || "ng").toLowerCase(); %>
+            <span class="badge badge-soft badge-sm inline-flex items-center gap-1.5 rounded-full font-medium text-base-content/80" title="<%- (L.profile?.["user_country"]) ?? '' %>">
+              <img src="/images/flags/<%- /^[a-z]{2}$/.test(__pIso) ? __pIso : 'globe' %>.svg" alt="" class="inline-block h-3 w-4.5 rounded-[2px] object-cover ring-1 ring-black/15">
+              <span><%- (L.profile?.["user_country"]) ?? '' %></span>
+            </span>
           <% } %>
           <% if (L.profile?.["custom_user_group"]) { %>
             <span class="badge badge-soft badge-primary badge-sm rounded-full"><%- (__(L.profile?.["custom_user_group"]?.["user_group_title"])) ?? '' %></span>
